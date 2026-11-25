@@ -316,7 +316,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 | MOD-03 查询历史 | 🟢 | 99% | history 表、成功/失败/取消记录、可关闭的 60s 去重、保留条数（含不限制）、FTS5 trigram 搜索（短查询回退 LIKE）、命中片段高亮、组合过滤（今天/自定义时间）、时间/耗时排序、详情、插入光标处、再次执行回到原连接/原库、复制/仅看此连接、连接已删除标记、JSON 导出、删除/清空、默认脱敏、写入队列与退出前 flush | 更完整的敏感内容识别、历史列表分页/加载更多 |
 | MOD-04 UI DDL | 🟢 | 97% | 查看/复制 DDL、新建表/编辑表结构页签（列差异生成 ALTER、SQLite 整表重建、删除列输入表名确认）、MSSQL schema + IDENTITY、新建视图、加/删/重命名/修改列、重命名/删除表、删除视图、索引管理、表结构（列/索引/外键/CHECK/注释）、表注释编辑、多语句脚本逐条结果、库级 DDL | CHECK 约束编辑、列序调整、编辑页签内唯一约束/索引变更、SQLite 重建保留外键/触发器、MSSQL 默认值/computed/rowversion 编辑 |
 | MOD-05 表数据编辑 | 🟢 | 97% | 数据页、50/200/500/1000 分页、多列排序、类型化多条件过滤、单元格编辑、Excel/TSV 多行多列粘贴（超出末行自动生成待提交新增行、类型校验标红）、增删行/批量删行、单事务提交/回滚、乐观锁与 rowversion、本地撤销栈、主键修改确认、自增列写入、NULL/默认值、类型化编辑器、列布局记忆、必填标记、自动提交/确认、冲突预检/跳过、退出三选一、rowid 表、TSV 区域复制、网格右键菜单 | BLOB/大文本 hex 查看器仍只保留前 32 字节；粘贴校验只做明显类型错误，不做数据库级校验 |
-| MOD-06 结果与导出 | 🟡 | 96% | 结果网格、NULL 灰斜体、数字/日期右对齐、长文本悬停、列头本地排序、复制列名/单元格、单元格查看器、多结果页签/消息面板、CSV/JSON/SQL/Excel 导出、选中区域/多结果集导出、表数据流式 CSV（进度/取消/100MB 提示）、结果集全部加载（无行数上限，W-20261116-14） | 任意 SQL 的流式分页尚未实现（v1.x）；BLOB hex 查看；执行计划（v1.x） |
+| MOD-06 结果与导出 | 🟡 | 96% | 结果网格、NULL 灰斜体、数字/日期右对齐、长文本悬停、列头选中整列、右键复制区域/单元格、单元格查看器、多结果页签/消息面板、CSV/JSON/SQL/Excel 导出、选中区域/多结果集导出、表数据流式 CSV（进度/取消/100MB 提示）、结果集全部加载（无行数上限，W-20261116-14） | 任意 SQL 的流式分页尚未实现（v1.x）；BLOB hex 查看；执行计划（v1.x） |
 | MOD-07 设置与偏好 | 🟢 | 94% | settings 表与面板、深浅/跟随系统主题、编辑器字号/字体/Tab 宽度、关键字大小写、补全开关/自动触发开关/延迟、历史配置、查询/连接超时、数据目录迁移、本地统计、诊断日志、元数据库备份/恢复、快捷键自定义与冲突检测、网格自动提交/确认 | 逐版本 migration/升级备份（R-04）、浅色主题个别强调色、i18n（v1.x）；结果行数上限设置已移除（W-20261116-14） |
 | MOD-08 MSSQL Agent | 🟡 | 80% | 对象树 `SQL Server Agent → 作业 → 作业项`、树内搜索/状态、详情页签（步骤/计划/最近 100/500 条历史）、启动/停止/启用/禁用、`sp_update_job*` 脚本生成、共享计划警告、多服务器只读、步骤命令在编辑器打开、`agent-control` 历史 | 30s 自动刷新、运行中/空闲状态、Agent XPs 禁用/权限失败真机回归、>1000 作业分页、右键菜单完整化 |
 
@@ -464,8 +464,12 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 已实现：
 
 - 结果网格；NULL 灰色斜体；数字/日期右对齐；长文本悬停；列头显示类型 tooltip。
-- 普通查询结果列头本地排序；表数据页列头触发服务端排序。
-- 复制列名（制表符分隔）、复制选中单元格（NULL 复制为空）；单元格查看器（完整值、类型、行号、字符数、复制）。
+- 普通查询结果单击列头选中整列（不再做本地排序，需要排序请在 SQL 里写 `ORDER BY`）；表数据页列头触发服务端排序（W-20261125-02）。
+- 选中整列后可直接右键「复制区域（TSV）」或「导出选中区域…」复制/导出该列全部行；右键菜单按落点单元格定位，不依赖网格内部焦点（W-20261125-02）。
+- 区域选择默认不固定列：RevoGrid 的固定列是独立视口，鼠标拖选无法跨越固定区边界（固定 id 后拖不到其他列）；需要固定时只在表数据页「列」面板显式设置，复制/导出/粘贴/F2 的坐标按 `colType` 换算（W-20261125-01）。
+- 网格右键菜单在网格里 `stopPropagation` 后再打开（否则会被菜单自身挂载的 `window` contextmenu 监听立即关闭）；右键不改变网格选区——右键 mousedown 被拦截，拖选/整列高亮在打开菜单时保持不变（W-20261125-01/04）。
+- 结果工具栏只保留状态提示（行数/耗时、脚本进度），不再放「查看单元格 / 复制单元格 / 复制列名 / 导出」按钮；这些操作统一走网格右键菜单：「复制区域（TSV）」「复制单元格」「查看单元格…」「导出选中区域…」（复制列名入口已移除，W-20261125-03）。
+- 单元格查看器显示完整值、类型、行号、字符数，可复制；「复制单元格」写入剪贴板（NULL 为空）。
 - 行数/耗时提示；结果集全部加载，不设行数上限（PRD v0.21 / W-20261116-14）。
 - CSV（UTF-8 BOM、CRLF、转义、NULL 空字段）、JSON、SQL Insert（三方言语义）、Excel `.xlsx`。
 - 导出前「加载全部」：重新执行只读语句并导出全部结果，不再有 1 万行截断。
@@ -720,8 +724,8 @@ npm run e2e:mssql    # 需 .env.local 与可连的 SQL Server
 
 1. `SELECT * FROM demo_users LIMIT 5;` → 导出 CSV/JSON/SQL Insert/Excel；Excel 打开 CSV 检查中文不乱码、NULL 为空字段；打开 `.xlsx` 检查列名、数字/布尔/NULL 与中文。
 2. 「加载全部」加载全部结果（当前无 1 万行上限）；对 `UPDATE` 执行应提示仅支持查询语句；MSSQL 应能加载。
-3. 普通查询结果列头可本地排序；「复制列名」粘贴后为制表符分隔。
-4. 「查看单元格」显示完整值、类型、行号与字符数，可复制；「复制单元格」写入剪贴板（NULL 为空）。
+3. 普通查询结果单击列头选中整列（不再本地排序，需要排序请在 SQL 写 `ORDER BY`）；表数据页列头仍触发服务端排序。
+4. 结果工具栏无操作按钮；右键单元格 →「查看单元格…」显示完整值、类型、行号与字符数，可复制；「复制单元格」写入剪贴板（NULL 为空）；「复制区域（TSV）」「导出选中区域…」按当前选区复制/导出。
 5. 结果集不再截断：超过原 2000 行也全部加载；导出「加载全部」同样包含全部行。
 
 **连接安全**：
@@ -987,7 +991,7 @@ password / passwd / secret / token / authorization / apiKey / api_key / cookie
 | 查询历史 | FTS5 trigram、索引损坏自愈、组合过滤、时间/耗时排序、详情、再次执行、JSON 导出、按连接清空、赋值型脱敏、写入队列、历史开关、保留条数 |
 | UI DDL | 重命名/删除表、添加/删除/重命名列、MySQL 修改列、SQLite 重建表（含复合主键）、新建视图、索引管理、表结构（索引/外键/CHECK/注释）、表注释编辑、脚本逐条结果、DDL 执行写入历史 |
 | 表数据编辑 | 单元格编辑、多行粘贴、增删行、单事务提交/回滚、乐观锁、撤销栈、无主键高风险仅新增、服务端过滤、参数化 DML |
-| 结果与导出 | NULL/数字/日期样式、长文本悬停、列头本地排序、复制列名、复制单元格、单元格查看器、Excel 导出、加载全部 1 万行 |
+| 结果与导出 | NULL/数字/日期样式、长文本悬停、列头选中整列、右键复制区域/单元格、单元格查看器、Excel 导出、加载全部 1 万行 |
 | MSSQL 驱动 | `tedious` 单连接接入：测试连接/查询/对象树/表元数据/查看 DDL/表数据页/参数化 DML/乐观锁/取消/视图；SQL Server 2016 SP2 实测通过 |
 | MSSQL Agent | 作业列表/详情/启停/启用/禁用/脚本生成/共享计划警告/`agent-control` 历史；SQL Server 2016 SP2 实测通过 |
 | 设置与诊断 | settings 表、深浅主题、字号、结果上限、历史保留、查询超时、连接/测试超时、本地统计、诊断日志导出、元数据库备份/恢复、恢复默认、重置应用数据、快捷键说明 |
@@ -1402,15 +1406,17 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 
 - [~] 结果集全部加载（无行数上限），移除设置项与截断提示；导出同样加载全部（W-20261116-14；E2E 覆盖 SQLite 2001 行，待人工验收）
 - [~] 过滤 UI：文本/数字/日期/布尔操作符、多条件 AND（W-20261109-79；代码主路径已实现，待人工点击验收）
-- [~] 多列排序（Shift+点击）与列头序号（W-20261109-78）
-- [~] 列宽拖拽、隐藏列、固定前 N 列、按表记忆（W-20261109-80）
+- [~] 多列排序（Shift+点击）与列头序号（W-20261109-78；仅表数据页服务端排序；普通查询结果列头改为选中整列，W-20261125-02）
+- [~] 单击列头选中整列，右键复制/导出整列（W-20261125-02；E2E 覆盖 SQLite 查询结果）
+- [~] 列宽拖拽、隐藏列、固定前 N 列、按表记忆（W-20261109-80）；默认不固定第一列，固定列与跨区拖选互斥（W-20261125-01；E2E 覆盖查询结果默认不固定 + 拖选 id 到第 3 列）
 - [~] 多行选择 + 批量删除（工具栏/按钮路径，W-20261109-85）
 - [~] Delete 键触发批量删除（PRD §3.2；网格选中行后按 Delete，走同一 `onDeleteRow`）
 - [~] 类型化编辑、日期/布尔编辑器、大文本弹窗、BLOB 查看器（W-20261109-81/115）
 - [~] F2 进入单元格编辑（PRD §3.2；调用 RevoGrid `setCellEdit`，优先读 grid 当前焦点）
 - [~] 显式 NULL vs 留空默认值；`IDENTITY_INSERT`（W-20261109-83/84）
 - [~] 冲突预检与“跳过冲突行”（W-20261109-88）
-- [~] 单元格/区域复制（TSV）、网格右键菜单（W-20261109-92）
+- [~] 单元格/区域复制（TSV）、网格右键菜单（W-20261109-92；W-20261125-01 修复右键菜单被自身 window 监听立即关闭、拖选范围未同步到复制/导出；W-20261125-04 右键不再收缩已有选区）
+- [~] 结果工具栏精简：移除「查看单元格 / 复制单元格 / 复制列名 / 导出」按钮，右键菜单保留复制区域、复制单元格、查看单元格、导出选中区域（W-20261125-03；E2E 覆盖工具栏无按钮）
 - [~] 表数据页不显示 SQL 编辑器，双击表直接展示数据网格；表工具栏提供「刷新」重跑当前查询（W-20261120-03；E2E 覆盖）
 - [~] 从 Excel/TSV 粘贴多行多列：打开表页后自动聚焦网格，未点选时 Ctrl+V 按行尾追加、点选后按单元格改写；工具栏始终追加；超出末行生成待提交新增行并自动滚动到新行，类型不匹配标红（W-20261119-01/02、W-20261120-01；E2E 覆盖工具栏粘贴与 Ctrl+V 追加行，真实 MSSQL `1 2 2027/12/10 sdaf` 临时脚本验证；待人工用真实 Excel 复制验收）
 - [ ] 空结果、加载中的统一空态/骨架
@@ -1759,6 +1765,14 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261120-03 表数据页去掉 SQL 编辑器，双击表直接看数据**：诉求是双击打开表时不需要 SQL 编辑器，直接打开表。变更：`Workspace` 对 `activeTab.table` 不再渲染 `editor-pane`，表页签只保留结果工具条、表工具栏和数据网格，网格占满剩余高度；表工具栏新增「刷新」按钮，按当前 `tab.sql` + `tab.table.params` 重新执行（内部执行，不写历史），保留原先通过执行按钮刷新数据的能力；生成的 SQL 挂到 `.table-pager[data-table-sql]` 属性上，供 E2E 与排查使用。`e2e:sqlite` 同步调整：表页排序/过滤改为断言 `data-table-sql`，查询超时用例先切回绑定连接的「查询 2」标签再编辑执行；`e2e:mssql` 不受影响。涉及 `src/renderer/src/components/Workspace.tsx`、`src/renderer/src/App.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§3.4.5/§5）。验证：`npm run typecheck`、`npm run e2e:sqlite`、`npm run e2e:mssql` 通过。遗留/风险：表页签不再能临时编辑或执行自定义 SQL，复杂查询请新开 SQL 标签；结果工具条（查看/复制单元格、导出）仍保留；刷新按钮在有未提交修改时禁用，需先提交或回滚。
 
 - **W-20261120-04 粘贴改由 workspace 捕获原生 paste，修复数据刷新后 Ctrl+V 失效**：诉求是去掉表页 SQL 编辑器后继续保证 Ctrl+V 可用。复现发现：表页翻页/排序/过滤/提交后 RevoGrid 会清掉内部焦点，`revogr-overlay-selection` 与 `revogr-clipboard` 随之卸载，之前依赖的 `beforepasteapply` 根本不会触发；空表同样没有 overlay。变更：`ResultGrid` 不再监听 `beforepasteapply`，改为在 `.workspace` 的捕获阶段监听原生 `paste`；输入框/下拉框/单元格编辑器/SQL 编辑器保留浏览器原生粘贴，其余区域（网格、标签栏、工具栏按钮）解析 TSV 后 `preventDefault` + `stopPropagation`，再交给 `App.pasteTableCells`。起点判定改为只看 RevoGrid 当前真实内部焦点：没有内部焦点（打开页/翻页/排序后）按行尾追加，用户点选单元格后按该位置改写；不再读取可能过期的 React `focusedCell`。删除空表单独的原生 paste 兼容分支和“数据刷新后恢复焦点”的重试逻辑，减少焦点抢用。追加待提交行后的自动滚动改为 120ms/500ms 两次 `scrollToRow`，避免 source 异步更新覆盖滚动。E2E 调整：`e2e:sqlite` 删除手动 `setCellsFocus` 兜底；`e2e:sqlite`/`e2e:mssql` 启动时探测 OS 剪贴板，锁屏/无桌面会话导致剪贴板不可用时跳过 DDL 剪贴板内容断言，并用合成 `ClipboardEvent`（显式 `defineProperty('clipboardData')`）驱动粘贴链路。涉及 `src/renderer/src/features/grid/ResultGrid.tsx`、`scripts/e2e-sqlite.mjs`、`scripts/e2e-mssql.mjs`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§6）。验证：`npm run typecheck`、`npm run self-test`（28 步，含 `e2e:sqlite`）、`npm run e2e:mssql` 通过；临时脚本与日志已删除。遗留/风险：粘贴只在 `.workspace` 内捕获，焦点在左侧对象树（workspace 外）时需先自动聚焦或点击网格；锁屏会话的剪贴板内容断言会降级为合成事件，不等价于真实 Excel 复制；自动滚动依赖 RevoGrid `scrollToRow` 的时序，已用两次延迟兜底。
+
+- **W-20261125-01 修复查询结果无法跨列拖选（id 固定列）并同步拖选范围**：诉求是查询结果里“无法选中 id，选了 id 又选不了其他列”。复现（Playwright + 真实 Electron，SQLite 演示库）：查询结果默认把第一列 `id` 固定到左侧（`emptyLayout().pinned = 1`），而 RevoGrid 的固定列是独立视口（`colPinStart` / `rgCol` 各自一套 selection store 与 overlay），鼠标拖选越过固定区边界会被 `lastCell` 截断：从 id 往右拖范围停在 id，从右侧往 id 拖也到不了 id；同时右键网格菜单完全打不开。进一步确认三个坐标/事件问题：(1) `getFocused()` / `getSelectedRange()` / `setrange` 的 x 都是视口内坐标，存在固定列时主区整体错位一列，影响粘贴落点、F2、复制/导出；(2) RevoGrid 4.31 的鼠标拖选只发 `setrange`，不发 `beforerange`（`selectionChanged` 只在自动填充路径发），原 `beforerange` 监听实际从未收到拖选，复制/导出一直用单格选区；(3) 网格 `contextmenu` 处理器只 `preventDefault` 没 `stopPropagation`，菜单挂载后注册的 `window` contextmenu 监听会立刻关闭自己。变更：`emptyLayout()` 默认 `pinned: 0`（查询结果不再静默固定 id，表数据页需要时在「列」面板显式固定）；新增 `visibleIndexes` / `pinnedVisibleCount` / `viewportOffset(colType)`，按可见列和 `colPinStart`/`rgCol` 换算全局列下标；粘贴起点、自动聚焦 `setCellsFocus(..., colType)`、F2（优先用 `getFocused().column.prop`）全部按换算后的坐标；拖选改为监听 `setrange`，从事件 target 的 `revogr-data[col-type]` 取视口类型并换算成全局行列；`beforecellfocus` 在右键且点击落在现有选区内时保留多格选区；`contextmenu` 增加 `event.stopPropagation()`；绑定 pointerdown/keydown 的效果补上 `columns` 依赖（空结果时组件只有占位、没有 revo-grid，原 `[]` 依赖导致监听器从未绑定）。`e2e:sqlite` 新增回归：查询结果不出现 `colPinStart` 数据单元格、从第 1 列拖到第 3 列后右键「复制区域（TSV）」toast 为「1 行 × 3 列」。涉及 `src/renderer/src/features/grid/ResultGrid.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§3.4.6/§5.6/§6）。验证：`npm run typecheck`、`npm run self-test`（含 `e2e:sqlite`）通过；临时 Playwright 脚本验证查询结果拖选 0→2 复制 3 列、表数据页固定 1 列后 `rgCol` 0→2 映射到全局 1→3 并复制 3 列、右键菜单正常弹出，临时脚本已删除。遗留/风险：固定列与跨固定区拖选是 RevoGrid 的固有限制，固定后仍不能一次拖选固定列和非固定列，需要跨区选择时请保持「固定前 0 列」；已存 localStorage 的表布局若此前固定了 1 列会继续生效，可在「列」面板改回 0；本次未跑 `e2e:mssql`（纯渲染层改动，SQL 路径未变）。
+
+- **W-20261125-02 查询结果单击列头选中整列，右键复制/导出整列**：诉求是查询结果里点击某列表示选中这一列的全部内容，并能右键复制成 TSV、导出 CSV。取舍：列头单击原本用于 RevoGrid 本地排序，按用户确认改为「查询结果点列头选中整列，取消查询结果列头排序」；表数据页列头保留服务端 `ORDER BY` 和排序下拉，不受影响。变更：`ResultGrid` 列配置统一 `sortable: false`，`headerclick` 处理器在未传入 `onHeaderClick`（普通查询结果）时调用新增的 `selectColumn`，用 `setCellsFocus({x,0},{x,rows.length-1}, colType)` 选中整列并同步 `selectedRange`，复制/导出走既有逻辑；`Workspace` 只在 `activeTab.table` 时传 `onHeaderClick`；过滤按钮点击（`.rv-filter` / `.filter-button-wrapper`）不触发选列；右键菜单改为按 `event.target` 的 `data-rgrow` / `data-rgcol` + 视口 `col-type` 定位单元格，不再依赖网格内部焦点——否则列头选列后内部焦点为空，右键菜单打不开；表数据页排序与多列排序不变。`e2e:sqlite` 新增回归：单击 `name` 列头后 `getSelectedRange()` 为单列整列，右键「复制区域（TSV）」toast 为「<全部行数> 行 × 1 列」。涉及 `src/renderer/src/features/grid/ResultGrid.tsx`、`src/renderer/src/components/Workspace.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§3.4.6/§5.6/§6）。验证：`npm run typecheck`、`npm run self-test`（含 `e2e:sqlite`）通过；临时 Playwright 脚本验证查询结果点列头选中 500 行整列、右键复制 toast「500 行 × 1 列」，表数据页点列头仍生成 `ORDER BY "name" ASC`，临时脚本已删除。遗留/风险：查询结果失去点击列头本地排序，需要排序请在 SQL 写 `ORDER BY`（表数据页排序不受影响）；整列选择 10 万行级别的复制/导出仍是全部加载，内存随行数增长；固定列模式下点列头选列会按 `colType` 换算，但固定区与主区仍不能一次选中多列。
+
+- **W-20261125-03 移除结果工具栏按钮，操作统一走网格右键菜单**：诉求是把结果上方那一串「查看单元格 / 复制单元格 / 复制列名 / 导出」按钮删掉。变更：`Workspace` 结果工具栏只保留标题和状态提示（行数/耗时、脚本进度、错误徽标），删除四个按钮及 `spacer`；`onExport` / `onCopyColumnNames` / `onCopyCell` props 和 App 里的 `copyFocusedCell` / `copyColumnNames` 一并删除；「查看单元格」改到 `ResultGrid` 右键菜单（新增菜单项「查看单元格…」和 `onViewCell(rowIndex, columnIndex)` prop，按右键落点定位，App 的 `viewCell` 优先用落点、回退当前聚焦单元格）；「复制单元格」「复制区域（TSV）」「导出选中区域…」原本就在右键菜单里，无需新增。`e2e:sqlite` 增加断言：结果工具栏没有按钮。涉及 `src/renderer/src/components/Workspace.tsx`、`src/renderer/src/features/grid/ResultGrid.tsx`、`src/renderer/src/App.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§3.4.6/§5.6/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；临时 Playwright 脚本确认结果工具栏只剩「结果 N 行 · X ms」、右键菜单含「查看单元格…」且能打开 `User 1` 完整值，临时脚本已删除。遗留/风险：「复制列名」入口被删除（需要时先选中整列复制）；导出对话框现在只从右键「导出选中区域…」进入，因此总是带选区、不再有“导出整个结果”的按钮入口；`loadAllForExport` 的整结果加载路径仍保留但当前 UI 不可达。
+
+- **W-20261125-04 右键打开菜单时保留已有选区**：诉求是查询结果选中区域后右键，选中显示会变（整段选区收缩成右键所在的单个单元格）。根因：RevoGrid 的每个视口 overlay 在 `mousedown`（不区分按键）里执行 `focus()`，右键也会把 selection store 的 focus/range 改成落点单元格；上一轮只在 React 的 `selectedRange` 里保留了范围，网格内部高亮仍会收缩。变更：`ResultGrid` 在 revo-grid 宿主上以捕获阶段拦截 `button === 2` 的 `mousedown`（`stopPropagation`），右键不再进入 RevoGrid 的选区逻辑；右键菜单本来已改为按 `event.target` 的 `data-rgrow`/`data-rgcol` + 视口 `col-type` 定位操作单元格，因此不依赖这次 focus。左键拖选/Shift 选择/键盘选择不变。`e2e:sqlite` 增加回归：拖选 3 列后右键，`getSelectedRange()` 仍是 3 列；整列选中后右键，范围与 `y1` 保持不变。涉及 `src/renderer/src/features/grid/ResultGrid.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§3.4.6/§5.6/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；临时 Playwright 脚本确认右键前后 `.selection-border-range` 宽度 412px 不变、整列高亮高度 270px 不变，复制 toast 仍为「1 行 × 3 列」/「10 行 × 1 列」，临时脚本已删除。遗留/风险：右键不移动网格内部焦点，因此 F2/键盘操作的目标仍停在上次左键位置；右键菜单的“设为 NULL/使用默认值”已按落点单元格定位，不受影响。
 
 ## 7. 附录：旧文档合并映射
 

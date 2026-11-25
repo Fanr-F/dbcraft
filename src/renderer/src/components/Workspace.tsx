@@ -187,8 +187,6 @@ interface WorkspaceProps {
   onRequestCompletion: (context: CompletionContext) => Promise<CompletionCandidate[]>;
   onCancel: () => void;
   onReconnect: () => void;
-  onExport: () => void;
-  onCopyColumnNames: () => void;
   focusedCell: { rowIndex: number; columnIndex: number } | null;
   /** 待新增行号，用于右键「使用默认值」。 */
   insertRows?: number[];
@@ -196,8 +194,7 @@ interface WorkspaceProps {
   onSetCellDefault: (rowIndex: number, columnIndex: number) => void;
   onExportRange: (columns: import('@shared/ipc-contract').QueryColumn[], rows: QueryCell[][]) => void;
   onCellFocus: (rowIndex: number, columnIndex: number) => void;
-  onViewCell: () => void;
-  onCopyCell: () => void;
+  onViewCell: (rowIndex: number, columnIndex: number) => void;
   onTablePageChange: (page: number) => void;
   onTablePageSizeChange: (pageSize: number) => void;
   /** 表数据页不再显示 SQL 编辑器，用这个按钮重新执行当前表查询。 */
@@ -306,8 +303,6 @@ export function Workspace({
   onRequestCompletion,
   onCancel,
   onReconnect,
-  onExport,
-  onCopyColumnNames,
   focusedCell,
   insertRows,
   onSetCellNull,
@@ -315,7 +310,6 @@ export function Workspace({
   onExportRange,
   onCellFocus,
   onViewCell,
-  onCopyCell,
   onTablePageChange,
   onTablePageSizeChange,
   onRefreshTable,
@@ -867,47 +861,6 @@ export function Workspace({
           ) : (
             <span className="pane-hint">尚未执行</span>
           )}
-          <span className="spacer" />
-          <button
-            type="button"
-            className="btn"
-            disabled={messagesView || !focusedCell || run.columns.length === 0}
-            title="查看选中单元格的完整内容"
-            onClick={onViewCell}
-          >
-            查看单元格
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={messagesView || !focusedCell || run.columns.length === 0}
-            title="复制选中单元格的内容（NULL 复制为空）"
-            onClick={onCopyCell}
-          >
-            复制单元格
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={messagesView || run.columns.length === 0}
-            title="复制全部列名（制表符分隔）"
-            onClick={onCopyColumnNames}
-          >
-            复制列名
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={
-              messagesView ||
-              run.columns.length === 0 ||
-              (!scriptStatements && run.error !== null)
-            }
-            title="导出当前结果"
-            onClick={onExport}
-          >
-            导出
-          </button>
         </div>
 
         {scriptStatements && scriptStatements.length > 0 && (
@@ -1443,21 +1396,28 @@ export function Workspace({
             onSetCellNull={onSetCellNull}
             onSetCellDefault={onSetCellDefault}
             onExportRange={onExportRange}
+            onViewCell={onViewCell}
             onRowRangeChange={onRowRangeChange}
             onDeleteRow={onDeleteRow}
-            onHeaderClick={(column, additive) => {
-              if (!activeTab.table || lockedByEdits) return;
-              const current = activeSorts.find((item) => item.column === column);
-              onTableSortChange(
-                column,
-                current
-                  ? current.direction === 'asc'
-                    ? 'desc'
-                    : 'asc'
-                  : 'asc',
-                additive,
-              );
-            }}
+            // 只有表数据页的列头用于服务端排序；普通查询结果不传，
+            // ResultGrid 会把列头点击当成“选中整列”。
+            onHeaderClick={
+              activeTab.table
+                ? (column, additive) => {
+                    if (lockedByEdits) return;
+                    const current = activeSorts.find((item) => item.column === column);
+                    onTableSortChange(
+                      column,
+                      current
+                        ? current.direction === 'asc'
+                          ? 'desc'
+                          : 'asc'
+                        : 'asc',
+                      additive,
+                    );
+                  }
+                : undefined
+            }
           />
         )}
       </div>

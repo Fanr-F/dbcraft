@@ -176,6 +176,26 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   时不会冒泡到监听器。未点选单元格（或数据刷新后没有内部焦点）时粘贴按行尾追加，
   用户点选/方向键移动后按当前单元格改写；工具栏「从 Excel 粘贴」始终追加到行尾。
   不能吞掉输入框/单元格编辑器/SQL 编辑器的原生粘贴。
+- 结果网格默认不固定列（`emptyLayout().pinned = 0`）。RevoGrid 的固定列是独立视口，
+  鼠标拖选无法跨越 `colPinStart` / `rgCol` 边界；`getFocused()` / `getSelectedRange()` / `setrange`
+  的 x 是**视口内坐标**，有固定列时必须用 `viewportOffset(colType) + 可见列下标` 换算，
+  粘贴起点、F2、复制/导出都走换算后的全局列。拖选范围监听 `setrange`——`beforerange`
+  只在自动填充路径发出，鼠标拖选收不到；网格右键菜单必须先 `stopPropagation`，
+  否则会被菜单挂载的 `window` contextmenu 监听立即关闭；右键落在已选区域内时保留多格选区。
+  空结果时组件只渲染占位、没有 `revo-grid`，绑定网格 DOM 监听器的 effect 要有 `columns` 依赖。
+- 普通查询结果取消 RevoGrid 本地排序：单击列头选中整列（`selectColumn` → `setCellsFocus` 覆盖全部行，
+  同步 `selectedRange`），右键「复制区域（TSV）」/「导出选中区域…」即可复制或导出整列；
+  表数据页仍由 `onHeaderClick` 触发服务端 `ORDER BY`、支持 Shift 多列排序。`Workspace` 只在
+  `activeTab.table` 时传 `onHeaderClick`，不要在查询结果里传一个空实现——那会把列头点击吞掉。
+  网格右键菜单按 `event.target` 的 `data-rgrow`/`data-rgcol` + 视口 `col-type` 定位单元格，
+  不要只依赖 React `focusedCell`（列头选列后网格内部焦点为空，菜单会打不开）。
+- 结果工具栏只放标题和状态提示（行数/耗时、脚本进度），不要再加「查看单元格 / 复制单元格 /
+  复制列名 / 导出」这类操作按钮；复制/查看/导出统一走网格右键菜单
+  （`复制区域（TSV）` / `复制单元格` / `查看单元格…` / `导出选中区域…`）。
+  「复制列名」入口已按用户要求移除，不要重新引入。
+  右键只负责打开菜单：在 revo-grid 宿主捕获阶段拦掉 `button === 2` 的 `mousedown`
+  （`stopPropagation`），否则 RevoGrid 会把右键当成一次 focus，把拖选/整列高亮收缩成单格；
+  菜单目标单元格按 `event.target` 计算，不依赖这次 focus。
 - 生产连接（`env === 'prod'`）执行 `DROP` / `TRUNCATE` / 无顶层 `WHERE` 的 `UPDATE`、`DELETE` 前必须经过
   `src/shared/dialect/safety.ts` 的检查与确认弹窗；改动检查逻辑后跑 `npm run test:safety`。
   该检查在渲染层执行，属于防误操作，不是权限边界；不要把它描述成数据库级保护。

@@ -4487,8 +4487,12 @@ export default function App() {
     };
   };
 
-  const viewFocusedCell = () => {
-    const focus = focusedCells[activeTab.id];
+  /** 查看单元格完整值：优先用右键落点，其次用当前聚焦单元格。 */
+  const viewCell = (rowIndex?: number, columnIndex?: number) => {
+    const focus =
+      rowIndex !== undefined && columnIndex !== undefined
+        ? { rowIndex, columnIndex }
+        : focusedCells[activeTab.id];
     if (!focus) return;
     const run = runs[activeTab.id];
     const column = run?.columns[focus.columnIndex];
@@ -4499,22 +4503,6 @@ export default function App() {
       value: row[focus.columnIndex] ?? null,
       rowIndex: focus.rowIndex,
     });
-  };
-
-  const copyFocusedCell = async () => {
-    const focus = focusedCells[activeTab.id];
-    if (!focus) return;
-    const row = runs[activeTab.id]?.rows[focus.rowIndex];
-    if (!row) return;
-    const value = row[focus.columnIndex];
-    // NULL 复制为空，避免把字符串 'NULL' 误粘进表格。
-    const text = value === null || value === undefined ? '' : String(value);
-    try {
-      await navigator.clipboard.writeText(text);
-      showNotice('info', '已复制单元格内容。');
-    } catch {
-      showNotice('error', '复制失败，请用「查看单元格」手动复制。');
-    }
   };
 
   const saveExportXlsx = async (
@@ -4692,28 +4680,6 @@ export default function App() {
       document.querySelector<HTMLElement>('.cm-content')?.focus();
     });
     showNotice('info', '已格式化当前 SQL。');
-  };
-
-  const copyColumnNames = async () => {
-    if (activeRun.columns.length === 0) return;
-    const text = activeRun.columns.map((column) => column.name).join('\t');
-    try {
-      await navigator.clipboard.writeText(text);
-      showNotice('info', `已复制 ${activeRun.columns.length} 个列名。`);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      const copied = document.execCommand('copy');
-      document.body.removeChild(textarea);
-      showNotice(
-        copied ? 'info' : 'error',
-        copied ? `已复制 ${activeRun.columns.length} 个列名。` : '复制失败，请手动选择列名。',
-      );
-    }
   };
 
   const saveAppSettings = async (
@@ -4956,8 +4922,6 @@ export default function App() {
           onRequestCompletion={requestCompletion}
           onCancel={() => void cancelQuery()}
           onReconnect={() => void reconnectActive()}
-          onExport={() => setExportOpen(true)}
-          onCopyColumnNames={() => void copyColumnNames()}
           focusedCell={focusedCells[activeTab.id] ?? null}
           insertRows={Object.keys(pendingTableEdits[activeTab.id]?.inserts ?? {}).map(Number)}
           onSetCellNull={(rowIndex, columnIndex) =>
@@ -4976,8 +4940,7 @@ export default function App() {
               [activeTab.id]: { rowIndex, columnIndex },
             }))
           }
-          onViewCell={viewFocusedCell}
-          onCopyCell={() => void copyFocusedCell()}
+          onViewCell={viewCell}
           onTablePageChange={(page) => void changeTablePage(page)}
           onTablePageSizeChange={(size) => void changeTablePageSize(size)}
           onRefreshTable={() =>

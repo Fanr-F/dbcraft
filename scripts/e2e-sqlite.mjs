@@ -124,6 +124,103 @@ try {
   );
   assert((await page.locator('revo-grid').innerText()).includes('User 1'), 'result grid missing User 1');
 
+  // 查询结果默认不固定第一列：RevoGrid 的固定列是独立视口，鼠标拖选无法跨越
+  // 固定区边界（选 id 后拖不到其他列）。右键菜单还必须在网格里能打开。
+  assert(
+    (await page.locator('revogr-data[col-type="colPinStart"] [data-rgcol]').count()) === 0,
+    'query result should not pin the first column by default',
+  );
+  const resultCell = (index) =>
+    page.locator(
+      `revogr-data[type="rgRow"][col-type="rgCol"] [data-rgrow="0"][data-rgcol="${index}"]`,
+    );
+  const firstBox = await resultCell(0).boundingBox();
+  const thirdBox = await resultCell(2).boundingBox();
+  assert(firstBox && thirdBox, 'result grid cells not rendered');
+  await page.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + firstBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(thirdBox.x + thirdBox.width / 2, thirdBox.y + thirdBox.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  await resultCell(2).click({ button: 'right' });
+  // 右键只打开菜单，不应把已有选区收缩成单个单元格。
+  const keptRange = await page.evaluate(() =>
+    document.querySelector('revo-grid').getSelectedRange(),
+  );
+  assert(
+    keptRange && keptRange.x === 0 && keptRange.x1 === 2,
+    'right click should keep the selected range',
+  );
+  await page.getByRole('menuitem', { name: '复制区域（TSV）' }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.grid-copy-toast')?.textContent?.includes('3 列') ?? false,
+    null,
+    { timeout: 3000 },
+  );
+  await page.waitForFunction(() => !document.querySelector('.grid-copy-toast'), null, {
+    timeout: 5000,
+  });
+
+  // 点击列头选中整列，右键可直接复制该列全部行（TSV）。
+  await page.locator('revogr-header .rgHeaderCell', { hasText: 'name' }).first().click();
+  await page.waitForTimeout(200);
+  const columnRange = await page.evaluate(() =>
+    document.querySelector('revo-grid').getSelectedRange(),
+  );
+  assert(
+    columnRange &&
+      columnRange.x === columnRange.x1 &&
+      columnRange.y === 0 &&
+      columnRange.y1 > 0,
+    'header click did not select the whole column',
+  );
+  await resultCell(1).click({ button: 'right' });
+  const keptColumnRange = await page.evaluate(() =>
+    document.querySelector('revo-grid').getSelectedRange(),
+  );
+  assert(
+    keptColumnRange &&
+      keptColumnRange.x === columnRange.x &&
+      keptColumnRange.x1 === columnRange.x1 &&
+      keptColumnRange.y1 === columnRange.y1,
+    'right click should keep the whole-column selection',
+  );
+  await page.getByRole('menuitem', { name: '复制区域（TSV）' }).click();
+  await page.waitForFunction(
+    (rows) =>
+      document
+        .querySelector('.grid-copy-toast')
+        ?.textContent?.includes(`${rows} 行 × 1 列`) ?? false,
+    columnRange.y1 + 1,
+    { timeout: 3000 },
+  );
+  await page.waitForFunction(() => !document.querySelector('.grid-copy-toast'), null, {
+    timeout: 5000,
+  });
+
+  // 结果工具栏只保留状态，不再放操作按钮；查看单元格走右键菜单。
+  assert(
+    (await page.locator('.result-pane .pane-toolbar button').count()) === 0,
+    'result toolbar should not render action buttons',
+  );
+  await resultCell(1).click();
+  await resultCell(1).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '查看单元格…' }).click();
+  await page.waitForSelector('.cell-viewer-value', { timeout: 3000 });
+  assert(
+    (await page.locator('.cell-viewer-value').innerText()).includes('User 1'),
+    'cell viewer did not show the right-clicked value',
+  );
+  await page
+    .locator('.cell-viewer-modal .modal-footer')
+    .getByRole('button', { name: '关闭', exact: true })
+    .click();
+  await page.waitForFunction(() => !document.querySelector('.cell-viewer-modal'), null, {
+    timeout: 3000,
+  });
+
   // CodeMirror：输入时自动补全、Ctrl+Shift+F 格式化、Ctrl+Z 撤销格式化。
   await page.locator('.cm-content').fill('sel');
   await page.waitForSelector('.cm-tooltip-autocomplete', { timeout: 5000 });

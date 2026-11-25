@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RevoGrid } from '@revolist/react-datagrid';
 import type { QueryCell, QueryColumn } from '@shared/ipc-contract';
 import { normalizePastedValue, parseClipboardTsv } from '@shared/table-paste';
@@ -36,6 +36,8 @@ interface ResultGridProps {
   onDeleteRow?: () => void;
   /** 把当前选中区域交给上层打开导出对话框。 */
   onExportRange?: (columns: QueryColumn[], rows: QueryCell[][]) => void;
+  /** 右键「查看单元格」：打开完整值查看器。 */
+  onViewCell?: (rowIndex: number, columnIndex: number) => void;
   /** 表数据页的布局记忆键；为空时不做持久化（普通查询结果）。 */
   layoutKey?: string;
   /** Excel / TSV 粘贴：行号 + 每个矩阵列对应的实际列下标。 */
@@ -59,7 +61,9 @@ interface GridColumnLayout {
 }
 
 function emptyLayout(): GridColumnLayout {
-  return { widths: {}, hidden: [], pinned: 1 };
+  // 默认不固定列：RevoGrid 的固定列是独立视口，鼠标拖选无法越过固定区边界，
+  // 默认把第一列固定住会让“从 id 拖选到其他列”直接失效。需要时由「列」面板显式固定。
+  return { widths: {}, hidden: [], pinned: 0 };
 }
 
 function readLayout(key: string | undefined): GridColumnLayout {
@@ -162,6 +166,7 @@ export function ResultGrid({
   onRowRangeChange,
   onDeleteRow,
   onExportRange,
+  onViewCell,
   layoutKey,
   onPasteCells,
   invalidCells,
@@ -170,6 +175,20 @@ export function ResultGrid({
   const readOnlySet = useMemo(() => new Set(readOnlyColumns), [readOnlyColumns]);
   const requiredSet = useMemo(() => new Set(requiredColumns), [requiredColumns]);
   const [layout, setLayout] = useState<GridColumnLayout>(() => readLayout(layoutKey));
+  /** 可见列的实际下标（按表格顺序）。RevoGrid 的坐标只统计可见列。 */
+  const visibleIndexes = useMemo(
+    () =>
+      columns
+        .map((_, index) => index)
+        .filter((index) => !layout.hidden.includes(columns[index]!.name)),
+    [columns, layout.hidden],
+  );
+  /** 被固定的可见列数量。 */
+  const pinnedVisibleCount = Math.min(Math.max(layout.pinned, 0), visibleIndexes.length);
+  // RevoGrid 的焦点/选区 x 是“视口内坐标”：colPinStart 从 0 开始，
+  // rgCol 从固定列之后开始。换算成可见列下标时要补上这个偏移。
+  const viewportOffset = (colType: string | null | undefined): number =>
+    colType === 'colPinStart' ? 0 : pinnedVisibleCount;
   const [cellMenu, setCellMenu] = useState<{
     x: number;
     y: number;
@@ -185,6 +204,31 @@ export function ResultGrid({
   const selectedRangeRef = useRef(selectedRange);
   selectedRangeRef.current = selectedRange;
   const [copyNotice, setCopyNotice] = useState<string | null>(null);
+  /** 当前按下的是右键：RevoGrid 的右键 mousedown 会把选区收缩成单元格，需要保留原选区。 */
+  const rightClickRef = useRef(false);
+  /** 点击列头选中整列（普通查询结果；表数据页列头仍用于排序）。 */
+  const selectColumn = useCallback(
+    (columnIndex: number) => {
+      const element = gridRef.current;
+      if (!element || rows.length === 0) return;
+      const visible = visibleIndexes.indexOf(columnIndex);
+      if (visible < 0) return;
+      const colType = visible < pinnedVisibleCount ? 'colPinStart' : 'rgCol';
+      const x = visible - viewportOffset(colType);
+      const api = element as unknown as {
+        setCellsFocus?: (
+          start: { x: number; y: number },
+          end: { x: number; y: number },
+          colType?: string,
+        ) => Promise<void>;
+      };
+      void api
+        .setCellsFocus?.({ x, y: 0 }, { x, y: rows.length - 1 }, colType)
+        .catch(() => undefined);
+      setSelectedRange({ x: columnIndex, y: 0, x1: columnIndex, y1: rows.length - 1 });
+    },
+    [rows.length, visibleIndexes, pinnedVisibleCount],
+  );
 
   useEffect(() => {
     setLayout(readLayout(layoutKey));
@@ -205,9 +249,12 @@ export function ResultGrid({
   useEffect(() => {
     const element = gridRef.current;
     if (!element || autoFocused.current || !editable) return;
-    const visible = columns.filter((column) => !layout.hidden.includes(column.name));
-    const firstWritable = visible.findIndex((column) => !readOnlySet.has(column.name));
+    const firstWritable = visibleIndexes.findIndex(
+      (index) => !readOnlySet.has(columns[index]!.name),
+    );
     if (firstWritable < 0) return;
+    const focusColType = firstWritable < pinnedVisibleCount ? 'colPinStart' : 'rgCol';
+    const focusVisibleX = firstWritable - viewportOffset(focusColType);
     // 自动聚焦/数据刷新后的焦点不是用户选的，粘贴按行尾追加。
     autoPasteAtEnd.current = true;
 
@@ -229,13 +276,18 @@ export function ResultGrid({
         setCellsFocus?: (
           start: { x: number; y: number },
           end: { x: number; y: number },
+          colType?: string,
         ) => Promise<void>;
       };
       const focusCell = () => {
         // 空表没有可聚焦的行；宿主焦点已足够让 Ctrl+V 的 paste 事件落到我们手里。
         if (rowsLengthRef.current <= 0) return;
         void api
-          .setCellsFocus?.({ x: firstWritable, y: 0 }, { x: firstWritable, y: 0 })
+          .setCellsFocus?.(
+            { x: focusVisibleX, y: 0 },
+            { x: focusVisibleX, y: 0 },
+            focusColType,
+          )
           .catch(() => undefined);
       };
       focusCell();
@@ -257,7 +309,15 @@ export function ResultGrid({
       window.clearTimeout(timer);
       if (retry !== null) window.clearTimeout(retry);
     };
-  }, [editable, rows.length, columns, layout.hidden, readOnlySet]);
+  }, [
+    editable,
+    rows.length,
+    columns,
+    layout.hidden,
+    readOnlySet,
+    visibleIndexes,
+    pinnedVisibleCount,
+  ]);
 
   // 用户一旦在网格里点选或键盘移动到别的单元格，粘贴就按当前焦点改写，
   // 而不是继续使用“打开页签时的行尾追加”语义。
@@ -286,13 +346,31 @@ export function ResultGrid({
         clear();
       }
     };
+    const onPointerDown = (event: PointerEvent) => {
+      rightClickRef.current = event.button === 2;
+    };
+    const onPointerUp = () => {
+      rightClickRef.current = false;
+    };
+    // 右键只用于打开菜单：拦掉网格自己的 mousedown，避免把它当成一次选区，
+    // 把拖选/整列高亮收缩成单个单元格。目标单元格由 contextmenu 落点计算。
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.button === 2) event.stopPropagation();
+    };
     element.addEventListener('pointerdown', clear, true);
+    element.addEventListener('pointerdown', onPointerDown, true);
+    element.addEventListener('mousedown', onMouseDown, true);
     element.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerup', onPointerUp, true);
     return () => {
       element.removeEventListener('pointerdown', clear, true);
+      element.removeEventListener('pointerdown', onPointerDown, true);
+      element.removeEventListener('mousedown', onMouseDown, true);
       element.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('pointerup', onPointerUp, true);
     };
-  }, []);
+    // 空结果时组件只渲染占位、没有 revo-grid；等列出现后要重新绑定。
+  }, [columns]);
 
   // 表数据页的粘贴统一在 workspace 捕获阶段处理。RevoGrid 的 clipboard 组件只在
   // overlay 挂载时存在（空表、翻页/排序后没有内部焦点时会卸载），不能依赖它；
@@ -327,9 +405,6 @@ export function ResultGrid({
       }
       if (values.length === 0) return;
 
-      const visibleIndexes = columns
-        .map((_, index) => index)
-        .filter((index) => !layout.hidden.includes(columns[index]!.name));
       const firstWritable = visibleIndexes.findIndex(
         (index) => !readOnlySet.has(columns[index]!.name),
       );
@@ -341,7 +416,10 @@ export function ResultGrid({
       event.stopPropagation();
 
       const api = element as unknown as {
-        getFocused?: () => Promise<{ cell?: { x: number; y: number } } | null>;
+        getFocused?: () => Promise<{
+          cell?: { x: number; y: number };
+          colType?: string;
+        } | null>;
       };
       void (async () => {
         const live = await api.getFocused?.().catch(() => null);
@@ -351,7 +429,11 @@ export function ResultGrid({
         const liveCell = live?.cell;
         const pasteAtEnd = autoPasteAtEnd.current || !liveCell;
         const startRow = pasteAtEnd || !liveCell ? rows.length : liveCell.y;
-        const startVisible = pasteAtEnd || !liveCell ? firstWritable : liveCell.x;
+        // getFocused 的 x 是视口内坐标，固定列会把主区整体右移，需要补偏移。
+        const startVisible =
+          pasteAtEnd || !liveCell
+            ? firstWritable
+            : viewportOffset(live?.colType) + liveCell.x;
         if (startVisible < 0) return;
 
         const columnIndexes = visibleIndexes.slice(startVisible, startVisible + width);
@@ -366,7 +448,16 @@ export function ResultGrid({
 
     workspace.addEventListener('paste', handler, true);
     return () => workspace.removeEventListener('paste', handler, true);
-  }, [editable, onPasteCells, columns, rows, layout.hidden, readOnlySet]);
+  }, [
+    editable,
+    onPasteCells,
+    columns,
+    rows,
+    layout.hidden,
+    readOnlySet,
+    visibleIndexes,
+    pinnedVisibleCount,
+  ]);
 
   // 追加待提交行（粘贴/新增行）后滚动到新行；否则数据在 200 行之外，
   // 用户看不到任何变化，容易以为粘贴失败。
@@ -443,8 +534,9 @@ export function ResultGrid({
           ...(pinned ? { pin: 'colPinStart' } : {}),
           filter: 'string',
           ...(editor ? { editor } : {}),
-          // 普通查询结果使用网格本地排序；表数据页由列头点击触发服务端 ORDER BY。
-          sortable: !onHeaderClick,
+          // 排序统一由外部处理（表数据页点列头 → 服务端 ORDER BY）；
+          // 普通查询结果点列头用于选中整列，不启用 RevoGrid 本地排序。
+          sortable: false,
           cellProperties: ((props: {
             rowIndex?: number;
             model?: Record<string, unknown>;
@@ -469,16 +561,14 @@ export function ResultGrid({
               : typeof editableFromRow === 'number'
                 ? (params: { rowIndex: number }) => params.rowIndex < editableFromRow
                 : false,
-          // 列头悬停展示数据库返回的类型；没有类型信息时不伪造。
-          ...(column.declaredType
-            ? {
-                columnProperties: () => ({
-                  title: `${column.name} · ${column.declaredType}${
-                    requiredSet.has(column.name) ? ' · 必填' : ''
-                  }`,
-                }),
-              }
-            : {}),
+          // 列头悬停展示数据库返回的类型（没有不伪造）；普通查询结果提示可点选整列。
+          columnProperties: () => {
+            const title = [column.name];
+            if (column.declaredType) title.push(column.declaredType);
+            if (requiredSet.has(column.name)) title.push('必填');
+            if (!layoutKey) title.push('点击列头选中整列');
+            return { title: title.join(' · ') };
+          },
         },
       ];
     }) as any[];
@@ -492,9 +582,9 @@ export function ResultGrid({
     layout.hidden,
     layout.widths,
     layout.pinned,
-    onHeaderClick,
     requiredSet,
     invalidCells,
+    layoutKey,
   ]);
 
   const source = useMemo(
@@ -549,27 +639,36 @@ export function ResultGrid({
     return () => element.removeEventListener('afteredit', handler);
   }, [editable, onCellChange, onCellsChange]);
 
-  // 列头点击交给上层生成 ORDER BY（服务端排序）。
+  // 列头点击：表数据页交给上层生成 ORDER BY（服务端排序）；普通查询结果
+  // 没有 onHeaderClick，点击列头改为选中整列（不再做 RevoGrid 本地排序）。
   useEffect(() => {
     const element = gridRef.current;
-    if (!element || !onHeaderClick) return;
+    if (!element) return;
 
     const handler = (event: Event) => {
       const column = (
         event as CustomEvent<{ prop?: string; originalEvent?: MouseEvent }>
       ).detail;
       if (!column || typeof column.prop !== 'string' || !column.prop.startsWith('c')) return;
+      // 过滤按钮不是列头点击。
+      const origin = column.originalEvent?.target;
+      if (origin instanceof Element && origin.closest('.rv-filter, .filter-button-wrapper')) {
+        return;
+      }
 
       const index = Number(column.prop.slice(1));
       const target = columns[index];
-      if (target) {
+      if (!target) return;
+      if (onHeaderClick) {
         onHeaderClick(target.name, Boolean(column.originalEvent?.shiftKey));
+        return;
       }
+      selectColumn(index);
     };
 
     element.addEventListener('headerclick', handler);
     return () => element.removeEventListener('headerclick', handler);
-  }, [columns, onHeaderClick]);
+  }, [columns, onHeaderClick, selectColumn]);
 
   // 记录当前聚焦单元格，供「查看单元格」与「删除选中行」使用。
   useEffect(() => {
@@ -584,12 +683,24 @@ export function ResultGrid({
         const columnIndex = Number(detail.prop.slice(1));
         if (Number.isInteger(columnIndex) && columnIndex >= 0) {
           onCellFocus?.(detail.rowIndex, columnIndex);
-          setSelectedRange({
-            x: columnIndex,
-            y: detail.rowIndex,
-            x1: columnIndex,
-            y1: detail.rowIndex,
-          });
+          // 右键点在已选区域里时保留多格选区，否则右键菜单的“复制区域/导出”
+          // 只能拿到被收缩后的单个单元格。
+          const current = selectedRangeRef.current;
+          const keepRange =
+            rightClickRef.current &&
+            current !== null &&
+            columnIndex >= Math.min(current.x, current.x1) &&
+            columnIndex <= Math.max(current.x, current.x1) &&
+            detail.rowIndex >= Math.min(current.y, current.y1) &&
+            detail.rowIndex <= Math.max(current.y, current.y1);
+          if (!keepRange) {
+            setSelectedRange({
+              x: columnIndex,
+              y: detail.rowIndex,
+              x1: columnIndex,
+              y1: detail.rowIndex,
+            });
+          }
         }
       }
     };
@@ -604,19 +715,44 @@ export function ResultGrid({
     if (!element) return;
 
     const handler = (event: MouseEvent) => {
-      if (!focusedCell) return;
+      // 以右键落点为准：表头点选整列后网格内部焦点可能已经清空，
+      // 只靠 focusedCell 会导致右键菜单打不开、或定位到旧单元格。
+      const cellElement = (event.target as HTMLElement | null)?.closest?.(
+        '[data-rgrow][data-rgcol]',
+      ) as HTMLElement | null;
+      let target: { rowIndex: number; columnIndex: number } | null = null;
+      if (cellElement) {
+        const viewport = cellElement.closest('revogr-viewport-scroll');
+        const colType = viewport?.querySelector('revogr-data')?.getAttribute('col-type');
+        const row = Number(cellElement.getAttribute('data-rgrow'));
+        const visible = Number(cellElement.getAttribute('data-rgcol'));
+        const columnIndex =
+          colType && colType !== 'rowHeaders'
+            ? visibleIndexes[viewportOffset(colType) + visible]
+            : undefined;
+        if (Number.isInteger(row) && row >= 0 && columnIndex !== undefined) {
+          target = { rowIndex: row, columnIndex };
+        }
+      }
+      if (!target) {
+        if (!focusedCell) return;
+        target = focusedCell;
+      }
       event.preventDefault();
+      // 菜单挂载后会监听 window 的 contextmenu 关闭自己；不阻断冒泡，
+      // 会被同一个事件立即关掉（Workspace 的标签菜单同理）。
+      event.stopPropagation();
       setCellMenu({
         x: event.clientX,
         y: event.clientY,
-        rowIndex: focusedCell.rowIndex,
-        columnIndex: focusedCell.columnIndex,
+        rowIndex: target.rowIndex,
+        columnIndex: target.columnIndex,
       });
     };
 
     element.addEventListener('contextmenu', handler);
     return () => element.removeEventListener('contextmenu', handler);
-  }, [focusedCell]);
+  }, [focusedCell, visibleIndexes, pinnedVisibleCount]);
 
   const copySelection = async () => {
     const range =
@@ -690,31 +826,44 @@ export function ResultGrid({
   const menuReadOnly = menuColumn ? readOnlySet.has(menuColumn.name) : true;
   const menuIsInsert = cellMenu ? insertRows.includes(cellMenu.rowIndex) : false;
 
-  // 记录拖拽/Shift 选择的行区间，供批量删除。
+  // 记录拖拽/Shift 选择的区域：RevoGrid 的拖选不会触发 `beforerange`
+  // （该事件只在自动填充路径发出），但每个视口 overlay 都会冒泡 `setrange`。
+  // 坐标是视口内坐标，固定列会让主区 x 从 0 重新计数，必须按 colType 补偏移。
   useEffect(() => {
     const element = gridRef.current;
-    if (!element || !onRowRangeChange) return;
+    if (!element) return;
 
     const handler = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      const viewport = target?.closest?.('revogr-viewport-scroll');
+      const colType = viewport
+        ?.querySelector?.('revogr-data')
+        ?.getAttribute('col-type');
+      // 行号列不是数据区域，忽略。
+      if (!colType || colType === 'rowHeaders') return;
       const detail = (
-        event as CustomEvent<{
-          newRange?: { x?: number; y?: number; x1?: number; y1?: number };
-        }>
+        event as CustomEvent<{ x?: number; y?: number; x1?: number; y1?: number }>
       ).detail;
-      const range = detail?.newRange;
-      if (!range || typeof range.y !== 'number' || typeof range.y1 !== 'number') return;
       if (
-        typeof range.x === 'number' &&
-        typeof range.x1 === 'number'
+        !detail ||
+        typeof detail.x !== 'number' ||
+        typeof detail.x1 !== 'number' ||
+        typeof detail.y !== 'number' ||
+        typeof detail.y1 !== 'number'
       ) {
-        setSelectedRange({ x: range.x, y: range.y, x1: range.x1, y1: range.y1 });
+        return;
       }
-      onRowRangeChange(Math.min(range.y, range.y1), Math.max(range.y, range.y1));
+      const offset = viewportOffset(colType);
+      const x = visibleIndexes[offset + detail.x];
+      const x1 = visibleIndexes[offset + detail.x1];
+      if (x === undefined || x1 === undefined) return;
+      setSelectedRange({ x, y: detail.y, x1, y1: detail.y1 });
+      onRowRangeChange?.(Math.min(detail.y, detail.y1), Math.max(detail.y, detail.y1));
     };
 
-    element.addEventListener('beforerange', handler);
-    return () => element.removeEventListener('beforerange', handler);
-  }, [onRowRangeChange]);
+    element.addEventListener('setrange', handler);
+    return () => element.removeEventListener('setrange', handler);
+  }, [onRowRangeChange, visibleIndexes, pinnedVisibleCount]);
 
   // F2 进入编辑、Delete 删除选中行（PRD §3.2）；编辑器内不拦截。
   useEffect(() => {
@@ -743,17 +892,21 @@ export function ResultGrid({
         const gridApi = element as unknown as {
           getFocused?: () => Promise<{
             cell?: { x: number; y: number };
+            column?: { prop?: string };
           } | null>;
           setCellEdit: (row: number, prop: string) => Promise<void>;
         };
         void (async () => {
           // 焦点状态可能还没同步到 React；优先读 RevoGrid 自己的当前焦点。
+          // cell.x 是视口内坐标（固定列会错位），有列 prop 时直接用 prop。
           const live = await gridApi.getFocused?.().catch(() => null);
-          const cell = live?.cell ?? fallback;
-          if (!cell) return;
-          const rowIndex = 'rowIndex' in cell ? cell.rowIndex : cell.y;
-          const columnIndex = 'columnIndex' in cell ? cell.columnIndex : cell.x;
-          await gridApi.setCellEdit(rowIndex, `c${columnIndex}`);
+          const liveProp = live?.column?.prop;
+          if (liveProp && live?.cell) {
+            await gridApi.setCellEdit(live.cell.y, liveProp);
+            return;
+          }
+          if (!fallback) return;
+          await gridApi.setCellEdit(fallback.rowIndex, `c${fallback.columnIndex}`);
         })();
         return;
       }
@@ -828,6 +981,11 @@ export function ResultGrid({
                   .writeText(value === null || value === undefined ? '' : String(value))
                   .catch(() => undefined);
               },
+            },
+            {
+              label: '查看单元格…',
+              disabled: !onViewCell,
+              onSelect: () => onViewCell?.(cellMenu.rowIndex, cellMenu.columnIndex),
             },
             {
               label: '导出选中区域…',
