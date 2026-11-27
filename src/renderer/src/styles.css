@@ -1558,14 +1558,6 @@ button:disabled {
   word-break: break-all;
 }
 
-.history-detail-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
 .view-select-input {
   width: 100%;
   min-height: 120px;
@@ -2409,9 +2401,9 @@ button:disabled {
   accent-color: var(--accent);
 }
 
-/* 查询历史 */
+/* 查询历史：左侧记录列表 + 右侧 SQL 高亮预览 */
 .history-modal {
-  width: min(780px, 100%);
+  width: min(1120px, 100%);
 }
 
 .history-body {
@@ -2472,13 +2464,80 @@ button:disabled {
   margin: 0;
 }
 
+.history-split {
+  display: flex;
+  min-height: 320px;
+  max-height: 54vh;
+  gap: 10px;
+}
+
 .history-list {
   display: flex;
-  max-height: 52vh;
+  min-width: 0;
+  flex: 1 1 42%;
   flex-direction: column;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+
+.history-preview {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 58%;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.history-preview-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.history-preview-error {
+  max-height: 96px;
+  margin: 0;
+  overflow: auto;
+  font-size: 11px;
+}
+
+.history-preview-sql {
+  flex: 1 1 auto;
+  min-height: 180px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-soft);
+}
+
+.history-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sql-preview {
+  margin: 0;
+  overflow: auto;
+  font-family:
+    "Cascadia Code",
+    "JetBrains Mono",
+    Consolas,
+    monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
+  tab-size: 2;
 }
 
 .history-row {
@@ -2496,6 +2555,16 @@ button:disabled {
 
 .history-row:hover {
   background: var(--panel-soft);
+}
+
+.history-row.is-selected {
+  background: var(--panel-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.history-row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .history-main {

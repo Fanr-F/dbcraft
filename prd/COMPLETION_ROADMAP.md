@@ -32,7 +32,7 @@
 | 通配符展开 | `SELECT *` 展开为**带别名**的列 | 有展开项，但按列名去重，多表会丢重复列 | **P0** |
 | 候选详情 | 名称、类型、所属表、schema、PK/FK 图标 | 只有类型/FK 描述 | **P1** |
 | 排序记忆 | 使用频率 + 收藏 + 最近使用 + 上下文 | 前缀/类型/上下文 + boost | **P1** |
-| 代码片段 | `ssf`/`ij` 等短码展开、可自定义 | 无 | P1 |
+| 代码片段 | `ssf`/`ij` 等短码展开、可自定义 | 无（设计见 `SNIPPET_DESIGN.md`） | **P0**（设计评审中） |
 | 临时表/表变量 | `#t`、`@t TABLE`、`SELECT INTO` 可补列 | 仅 CTE/派生表 | P1 |
 | 匹配方式 | 前缀 / 包含 / 驼峰可配 | 严格前缀 + 限定符下按 `_` 词段命中（`sys.sql` / `sys.dm_sql` → `dm_exec_sql_text`） | P2 |
 | 重构 | 限定/取消限定、插入/移除别名、重命名 | 自动别名开关 | P2 |
@@ -97,10 +97,13 @@
 
 #### B2. 代码片段
 
-- 内置片段：`ssf` → `SELECT * FROM`、`sst` → `SELECT TOP 10 * FROM`、`ij` → `INNER JOIN ... ON ...`、`cte` → `WITH ... AS (...)`。
-- 候选 `kind='snippet'`，`insertText` 支持 CodeMirror snippet 占位符（`${1:table}`）。
-- 后续：设置面板/JSON 自定义片段；按方言过滤（MSSQL 的 `TOP`）。
-- 验收：`test:sql-completion` 覆盖片段候选与插入；手动验收光标位置。
+- 设计见 `SNIPPET_DESIGN.md`（先评审设计，再实现）。
+- 首期范围：补全弹层里出现短码候选（`ssf` → `SELECT * FROM `），内置默认片段集 + 设置内自定义，未连接标签也可用；弹层关闭时支持短码 + Tab 直接展开。
+- 默认集：把本机 Redgate SQL Prompt 的 70 条片段在开发期转换成 `src/shared/snippet-defaults.ts`，不做运行时导入器/兼容层；按方言改写。
+- 方言作用域：`all` / `mssql` / `mysql`（MySQL 系共用）/ `sqlite`；同一短码可在不同作用域各有一条（如 `st100` 的 MSSQL `TOP` 与 MySQL/SQLite `LIMIT` 版本），补全按当前编辑器方言过滤。
+- 设置弹窗同步改版为「左侧分类 + 右侧内容」，新增独立「SQL 片段」分类；默认片段也出现在管理列表中，可编辑/禁用/删除。
+- 后续（P1）：命名 Literal/选区包裹、导入/导出 JSON；P2 再做使用频率排序。
+- 验收：`test:settings`（归一化）、`test:snippets`（默认集完整性）、`test:completion-core`（候选生成）、`e2e:sqlite`（输入 `ssf` → Tab 展开；弹层关闭时直接 Tab；设置左分类含「SQL 片段」）。
 
 ### Phase C：语义层
 
@@ -132,10 +135,10 @@
 
 ## 5. 建议顺序
 
-1. A1 通配符展开（先修正确性）；
-2. B1 使用频率 + 收藏（最接近 SQL Prompt 的“顺手”感）；
-3. A2 候选详情 + A3 匹配方式；
-4. B2 代码片段；
+1. B2 代码片段（`SNIPPET_DESIGN.md`，当前下一项）；
+2. A1 通配符展开（先修正确性）；
+3. B1 使用频率 + 收藏（最接近 SQL Prompt 的“顺手”感）；
+4. A2 候选详情 + A3 匹配方式；
 5. C1 临时表/表变量；
 6. C2 重构；C3 弹层按需。
 

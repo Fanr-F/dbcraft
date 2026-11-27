@@ -804,7 +804,23 @@ try {
     null,
     { timeout: 5000 },
   );
-  await page.locator('.history-row').first().click();
+  // 左侧列表选中后，右侧应显示同一条记录的完整 SQL 并做语法高亮。
+  const historyRow = page.locator('.history-row', { hasText: 'SELECT' }).first();
+  await historyRow.click();
+  await page.waitForFunction(
+    () => {
+      const preview = document.querySelector('.history-preview-sql');
+      return (
+        Boolean(preview?.textContent?.includes('SELECT')) &&
+        Boolean(preview?.querySelector('.cm-sql-keyword'))
+      );
+    },
+    null,
+    { timeout: 5000 },
+  );
+  const previewText = await page.locator('.history-preview-sql').innerText();
+  assert(previewText.includes('SELECT'), 'history preview missing selected SQL');
+  await historyRow.dblclick();
   await page.waitForFunction(
     () => !document.querySelector('.history-modal'),
     null,

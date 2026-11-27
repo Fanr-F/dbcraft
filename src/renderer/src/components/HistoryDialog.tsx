@@ -10,8 +10,8 @@ import { DATABASE_TYPES, DATABASE_TYPE_LABELS } from '@shared/ipc-contract';
 import { historyToCsv, historyToSql } from '@shared/history-export';
 import type { SavedConnection } from '../types';
 import { maskSensitiveSql } from '../utils/sql-mask';
-import { HistoryDetailDialog } from './HistoryDetailDialog';
 import { Icon } from './Icon';
+import { SqlPreview } from './SqlPreview';
 
 interface HistoryDialogProps {
   connections: SavedConnection[];
@@ -127,7 +127,7 @@ export function HistoryDialog({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [detail, setDetail] = useState<HistoryRecord | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [masked, setMasked] = useState(defaultMasked);
 
   const knownConnectionIds = useMemo(
@@ -136,6 +136,21 @@ export function HistoryDialog({
   );
   const isDeletedConnection = (record: HistoryRecord) =>
     record.connectionId.length > 0 && !knownConnectionIds.has(record.connectionId);
+
+  const selectedRecord = useMemo(
+    () => records.find((record) => record.id === selectedId) ?? null,
+    [records, selectedId],
+  );
+
+  /** 列表刷新/删除后保持选中；当前选中不存在时回落到第一条。 */
+  useEffect(() => {
+    setSelectedId((current) => {
+      if (current !== null && records.some((record) => record.id === current)) {
+        return current;
+      }
+      return records[0]?.id ?? null;
+    });
+  }, [records]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -337,7 +352,7 @@ export function HistoryDialog({
         <header className="modal-header">
           <div>
             <h2 id="history-title">查询历史</h2>
-            <p>点击记录插入到编辑器光标处；当前最多展示 {limit} 条，可按 200 条加载更多。Ctrl+E 可随时打开。</p>
+            <p>单击记录在右侧预览 SQL（语法高亮）；双击或点「插入编辑器」在标签栏打开。当前最多展示 {limit} 条，可按 200 条加载更多。Ctrl+E 可随时打开。</p>
           </div>
           <button type="button" className="icon-btn" aria-label="关闭" onClick={onClose}>
             <Icon name="close" />
@@ -488,106 +503,164 @@ export function HistoryDialog({
               {hasFilters ? '没有匹配的历史记录' : '执行任意 SQL 后，这里会自动保存记录'}
             </div>
           ) : (
-            <div className="history-list">
-              {records.map((record) => (
-                <div
-                  key={record.id}
-                  className="history-row"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onInsert(record)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      onInsert(record);
-                    }
-                  }}
-                  title={displaySql(record)}
-                >
-                  <div className="history-main">
-                    <span className="history-sql">
-                      {highlightMatch(snippetFor(displaySql(record), query), query)}
-                    </span>
-                    <span className="history-meta">
-                      <span className={`badge status-${record.status}`}>
-                        {STATUS_LABELS[record.status]}
+            <div className="history-split">
+              <div className="history-list">
+                {records.map((record) => (
+                  <div
+                    key={record.id}
+                    className={`history-row${record.id === selectedId ? ' is-selected' : ''}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-current={record.id === selectedId ? 'true' : undefined}
+                    onClick={() => setSelectedId(record.id)}
+                    onDoubleClick={() => onInsert(record)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        onInsert(record);
+                      } else if (event.key === ' ') {
+                        event.preventDefault();
+                        setSelectedId(record.id);
+                      }
+                    }}
+                    title="单击预览，双击插入编辑器"
+                  >
+                    <div className="history-main">
+                      <span className="history-sql">
+                        {highlightMatch(snippetFor(displaySql(record), query), query)}
                       </span>
-                      <span>{formatTime(record.lastExecutedAt)}</span>
-                      <span>{record.durationMs} ms</span>
-                      {record.execCount > 1 && <span>×{record.execCount}</span>}
-                      <span>{DATABASE_TYPE_LABELS[record.dialect] ?? record.dialect}</span>
-                      <span>{SOURCE_LABELS[record.source]}</span>
-                      {record.connectionName && <span>{record.connectionName}</span>}
-                      {isDeletedConnection(record) && (
-                        <span className="badge badge-warn" title={record.connectionName}>
-                          连接已删除
+                      <span className="history-meta">
+                        <span className={`badge status-${record.status}`}>
+                          {STATUS_LABELS[record.status]}
                         </span>
-                      )}
-                    </span>
+                        <span>{formatTime(record.lastExecutedAt)}</span>
+                        <span>{record.durationMs} ms</span>
+                        {record.execCount > 1 && <span>×{record.execCount}</span>}
+                        <span>{DATABASE_TYPE_LABELS[record.dialect] ?? record.dialect}</span>
+                        <span>{SOURCE_LABELS[record.source]}</span>
+                        {record.connectionName && <span>{record.connectionName}</span>}
+                        {isDeletedConnection(record) && (
+                          <span className="badge badge-warn" title={record.connectionName}>
+                            连接已删除
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-btn history-delete"
+                      title="复制 SQL"
+                      aria-label="复制此条 SQL"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void copySql(record);
+                      }}
+                    >
+                      <Icon name="copy" size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn history-delete"
+                      title="仅看此连接"
+                      aria-label="仅看此连接的历史"
+                      disabled={!record.connectionId}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        filterByConnection(record);
+                      }}
+                    >
+                      <Icon name="filter" size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn history-delete"
+                      title="插入并执行"
+                      aria-label="插入并执行此条历史"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onRun(record);
+                      }}
+                    >
+                      <Icon name="play" size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn history-delete"
+                      title="删除此条"
+                      aria-label="删除此条历史"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void removeRecord(record.id);
+                      }}
+                    >
+                      <Icon name="close" size={12} />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="icon-btn history-delete"
-                    title="复制 SQL"
-                    aria-label="复制此条 SQL"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void copySql(record);
-                    }}
-                  >
-                    <Icon name="copy" size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn history-delete"
-                    title="仅看此连接"
-                    aria-label="仅看此连接的历史"
-                    disabled={!record.connectionId}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      filterByConnection(record);
-                    }}
-                  >
-                    <Icon name="filter" size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn history-delete"
-                    title="详情"
-                    aria-label="查看历史详情"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setDetail(record);
-                    }}
-                  >
-                    <Icon name="search" size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn history-delete"
-                    title="插入并执行"
-                    aria-label="插入并执行此条历史"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onRun(record);
-                    }}
-                  >
-                    <Icon name="play" size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn history-delete"
-                    title="删除此条"
-                    aria-label="删除此条历史"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void removeRecord(record.id);
-                    }}
-                  >
-                    <Icon name="close" size={12} />
-                  </button>
-                </div>
-              ))}
+                ))}
+              </div>
+
+              <div className="history-preview">
+                {selectedRecord ? (
+                  <>
+                    <div className="history-preview-header">
+                      <span className={`badge status-${selectedRecord.status}`}>
+                        {STATUS_LABELS[selectedRecord.status]}
+                      </span>
+                      <span>{formatTime(selectedRecord.lastExecutedAt)}</span>
+                      <span>{selectedRecord.durationMs} ms</span>
+                      <span>×{selectedRecord.execCount}</span>
+                      <span>
+                        {DATABASE_TYPE_LABELS[selectedRecord.dialect] ?? selectedRecord.dialect}
+                      </span>
+                      <span>{SOURCE_LABELS[selectedRecord.source]}</span>
+                      {selectedRecord.databaseName && (
+                        <span>{selectedRecord.databaseName}</span>
+                      )}
+                      {selectedRecord.connectionName && (
+                        <span>{selectedRecord.connectionName}</span>
+                      )}
+                      {isDeletedConnection(selectedRecord) && (
+                        <span className="badge badge-warn">连接已删除</span>
+                      )}
+                      {masked && <span className="badge">脱敏显示</span>}
+                    </div>
+
+                    {selectedRecord.errorMessage && (
+                      <div className="form-error history-preview-error">
+                        {selectedRecord.errorMessage}
+                      </div>
+                    )}
+
+                    <SqlPreview
+                      sql={displaySql(selectedRecord)}
+                      highlight={query}
+                      className="history-preview-sql"
+                    />
+
+                    <div className="history-preview-actions">
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => void copySql(selectedRecord)}
+                      >
+                        复制 SQL
+                      </button>
+                      <button type="button" className="btn" onClick={() => onInsert(selectedRecord)}>
+                        插入编辑器
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => onRun(selectedRecord)}
+                      >
+                        插入并执行
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="history-empty">从左侧选择一条记录查看 SQL</div>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -649,23 +722,6 @@ export function HistoryDialog({
         </footer>
         </div>
       </div>
-
-      {detail && (
-        <HistoryDetailDialog
-          record={detail}
-          displaySql={displaySql(detail)}
-          connectionDeleted={isDeletedConnection(detail)}
-          onClose={() => setDetail(null)}
-          onInsert={(record) => {
-            setDetail(null);
-            onInsert(record);
-          }}
-          onRun={(record) => {
-            setDetail(null);
-            onRun(record);
-          }}
-        />
-      )}
     </>
   );
 }

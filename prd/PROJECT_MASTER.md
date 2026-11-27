@@ -39,6 +39,7 @@
 | `PRD.md` | 需求基线（v0.20）：分层、v1.0 基线、模块细节、§9 v1.x、技术附录 | **只读**；需求变化需单独评审后改 PRD | 产品、研发、测试 |
 | `FEATURE_MATRIX.md` | **功能总表**：按模块列出需要做的功能，标 `✅/🟡/❌/⏸` | 功能完成或新增需求时更新 | 所有人 |
 | `COMPLETION_ROADMAP.md` | SQL 补全竞品参考（SQL Prompt）与分阶段计划；只参考行为，不复制闭源代码 | 补全路线变化时更新 | 产品、研发 |
+| `SNIPPET_DESIGN.md` | SQL 片段（Snippet）设计稿：补全候选、插入行为、数据模型、设置管理与验收；未实现 | 片段需求/方案变化时更新 | 产品、研发 |
 | `TECH_DESIGN.md` | 技术设计：进程模型、IPC、驱动、存储、安全 | 架构变化时更新；可能滞后于代码 | 研发 |
 | `PROJECT_MASTER.md`（本文） | 连接/标签/会话模型、实现现状、缺陷、测试与验收、未完成项、UI 验收、变更流水 | 每次改动/验收后更新 | 所有人 |
 
@@ -313,7 +314,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 |---|---|---:|---|---|
 | MOD-01 连接管理 | 🟡 | 91% | 五类连接表单、测试连接、元数据库持久化（safeStorage）、编辑/复制/删除/断开、多级分组、搜索、最近使用、系统对象开关、生产危险语句拦截、SQLite 只读降级、库级 DDL、连接导入/导出、字符集、证书错误解释、超时、MSSQL 连接、多数据库对象树（库/schema/表/视图/存储过程/表子对象）、服务器实体与分组、独立 browse session | **v1.0 P0**：SQLite 文件拖入、认证插件字段、全量错误码、真实 Percona 与 MySQL 多库回归；H-02/H-03/H-04/H-08/H-09 |
 | MOD-02 SQL 编辑器 | 🟡 | 97% | 多标签、选区执行、取消、语法高亮、行号、括号匹配、格式化、关键字+函数+对象名补全、列/别名/限定名补全（W-20261109-19）、函数签名（W-20261109-20）、库/Schema/多段限定名/大小写跟随（W-20261109-21）、编辑器内多语句/多结果页签/消息面板与 `GO`/`DELIMITER` 分句（W-20261109-22）、草稿自动保存/恢复、关闭标签时写入查询历史（W-20261111-128）、SQL 文件打开/保存、多语句脚本窗口、整条语句表解析、`*` 展开、类型提示、版本感知、ATTACH/跨库列、排序/高亮、标识符引号、弹层定位/加载态/自动配对（W-20261113-02）、CTE/派生表列、引号标识符补全、`lower_case_table_names`（W-20261113-03）、编辑器内核 CodeMirror 6 + 第三方 `sql-formatter`（W-20261116-09）、INSERT 列清单/WHERE/ORDER BY 等列上下文补全与补全噪音过滤（W-20261116-11）、Tab 缩进/接受补全（W-20261116-12）、F5 执行/取消（W-20261116-13）、MSSQL `sys.`/`dbo.` 与 T-SQL 关键字补全（W-20261116-15）、补全候选去系统对象噪音与常用关键字优先（W-20261117-01）、WHERE/select list 列补全与 MSSQL 元数据串行（W-20261117-02） | **v1.0 P0**：人工真机逐项验收；**v1.x**：错误波浪线、参数化执行 |
-| MOD-03 查询历史 | 🟢 | 99% | history 表、成功/失败/取消记录、可关闭的 60s 去重、保留条数（含不限制）、FTS5 trigram 搜索（短查询回退 LIKE）、命中片段高亮、组合过滤（今天/自定义时间）、时间/耗时排序、详情、插入光标处、再次执行回到原连接/原库、复制/仅看此连接、连接已删除标记、JSON 导出、删除/清空、默认脱敏、写入队列与退出前 flush | 更完整的敏感内容识别、历史列表分页/加载更多 |
+| MOD-03 查询历史 | 🟢 | 99% | history 表、成功/失败/取消记录、可关闭的 60s 去重、保留条数（含不限制）、FTS5 trigram 搜索（短查询回退 LIKE）、命中片段高亮、组合过滤（今天/自定义时间）、时间/耗时排序、左右分栏（右侧完整 SQL 语法高亮预览，单击选中、双击/按钮插入，W-20261127-01）、再次执行回到原连接/原库、复制/仅看此连接、连接已删除标记、JSON 导出、删除/清空、默认脱敏、写入队列与退出前 flush | 更完整的敏感内容识别、历史列表分页/加载更多 |
 | MOD-04 UI DDL | 🟢 | 97% | 查看/复制 DDL、新建表/编辑表结构页签（列差异生成 ALTER、SQLite 整表重建、删除列输入表名确认）、MSSQL schema + IDENTITY、新建视图、加/删/重命名/修改列、重命名/删除表、删除视图、索引管理、表结构（列/索引/外键/CHECK/注释）、表注释编辑、多语句脚本逐条结果、库级 DDL | CHECK 约束编辑、列序调整、编辑页签内唯一约束/索引变更、SQLite 重建保留外键/触发器、MSSQL 默认值/computed/rowversion 编辑 |
 | MOD-05 表数据编辑 | 🟢 | 97% | 数据页、50/200/500/1000 分页、多列排序、类型化多条件过滤、单元格编辑、Excel/TSV 多行多列粘贴（超出末行自动生成待提交新增行、类型校验标红）、增删行/批量删行、单事务提交/回滚、乐观锁与 rowversion、本地撤销栈、主键修改确认、自增列写入、NULL/默认值、类型化编辑器、列布局记忆、必填标记、自动提交/确认、冲突预检/跳过、退出三选一、rowid 表、TSV 区域复制、网格右键菜单 | BLOB/大文本 hex 查看器仍只保留前 32 字节；粘贴校验只做明显类型错误，不做数据库级校验 |
 | MOD-06 结果与导出 | 🟡 | 96% | 结果网格、NULL 灰斜体、数字/日期右对齐、长文本悬停、列头选中整列、右键复制区域/单元格、单元格查看器、多结果页签/消息面板、CSV/JSON/SQL/Excel 导出、选中区域/多结果集导出、表数据流式 CSV（进度/取消/100MB 提示）、结果集全部加载（无行数上限，W-20261116-14） | 任意 SQL 的流式分页尚未实现（v1.x）；BLOB hex 查看；执行计划（v1.x） |
@@ -413,15 +414,17 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 - 搜索命中显示为命中附近片段并高亮；输入防抖 200ms。
 - 组合过滤：方言、状态、来源、连接（含已删除连接）、库名包含、今天/最近 1/7/30 天/自定义起止；排序：时间/耗时升降序。
 - 入口：工具栏、`Ctrl/Cmd+E`、编辑器右键“从历史插入”。
-- 行操作：插入光标处、再次执行、复制 SQL、仅看此连接、详情、删除；再次执行回到原连接/原库，原连接已删除时只插入编辑器并提示。
-- 详情面板、插入并执行、清空全部、按连接清空、导出当前筛选 JSON。
-- 赋值型敏感字段脱敏显示（`password/token/secret/... = '...'` → `'***'`），默认值由设置控制，只影响列表/详情/导出。
+- 面板为左右分栏：左侧筛选 + 记录列表，单击选中后在右侧显示该条完整 SQL，按 `tokenizeSql` 做关键字/字符串/注释语法高亮，搜索词同时在预览内高亮；双击记录或点右侧「插入编辑器」在新标签打开。
+- 右侧预览同时显示状态、时间、耗时、执行次数、方言、来源、库名、连接、错误摘要和脱敏标记；在没有选中记录时自动选中第一条。
+- 行操作：插入编辑器、再次执行、复制 SQL、仅看此连接、删除；再次执行回到原连接/原库，原连接已删除时只插入编辑器并提示。
+- 清空全部、按连接清空、导出当前筛选 JSON。
+- 赋值型敏感字段脱敏显示（`password/token/secret/... = '...'` → `'***'`），默认值由设置控制，只影响列表/预览/导出。
 - 内存写入队列 + 定时落库；退出或备份/恢复前 flush。
 
 主要缺口：
 
 - 敏感内容识别仅覆盖赋值型，不处理 INSERT 值等复杂形式。
-- 历史列表固定最多 200 条（`HistoryDialog.tsx:175`），尚未做分页/加载更多。
+- 历史列表默认 200 条，可「加载更多」到 1000 条（`HistoryDialog` 的 `limit`），不是真正的 offset 分页。
 - `.sql` / `.csv` 导出未做。
 
 #### 3.4.4 MOD-04 UI DDL
@@ -1396,7 +1399,8 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 
 - [~] `Ctrl/Cmd+E` 打开历史；弹窗打开时不叠加
 - [~] 搜索命中高亮命中片段；今天/自定义时间范围
-- [~] 行操作：插入光标处、再次执行、复制、仅看此连接、详情、删除
+- [~] 左右分栏：左侧列表，右侧显示选中记录完整 SQL 并做语法高亮 + 搜索命中高亮；单击选中、双击/按钮插入（W-20261127-01；E2E 覆盖）
+- [~] 行操作：插入编辑器、再次执行、复制、仅看此连接、删除
 - [~] 已删除连接显示标记，并仍可按连接筛选
 - [~] 默认脱敏、去重开关、保留条数“不限制”
 - [~] 再次执行回到原连接/原库；原连接已删除时只插入编辑器
@@ -1773,6 +1777,18 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261125-03 移除结果工具栏按钮，操作统一走网格右键菜单**：诉求是把结果上方那一串「查看单元格 / 复制单元格 / 复制列名 / 导出」按钮删掉。变更：`Workspace` 结果工具栏只保留标题和状态提示（行数/耗时、脚本进度、错误徽标），删除四个按钮及 `spacer`；`onExport` / `onCopyColumnNames` / `onCopyCell` props 和 App 里的 `copyFocusedCell` / `copyColumnNames` 一并删除；「查看单元格」改到 `ResultGrid` 右键菜单（新增菜单项「查看单元格…」和 `onViewCell(rowIndex, columnIndex)` prop，按右键落点定位，App 的 `viewCell` 优先用落点、回退当前聚焦单元格）；「复制单元格」「复制区域（TSV）」「导出选中区域…」原本就在右键菜单里，无需新增。`e2e:sqlite` 增加断言：结果工具栏没有按钮。涉及 `src/renderer/src/components/Workspace.tsx`、`src/renderer/src/features/grid/ResultGrid.tsx`、`src/renderer/src/App.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§3.4.6/§5.6/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；临时 Playwright 脚本确认结果工具栏只剩「结果 N 行 · X ms」、右键菜单含「查看单元格…」且能打开 `User 1` 完整值，临时脚本已删除。遗留/风险：「复制列名」入口被删除（需要时先选中整列复制）；导出对话框现在只从右键「导出选中区域…」进入，因此总是带选区、不再有“导出整个结果”的按钮入口；`loadAllForExport` 的整结果加载路径仍保留但当前 UI 不可达。
 
 - **W-20261125-04 右键打开菜单时保留已有选区**：诉求是查询结果选中区域后右键，选中显示会变（整段选区收缩成右键所在的单个单元格）。根因：RevoGrid 的每个视口 overlay 在 `mousedown`（不区分按键）里执行 `focus()`，右键也会把 selection store 的 focus/range 改成落点单元格；上一轮只在 React 的 `selectedRange` 里保留了范围，网格内部高亮仍会收缩。变更：`ResultGrid` 在 revo-grid 宿主上以捕获阶段拦截 `button === 2` 的 `mousedown`（`stopPropagation`），右键不再进入 RevoGrid 的选区逻辑；右键菜单本来已改为按 `event.target` 的 `data-rgrow`/`data-rgcol` + 视口 `col-type` 定位操作单元格，因此不依赖这次 focus。左键拖选/Shift 选择/键盘选择不变。`e2e:sqlite` 增加回归：拖选 3 列后右键，`getSelectedRange()` 仍是 3 列；整列选中后右键，范围与 `y1` 保持不变。涉及 `src/renderer/src/features/grid/ResultGrid.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§3.4.6/§5.6/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；临时 Playwright 脚本确认右键前后 `.selection-border-range` 宽度 412px 不变、整列高亮高度 270px 不变，复制 toast 仍为「1 行 × 3 列」/「10 行 × 1 列」，临时脚本已删除。遗留/风险：右键不移动网格内部焦点，因此 F2/键盘操作的目标仍停在上次左键位置；右键菜单的“设为 NULL/使用默认值”已按落点单元格定位，不受影响。
+
+- **W-20261127-01 查询历史改为左右分栏，右侧显示高亮 SQL 预览**：诉求是查询历史左侧保持现有列表，右侧直接显示选中记录里的 SQL 内容并高亮。变更：`HistoryDialog` 列表与预览改为 `.history-split` 左右布局——左侧仍为筛选 + 记录列表，单击记录选中（不再直接插入），右侧显示该条的完整 SQL、状态/时间/耗时/次数/方言/来源/库/连接/错误摘要，并提供「复制 SQL / 插入编辑器 / 插入并执行」；双击记录或按 Enter 仍插入编辑器（在新标签打开），自动选中第一条记录，选中项用 `.is-selected` + 左侧强调线标记；新增 `SqlPreview` 组件，复用 `utils/sql-highlight.ts` 的 `tokenizeSql` 做只读语法高亮（挂 `cm-sql-*` class，沿用编辑器深浅主题配色），并按搜索词在预览内额外高亮命中片段（可跨 token 边界）；删除已被右侧预览取代的 `HistoryDetailDialog.tsx` 与行内「详情」按钮；`.history-modal` 宽度增至 1120px。`e2e:sqlite` 更新历史用例：搜索后点击含 `SELECT` 的记录，断言右侧 `.history-preview-sql` 文本含 `SELECT` 且存在 `.cm-sql-keyword`，再双击该行断言弹窗关闭、编辑器有内容。涉及 `src/renderer/src/components/HistoryDialog.tsx`、新增 `src/renderer/src/components/SqlPreview.tsx`、删除 `src/renderer/src/components/HistoryDetailDialog.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`prd/SELF_TEST.md`、`prd/FEATURE_MATRIX.md`（M03-07）、`prd/TECH_DESIGN.md`（§10.2/§10.4）、`prd/PROJECT_MASTER.md`（§3.2/§3.4.3/§5.5/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过（E2E 覆盖右侧预览语法高亮与双击插入）。遗留/风险：单击不再直接插入，改为选中预览（双击/按钮插入），与旧操作习惯不同；预览使用轻量词法器而非 CodeMirror，宿主变量（如 MSSQL `@p`）与方言专属关键字按通用词表着色；长 SQL 在预览内横向滚动、不做自动换行；未人工检查浅色主题下的预览对比度。
+
+- **W-20261127-02 新增 SQL 片段（Snippet）设计稿**：诉求是先不写代码，把「补全里的短码展开」形成文档再评审。变更：新增 `prd/SNIPPET_DESIGN.md`，定义目标/非目标、P0–P2 分期、补全候选规则（有 needle、非字符串/注释、非限定符、按方言过滤）、排序与撞名、插入行为（整段替换、光标落末尾、不跟随大小写）、`SqlSnippet` 数据模型与 settings JSON 存储、归一化上限（200 条/单条 20k/总量 200k）、架构落点（`packages/sql-completion` 新增 `snippet` kind 与 `completionSnippetCandidates`；`App.requestCompletion` 在会话未就绪时也返回片段；`SqlEditor` 只加类型标签/图标；设置面板维护片段）、测试与验收（`test:settings`/`test:completion-core`/`e2e:sqlite`）以及风险与 5 条待确认项。同步 `prd/COMPLETION_ROADMAP.md`：B2 代码片段改为引用设计稿、里程碑提前到 P0、建议顺序调整为片段优先；`README.md` 与 `PROJECT_MASTER.md` §1.1 文档地图加入新文档。涉及 `prd/SNIPPET_DESIGN.md`、`prd/COMPLETION_ROADMAP.md`、`prd/PROJECT_MASTER.md`、`README.md`。验证：只做文档交叉核对（补全内核 `CompletionKind`/`rankCompletions`/`CompletionContext.inLiteral`、`App.requestCompletion` 的会话 early-return、`AppSettings` 与 `settings:save` 链路），未改代码、未跑构建。遗留/风险：设计稿待确认「自定义片段是否本期」「默认片段清单」「`$CURSOR$` 占位」「导入导出」「管理入口位置」；确认后再编码。
+
+- **W-20261127-03 SQL 片段设计评审结论与设置改版方案**：诉求是确认片段范围与设置 UI 方向，仍只更新文档、不写代码。评审结论：① 自定义片段本期做；② 默认片段必须出现在 Snippet Manager 中且可编辑；③ `$CURSOR$` 支持、排 P1；④ 导入/导出 JSON 需要、排 P1；⑤ 设置继续用现有模态弹窗，弹窗内部改为「左侧分类 + 右侧内容」，SQL 片段为独立分类。变更：`SNIPPET_DESIGN.md` 的 P0/P1 分期、默认片段说明、插入行为（新增 `$CURSOR$` 规则）、架构落点同步；新增 §6 设置弹窗改版（两栏布局、九类分类与现有设置项映射、SQL 片段列表/编辑视图、草稿与保存语义、默认片段可编辑）；§7 增加设置改版 E2E 与手工验收；§9 改为评审结论 + 剩余 5 条小项。`COMPLETION_ROADMAP.md` B2 同步首期范围（添加设置改版与默认可编辑）和验收。涉及 `prd/SNIPPET_DESIGN.md`、`prd/COMPLETION_ROADMAP.md`、`prd/PROJECT_MASTER.md`。验证：对照 `SettingsDialog.tsx` 现有字段与分区，确认 §6.2 覆盖主题/编辑器/补全/历史/超时/表数据/快捷键/数据备份与统计，无遗漏；未改代码、未跑构建。遗留/风险：默认片段清单、分类命名与顺序、导入导出 JSON 格式、底部「恢复默认」是否含片段、`$CURSOR$` 多标记处理仍待确认；设置弹窗改版工作量大于片段本身，排期需单独考虑。
+
+- **W-20261127-04 片段默认来源改为本机 Redgate 导入并定稿设置改版细节**：诉求是回答上一轮 5 个待确认项——默认片段用本机 `C:\Users\fanr\AppData\Local\Red Gate\SQL Prompt 9\Snippets`；分类按提案；JSON 导入支持合并/覆盖；底部恢复默认包含片段；`$CURSOR$` 多标记删除全部取第一个。只读检查该目录：70 个 `*.sqlpromptsnippet`，Visual Studio 片段 XML（`Header/Title/Shortcut/Description` + `Declarations/Literal` + `Code CDATA`），23 个带命名 Literal，占位符含 `$CURSOR$`（15）、`$SELECTEDTEXT$`（7）、`$SELECTIONSTART/END$`（各 2），无重复 Shortcut、全部 `Language="sql"`。变更：`SNIPPET_DESIGN.md` 增加 P0「从 Redgate 目录导入」（主进程目录选择 + 解析，默认探测 `SQL Prompt*`、单文件 1MB/最多 500 个、合并跳过同短码/覆盖替换），明确**不把 Redgate 片段内容提交进仓库**（MIT 仓库/可移植性），新增 §4.4 字段与占位符映射（Literal 有 Default 用 Default、空则用字面名；`$SELECTEDTEXT$` 置空；选区标记删除；P0 插入时删除 `$CURSOR$` 防字面量）、内置兜底集合收窄为 6 条、设置分类/恢复默认/JSON 格式按评审结论定稿、测试新增 `test:snippets` fixture 方案；`COMPLETION_ROADMAP.md` B2 同步 Redgate 导入。涉及 `prd/SNIPPET_DESIGN.md`、`prd/COMPLETION_ROADMAP.md`、`prd/PROJECT_MASTER.md`。验证：只读解析 70 个本机文件核对格式/占位符/重复 Shortcut，未复制片段内容进仓库、未改代码、未跑构建。遗留/风险：内置兜底集合、导入默认方言（建议 mssql）、选区类片段扁平化、目录通配范围、快捷键只读块删除仍待确认；Redgate 目录属用户本机第三方数据，不清空/不写入，只读解析。
+
+- **W-20261127-05 SQL 片段按方言作用域拆分**：诉求是 MSSQL 与 MySQL 语法不同，片段应区分方言。变更：`SNIPPET_DESIGN.md` 新增 §3.6 方言作用域——`SnippetDialect = 'all' | 'mssql' | 'mysql' | 'sqlite'`，MySQL/Percona/MariaDB 共用 `mysql`；同一短码可在不同作用域各有一条，同作用域内唯一、`all` 与具体作用域互斥；补全先按当前编辑器方言过滤再排序，未连接只展示 `all`。同步数据模型、归一化（按短码+方言去重）、设置编辑视图方言选项（全部/MSSQL/MySQL 系/SQLite）与列表方言筛选；Redgate 导入新增方言归属选项（默认自动识别：`GO`/`TOP`/方括号/sp_/`sys.` 等 T-SQL 特征 → mssql，否则 all；也可强制全部 MSSQL），合并冲突按短码+方言判断。测试补充跨方言同短码、自动识别、MySQL 系共用的用例。涉及 `prd/SNIPPET_DESIGN.md`、`prd/COMPLETION_ROADMAP.md`、`prd/PROJECT_MASTER.md`。验证：文档交叉核对，未改代码、未跑构建。遗留/风险：自动识别特征表可能误判（用户可手动改方言）；`all` 与具体作用域互斥意味着要做方言特化需先改/删通用片段；方言作用域是新增设计，尚未实现。
+
+- **W-20261127-06 片段改为内置 Redgate 默认集并按方言改写**：诉求是不做 Redgate 导入器/兼容层，直接把本机 `SQL Prompt 9\Snippets` 的片段做成默认值，并按 MSSQL/MySQL/SQLite 改写；同时确认片段属于补全、支持直接 Tab 展开。变更：`SNIPPET_DESIGN.md` 移除「导入 Redgate」P0 与 `snippet:import-redgate` IPC/主进程解析器设计，改为开发期把 70 条 `.sqlpromptsnippet` 转换为 `src/shared/snippet-defaults.ts`；新增 70 条默认短码/作用域映射表（`all`/`mssql`/`mysql`/`sqlite`，同一短码可拆成多条；`st100` MSSQL TOP 与 MySQL/SQLite LIMIT、`bt` START TRANSACTION、`atac` ALTER/MODIFY COLUMN、`cni`/`cuni` CREATE INDEX、`cp`/`csf` MySQL DELIMITER 等改写）；占位符转换规则（`$CURSOR$` 保留、Literal 扁平化、选区标记删除）；新增 §3.4.1 直接 Tab 展开（弹层关闭时完全匹配短码才展开，否则缩进；受补全总开关控制）；`$CURSOR$` 单光标定位建议提前到 P0（默认片段大量依赖），命名 Literal/选区仍 P1；设置片段分类移除导入按钮、保留 JSON 导入导出 P1；测试改为 `test:snippets` 默认集完整性 + 直接 Tab E2E。`COMPLETION_ROADMAP.md` B2 同步。涉及 `prd/SNIPPET_DESIGN.md`、`prd/COMPLETION_ROADMAP.md`、`prd/PROJECT_MASTER.md`。验证：只读解析 70 个本机文件并逐条建立映射（70/70 覆盖），未改代码、未跑构建。遗留/风险：默认片段来自第三方 Redgate 安装，随仓库/安装包分发需重新评估授权（已按用户决定内置）；70 条中 MySQL/SQLite 改写需人工验收；`$CURSOR$` 是否 P0 提前、`neo`/`yell` 彩蛋是否保留、70 条映射表是否最终认可仍待确认。
 
 ## 7. 附录：旧文档合并映射
 
