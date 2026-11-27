@@ -4690,7 +4690,7 @@ export default function App() {
     const result = await api.settings.save(next);
     if (!result.ok) return { ok: false, message: result.message };
     setSettings(result.settings);
-    showNotice('info', '设置已保存，新的结果行数上限从下次查询开始生效。');
+    showNotice('info', '设置已保存。');
     return { ok: true };
   };
 
@@ -4849,6 +4849,7 @@ export default function App() {
           onSelectResult={(index) => selectRunResult(activeTab.id, index)}
           onShowMessages={() => showRunMessages(activeTab.id)}
           connectionType={activeConnection?.input.type ?? null}
+          snippets={settings.snippets}
           sessionRuntime={activeRuntime}
           transaction={activeTransaction}
           onBeginTransaction={beginTransaction}

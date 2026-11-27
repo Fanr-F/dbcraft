@@ -5,6 +5,7 @@ import type {
   DatabaseType,
   QueryCell,
   ShortcutMap,
+  SqlSnippet,
   TableMeta,
 } from '@shared/ipc-contract';
 import type {
@@ -119,6 +120,8 @@ interface WorkspaceProps {
   run: RunState;
   running: boolean;
   connectionType: DatabaseType | null;
+  /** SQL 片段；补全弹层与直接 Tab 展开共用。 */
+  snippets: SqlSnippet[];
   sessionRuntime: SessionRuntime | null;
   transaction: TransactionRuntime;
   onBeginTransaction: () => void;
@@ -241,6 +244,7 @@ export function Workspace({
   run,
   running,
   connectionType,
+  snippets,
   sessionRuntime,
   transaction,
   onBeginTransaction,
@@ -834,6 +838,7 @@ export function Workspace({
           shortcuts={shortcuts}
           onRequestCompletion={onRequestCompletion}
           dialect={connectionType}
+          snippets={snippets}
         />
       </div>
       )}

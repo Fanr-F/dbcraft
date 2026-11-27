@@ -5,6 +5,7 @@ import type {
   LocalStats,
   ShortcutAction,
   ShortcutMap,
+  SqlSnippet,
 } from '@shared/ipc-contract';
 import {
   COMPLETION_DELAY_OPTIONS,
@@ -17,9 +18,11 @@ import {
   QUERY_TIMEOUT_OPTIONS,
   SHORTCUT_ACTIONS,
   DEFAULT_APP_SETTINGS,
+  normalizeSnippets,
 } from '@shared/settings';
 import { normalizeShortcut } from '../utils/shortcuts';
 import { Icon } from './Icon';
+import { SnippetSettingsPanel } from './SnippetSettingsPanel';
 
 interface SettingsDialogProps {
   settings: AppSettings;
@@ -27,6 +30,29 @@ interface SettingsDialogProps {
   onClose: () => void;
   onSave: (settings: AppSettings) => Promise<{ ok: boolean; message?: string }>;
 }
+
+type SettingsCategory =
+  | 'general'
+  | 'editor'
+  | 'completion'
+  | 'snippets'
+  | 'history'
+  | 'execution'
+  | 'table'
+  | 'shortcuts'
+  | 'data';
+
+const SETTINGS_CATEGORIES: Array<{ id: SettingsCategory; label: string }> = [
+  { id: 'general', label: '通用' },
+  { id: 'editor', label: '编辑器' },
+  { id: 'completion', label: '补全' },
+  { id: 'snippets', label: 'SQL 片段' },
+  { id: 'history', label: '查询历史' },
+  { id: 'execution', label: '执行与连接' },
+  { id: 'table', label: '表数据' },
+  { id: 'shortcuts', label: '快捷键' },
+  { id: 'data', label: '数据与备份' },
+];
 
 const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   run: '执行 SQL',
@@ -64,6 +90,10 @@ export function SettingsDialog({
   const [gridAutoCommit, setGridAutoCommit] = useState(settings.gridAutoCommit);
   const [gridConfirmCommit, setGridConfirmCommit] = useState(settings.gridConfirmCommit);
   const [shortcuts, setShortcuts] = useState<ShortcutMap>({ ...settings.shortcuts });
+  const [snippets, setSnippets] = useState<SqlSnippet[]>(() =>
+    settings.snippets.map((snippet) => ({ ...snippet })),
+  );
+  const [category, setCategory] = useState<SettingsCategory>('general');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [diagnosticsMessage, setDiagnosticsMessage] = useState<string | null>(null);
@@ -197,6 +227,7 @@ export function SettingsDialog({
     setGridAutoCommit(DEFAULT_APP_SETTINGS.gridAutoCommit);
     setGridConfirmCommit(DEFAULT_APP_SETTINGS.gridConfirmCommit);
     setShortcuts({ ...DEFAULT_SHORTCUTS });
+    setSnippets(DEFAULT_APP_SETTINGS.snippets.map((snippet) => ({ ...snippet })));
     setDiagnosticsMessage('已恢复默认值，点击「保存」后生效。');
   };
 
@@ -263,6 +294,11 @@ export function SettingsDialog({
         setError('快捷键存在冲突，请为每个动作设置不同的组合。');
         return;
       }
+      const normalizedSnippets = normalizeSnippets(snippets);
+      if (normalizedSnippets.length !== snippets.length) {
+        setError('片段配置无效：请检查短码、SQL 与方言作用域是否冲突。');
+        return;
+      }
       const result = await onSave({
         theme,
         editorFontSize,
@@ -281,6 +317,7 @@ export function SettingsDialog({
         historyMask,
         gridAutoCommit,
         gridConfirmCommit,
+        snippets: normalizedSnippets,
         shortcuts: normalizedShortcuts,
       });
       if (result.ok) {
@@ -296,7 +333,7 @@ export function SettingsDialog({
   return (
     <div className="modal-backdrop" onMouseDown={() => !busy && onClose()}>
       <div
-        className="modal"
+        className="modal settings-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
@@ -317,358 +354,383 @@ export function SettingsDialog({
           </button>
         </header>
 
-        <div className="modal-body">
-          <label className="field">
-            <span>主题</span>
-            <select
-              value={theme}
-              onChange={(event) =>
-                setTheme(event.target.value as 'dark' | 'light' | 'system')
-              }
-            >
-              <option value="dark">深色</option>
-              <option value="light">浅色</option>
-              <option value="system">跟随系统</option>
-            </select>
-          </label>
-
-          <label className="field">
-            <span>编辑器字号</span>
-            <select
-              value={editorFontSize}
-              onChange={(event) => setEditorFontSize(Number(event.target.value))}
-            >
-              {EDITOR_FONT_SIZE_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {option} px
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="field">
-            <span>编辑器字体</span>
-            <select
-              value={editorFontFamily}
-              onChange={(event) => setEditorFontFamily(event.target.value)}
-            >
-              {EDITOR_FONT_FAMILY_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="field">
-            <span>Tab 宽度</span>
-            <select
-              value={editorTabSize}
-              onChange={(event) => setEditorTabSize(Number(event.target.value))}
-            >
-              {EDITOR_TAB_SIZE_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="field">
-            <span>格式化关键字大小写</span>
-            <select
-              value={sqlKeywordCase}
-              onChange={(event) =>
-                setSqlKeywordCase(
-                  event.target.value as AppSettings['sqlKeywordCase'],
-                )
-              }
-            >
-              <option value="upper">大写</option>
-              <option value="lower">小写</option>
-              <option value="preserve">保持原样</option>
-            </select>
-          </label>
-
-          <label className="field field-check">
-            <span>启用 SQL 补全</span>
-            <input
-              type="checkbox"
-              checked={completionEnabled}
-              onChange={(event) => setCompletionEnabled(event.target.checked)}
-            />
-          </label>
-          <label className="field field-check">
-            <span>输入时自动弹出补全</span>
-            <input
-              type="checkbox"
-              checked={completionAutoTrigger}
-              disabled={!completionEnabled}
-              onChange={(event) => setCompletionAutoTrigger(event.target.checked)}
-            />
-          </label>
-          <label className="field field-check">
-            <span>FROM/JOIN 表名自动加别名</span>
-            <input
-              type="checkbox"
-              checked={completionTableAlias}
-              disabled={!completionEnabled}
-              onChange={(event) => setCompletionTableAlias(event.target.checked)}
-            />
-          </label>
-          <label className="field">
-            <span>自动补全延迟</span>
-            <select
-              value={completionDelayMs}
-              disabled={!completionEnabled || !completionAutoTrigger}
-              onChange={(event) => setCompletionDelayMs(Number(event.target.value))}
-            >
-              {COMPLETION_DELAY_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {option === 0 ? '立即' : `${option} ms`}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="field shortcut-settings">
-            <span>快捷键</span>
-            {SHORTCUT_ACTIONS.map((action) => (
-              <label className="check shortcut-row" key={action}>
-                <span>{SHORTCUT_LABELS[action]}</span>
-                <input
-                  value={shortcuts[action]}
-                  onChange={(event) =>
-                    setShortcuts((current) => ({ ...current, [action]: event.target.value }))
-                  }
-                  placeholder="如 Ctrl+Enter"
-                />
-              </label>
+        <div className="modal-body settings-body">
+          <nav className="settings-nav" aria-label="设置分类">
+            {SETTINGS_CATEGORIES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`settings-nav-item${category === item.id ? ' is-selected' : ''}`}
+                aria-current={category === item.id ? 'true' : undefined}
+                onClick={() => setCategory(item.id)}
+              >
+                {item.label}
+              </button>
             ))}
-            <p className="form-note">
-              格式如「Ctrl+Enter」「Ctrl+Shift+F」；保存时会自动规范化并检测重复。
-            </p>
+          </nav>
+
+          <div className="settings-content">
+            {category === 'general' && (
+              <>
+                <label className="field">
+                  <span>主题</span>
+                  <select
+                    value={theme}
+                    onChange={(event) =>
+                      setTheme(event.target.value as 'dark' | 'light' | 'system')
+                    }
+                  >
+                    <option value="dark">深色</option>
+                    <option value="light">浅色</option>
+                    <option value="system">跟随系统</option>
+                  </select>
+                </label>
+              </>
+            )}
+
+            {category === 'editor' && (
+              <>
+                <label className="field">
+                  <span>编辑器字号</span>
+                  <select
+                    value={editorFontSize}
+                    onChange={(event) => setEditorFontSize(Number(event.target.value))}
+                  >
+                    {EDITOR_FONT_SIZE_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option} px
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="field">
+                  <span>编辑器字体</span>
+                  <select
+                    value={editorFontFamily}
+                    onChange={(event) => setEditorFontFamily(event.target.value)}
+                  >
+                    {EDITOR_FONT_FAMILY_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="field">
+                  <span>Tab 宽度</span>
+                  <select
+                    value={editorTabSize}
+                    onChange={(event) => setEditorTabSize(Number(event.target.value))}
+                  >
+                    {EDITOR_TAB_SIZE_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="field">
+                  <span>格式化关键字大小写</span>
+                  <select
+                    value={sqlKeywordCase}
+                    onChange={(event) =>
+                      setSqlKeywordCase(
+                        event.target.value as AppSettings['sqlKeywordCase'],
+                      )
+                    }
+                  >
+                    <option value="upper">大写</option>
+                    <option value="lower">小写</option>
+                    <option value="preserve">保持原样</option>
+                  </select>
+                </label>
+              </>
+            )}
+
+            {category === 'completion' && (
+              <>
+                <label className="field field-check">
+                  <span>启用 SQL 补全</span>
+                  <input
+                    type="checkbox"
+                    checked={completionEnabled}
+                    onChange={(event) => setCompletionEnabled(event.target.checked)}
+                  />
+                </label>
+                <p className="form-note">
+                  SQL 片段也属于补全；关闭后补全弹层与短码直接 Tab 展开都会停用。
+                </p>
+                <label className="field field-check">
+                  <span>输入时自动弹出补全</span>
+                  <input
+                    type="checkbox"
+                    checked={completionAutoTrigger}
+                    disabled={!completionEnabled}
+                    onChange={(event) => setCompletionAutoTrigger(event.target.checked)}
+                  />
+                </label>
+                <label className="field field-check">
+                  <span>FROM/JOIN 表名自动加别名</span>
+                  <input
+                    type="checkbox"
+                    checked={completionTableAlias}
+                    disabled={!completionEnabled}
+                    onChange={(event) => setCompletionTableAlias(event.target.checked)}
+                  />
+                </label>
+                <label className="field">
+                  <span>自动补全延迟</span>
+                  <select
+                    value={completionDelayMs}
+                    disabled={!completionEnabled || !completionAutoTrigger}
+                    onChange={(event) => setCompletionDelayMs(Number(event.target.value))}
+                  >
+                    {COMPLETION_DELAY_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option === 0 ? '立即' : `${option} ms`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
+
+            {category === 'snippets' && (
+              <SnippetSettingsPanel snippets={snippets} onChange={setSnippets} />
+            )}
+
+            {category === 'history' && (
+              <>
+                <label className="field">
+                  <span>查询历史保留条数</span>
+                  <select
+                    value={historyRetention}
+                    onChange={(event) => setHistoryRetention(Number(event.target.value))}
+                  >
+                    {HISTORY_RETENTION_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option === 0 ? '不限制' : `${option} 条`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="form-note">
+                  超出保留条数后按最后执行时间淘汰；修改在下次写入历史时生效。
+                  选择「不限制」后不会自动淘汰，超过 50,000 条时搜索可能变慢。
+                </p>
+
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={historyEnabled}
+                    onChange={(event) => setHistoryEnabled(event.target.checked)}
+                  />
+                  记录查询历史
+                </label>
+                <p className="form-note">
+                  关闭后新执行的查询不再写入历史；已有记录保留，可随时在历史面板清理。
+                </p>
+
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={historyDedupe}
+                    onChange={(event) => setHistoryDedupe(event.target.checked)}
+                  />
+                  60 秒内相同 SQL 合并为一条
+                </label>
+                <p className="form-note">
+                  开启后同连接同 SQL 在 60 秒内重复执行只保留一条并累计执行次数；关闭后每次都单独记录。
+                </p>
+
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={historyMask}
+                    onChange={(event) => setHistoryMask(event.target.checked)}
+                  />
+                  历史默认脱敏显示
+                </label>
+                <p className="form-note">
+                  开启后列表与右侧预览把 `password` / `token` 等赋值字面量显示为 `***`；搜索仍匹配原文。
+                </p>
+              </>
+            )}
+
+            {category === 'execution' && (
+              <>
+                <label className="field">
+                  <span>查询超时</span>
+                  <select
+                    value={queryTimeoutMs}
+                    onChange={(event) => setQueryTimeoutMs(Number(event.target.value))}
+                  >
+                    {QUERY_TIMEOUT_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option === 0 ? '不自动取消' : `${option / 1000} 秒`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="form-note">
+                  超时后复用取消逻辑；SQLite 会断开会话，需要点「重连」恢复。
+                  该设置覆盖 `DBCRAFT_QUERY_TIMEOUT_MS` 环境变量。
+                </p>
+
+                <label className="field">
+                  <span>连接/测试超时</span>
+                  <select
+                    value={connectTimeoutMs}
+                    onChange={(event) => setConnectTimeoutMs(Number(event.target.value))}
+                  >
+                    {CONNECT_TIMEOUT_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option / 1000} 秒
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="form-note">
+                  建立连接与测试连接时的等待上限，超时返回可读错误；修改在下次连接时生效。
+                  该设置被 `DBCRAFT_CONNECT_TIMEOUT_MS` 环境变量覆盖。
+                </p>
+              </>
+            )}
+
+            {category === 'table' && (
+              <>
+                <label className="field field-check">
+                  <span>表数据默认自动提交</span>
+                  <input
+                    type="checkbox"
+                    checked={gridAutoCommit}
+                    onChange={(event) => setGridAutoCommit(event.target.checked)}
+                  />
+                </label>
+                <p className="form-note">
+                  开启后，已有行的修改在停止编辑 800ms 后自动提交；新增行仍需手动提交或关闭自动提交。
+                </p>
+                <label className="field field-check">
+                  <span>表数据提交前确认</span>
+                  <input
+                    type="checkbox"
+                    checked={gridConfirmCommit}
+                    onChange={(event) => setGridConfirmCommit(event.target.checked)}
+                  />
+                </label>
+                <p className="form-note">
+                  每次提交前弹出确认，自动提交时尤其建议开启；每个标签仍可单独切换。
+                </p>
+              </>
+            )}
+
+            {category === 'shortcuts' && (
+              <div className="field shortcut-settings">
+                <span>快捷键</span>
+                {SHORTCUT_ACTIONS.map((action) => (
+                  <label className="check shortcut-row" key={action}>
+                    <span>{SHORTCUT_LABELS[action]}</span>
+                    <input
+                      value={shortcuts[action]}
+                      onChange={(event) =>
+                        setShortcuts((current) => ({ ...current, [action]: event.target.value }))
+                      }
+                      placeholder="如 Ctrl+Enter"
+                    />
+                  </label>
+                ))}
+                <p className="form-note">
+                  格式如「Ctrl+Enter」「Ctrl+Shift+F」；保存时会自动规范化并检测重复。
+                </p>
+              </div>
+            )}
+
+            {category === 'data' && (
+              <>
+                {userDataPath && (
+                  <label className="field">
+                    <span>本地数据目录</span>
+                    <input
+                      value={dataLocation?.current ?? userDataPath}
+                      readOnly
+                      title={dataLocation?.current ?? userDataPath}
+                    />
+                  </label>
+                )}
+                <div className="field check-group">
+                  <span>数据目录迁移</span>
+                  <button type="button" className="btn" onClick={() => void chooseDataDirectory()}>
+                    选择目录并迁移
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!dataLocation?.custom}
+                    onClick={() => void resetDataDirectory()}
+                  >
+                    恢复默认目录
+                  </button>
+                </div>
+                <p className="form-note">
+                  新目录在下次启动时复制元数据库与日志，然后切换；原目录不会被删除。
+                  {dataDirectoryMessage ? ` ${dataDirectoryMessage}` : ''}
+                </p>
+
+                <div className="field check-group">
+                  <span>诊断</span>
+                  <button type="button" className="btn" onClick={() => void exportLogs()}>
+                    导出诊断日志
+                  </button>
+                  <button type="button" className="btn" onClick={() => void openLogDir()}>
+                    打开日志目录
+                  </button>
+                  <button type="button" className="btn" onClick={() => void backupDatabase()}>
+                    备份元数据库
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => void restoreDatabase()}
+                  >
+                    恢复备份
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => void resetAllData()}
+                  >
+                    重置应用数据
+                  </button>
+                </div>
+                {diagnosticsMessage && <p className="form-note">{diagnosticsMessage}</p>}
+
+                {stats && (
+                  <div className="field check-group">
+                    <span>本地统计</span>
+                    <span className="pane-hint">
+                      连接 {stats.connections} 个 · 历史 {stats.history} 条 · 设置{' '}
+                      {stats.settings} 项 · 元数据库 {(stats.databaseBytes / 1024).toFixed(1)} KB
+                    </span>
+                    <button type="button" className="btn" onClick={() => void copyStats()}>
+                      复制统计
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={() => void clearHistory()}
+                    >
+                      清空查询历史
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {error && <div className="form-error">{error}</div>}
           </div>
-
-          <label className="field">
-            <span>查询历史保留条数</span>
-            <select
-              value={historyRetention}
-              onChange={(event) => setHistoryRetention(Number(event.target.value))}
-            >
-              {HISTORY_RETENTION_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {option === 0 ? '不限制' : `${option} 条`}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="form-note">
-            超出保留条数后按最后执行时间淘汰；修改在下次写入历史时生效。
-            选择「不限制」后不会自动淘汰，超过 50,000 条时搜索可能变慢。
-          </p>
-
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={historyEnabled}
-              onChange={(event) => setHistoryEnabled(event.target.checked)}
-            />
-            记录查询历史
-          </label>
-          <p className="form-note">
-            关闭后新执行的查询不再写入历史；已有记录保留，可随时在历史面板清理。
-          </p>
-
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={historyDedupe}
-              onChange={(event) => setHistoryDedupe(event.target.checked)}
-            />
-            60 秒内相同 SQL 合并为一条
-          </label>
-          <p className="form-note">
-            开启后同连接同 SQL 在 60 秒内重复执行只保留一条并累计执行次数；关闭后每次都单独记录。
-          </p>
-
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={historyMask}
-              onChange={(event) => setHistoryMask(event.target.checked)}
-            />
-            历史默认脱敏显示
-          </label>
-          <p className="form-note">
-            开启后列表与详情把 `password` / `token` 等赋值字面量显示为 `***`；搜索仍匹配原文。
-          </p>
-
-          <label className="field">
-            <span>查询超时</span>
-            <select
-              value={queryTimeoutMs}
-              onChange={(event) => setQueryTimeoutMs(Number(event.target.value))}
-            >
-              {QUERY_TIMEOUT_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {option === 0 ? '不自动取消' : `${option / 1000} 秒`}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="form-note">
-            超时后复用取消逻辑；SQLite 会断开会话，需要点「重连」恢复。
-            该设置覆盖 `DBCRAFT_QUERY_TIMEOUT_MS` 环境变量。
-          </p>
-
-          <label className="field">
-            <span>连接/测试超时</span>
-            <select
-              value={connectTimeoutMs}
-              onChange={(event) => setConnectTimeoutMs(Number(event.target.value))}
-            >
-              {CONNECT_TIMEOUT_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {option / 1000} 秒
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="form-note">
-            建立连接与测试连接时的等待上限，超时返回可读错误；修改在下次连接时生效。
-            该设置被 `DBCRAFT_CONNECT_TIMEOUT_MS` 环境变量覆盖。
-          </p>
-
-          <label className="field field-check">
-            <span>表数据默认自动提交</span>
-            <input
-              type="checkbox"
-              checked={gridAutoCommit}
-              onChange={(event) => setGridAutoCommit(event.target.checked)}
-            />
-          </label>
-          <p className="form-note">
-            开启后，已有行的修改在停止编辑 800ms 后自动提交；新增行仍需手动提交或关闭自动提交。
-          </p>
-          <label className="field field-check">
-            <span>表数据提交前确认</span>
-            <input
-              type="checkbox"
-              checked={gridConfirmCommit}
-              onChange={(event) => setGridConfirmCommit(event.target.checked)}
-            />
-          </label>
-          <p className="form-note">
-            每次提交前弹出确认，自动提交时尤其建议开启；每个标签仍可单独切换。
-          </p>
-
-          <div className="field">
-            <span>快捷键</span>
-            <div className="shortcut-grid">
-              <span>
-                <kbd>Ctrl</kbd> + <kbd>Enter</kbd>
-              </span>
-              <span>执行全部 SQL / 只执行选区</span>
-              <span>
-                <kbd>Ctrl</kbd> + <kbd>Space</kbd>
-              </span>
-              <span>SQL 补全</span>
-              <span>
-                <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd>
-              </span>
-              <span>格式化 SQL</span>
-              <span>
-                <kbd>Ctrl</kbd> + <kbd>S</kbd>
-              </span>
-              <span>保存 SQL 文件</span>
-              <span>
-                <kbd>Ctrl</kbd> + <kbd>E</kbd>
-              </span>
-              <span>打开查询历史</span>
-              <span>
-                <kbd>Esc</kbd>
-              </span>
-              <span>关闭补全/弹窗</span>
-            </div>
-          </div>
-
-          {userDataPath && (
-            <label className="field">
-              <span>本地数据目录</span>
-              <input
-                value={dataLocation?.current ?? userDataPath}
-                readOnly
-                title={dataLocation?.current ?? userDataPath}
-              />
-            </label>
-          )}
-          <div className="field check-group">
-            <span>数据目录迁移</span>
-            <button type="button" className="btn" onClick={() => void chooseDataDirectory()}>
-              选择目录并迁移
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={!dataLocation?.custom}
-              onClick={() => void resetDataDirectory()}
-            >
-              恢复默认目录
-            </button>
-          </div>
-          <p className="form-note">
-            新目录在下次启动时复制元数据库与日志，然后切换；原目录不会被删除。
-            {dataDirectoryMessage ? ` ${dataDirectoryMessage}` : ''}
-          </p>
-
-          <div className="field check-group">
-            <span>诊断</span>
-            <button type="button" className="btn" onClick={() => void exportLogs()}>
-              导出诊断日志
-            </button>
-            <button type="button" className="btn" onClick={() => void openLogDir()}>
-              打开日志目录
-            </button>
-            <button type="button" className="btn" onClick={() => void backupDatabase()}>
-              备份元数据库
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger"
-              onClick={() => void restoreDatabase()}
-            >
-              恢复备份
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger"
-              onClick={() => void resetAllData()}
-            >
-              重置应用数据
-            </button>
-          </div>
-          {diagnosticsMessage && (
-            <p className="form-note">{diagnosticsMessage}</p>
-          )}
-
-          {stats && (
-            <div className="field check-group">
-              <span>本地统计</span>
-              <span className="pane-hint">
-                连接 {stats.connections} 个 · 历史 {stats.history} 条 · 设置{' '}
-                {stats.settings} 项 · 元数据库 {(stats.databaseBytes / 1024).toFixed(1)} KB
-              </span>
-              <button type="button" className="btn" onClick={() => void copyStats()}>
-                复制统计
-              </button>
-              <button type="button" className="btn btn-danger" onClick={() => void clearHistory()}>
-                清空查询历史
-              </button>
-            </div>
-          )}
-
-          {error && <div className="form-error">{error}</div>}
         </div>
 
         <footer className="modal-footer">
@@ -701,6 +763,7 @@ export function SettingsDialog({
                 historyMask === settings.historyMask &&
                 gridAutoCommit === settings.gridAutoCommit &&
                 gridConfirmCommit === settings.gridConfirmCommit &&
+                JSON.stringify(snippets) === JSON.stringify(settings.snippets) &&
                 JSON.stringify(shortcuts) === JSON.stringify(settings.shortcuts))
             }
             onClick={() => void save()}

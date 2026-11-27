@@ -1,0 +1,317 @@
+import { useState } from 'react';
+import type { SnippetDialect, SqlSnippet } from '@shared/ipc-contract';
+import { DEFAULT_SQL_SNIPPETS } from '@shared/snippet-defaults';
+import { snippetScopesConflict } from '@shared/settings';
+import { Icon } from './Icon';
+
+const DIALECT_LABELS: Record<SnippetDialect, string> = {
+  all: '全部方言',
+  mssql: 'MSSQL',
+  mysql: 'MySQL 系',
+  sqlite: 'SQLite',
+};
+
+const DIALECT_OPTIONS: SnippetDialect[] = ['all', 'mssql', 'mysql', 'sqlite'];
+
+type FilterDialect = SnippetDialect | 'any';
+
+interface SnippetDraft {
+  prefix: string;
+  name: string;
+  sql: string;
+  dialect: SnippetDialect;
+  enabled: boolean;
+}
+
+interface SnippetSettingsPanelProps {
+  snippets: SqlSnippet[];
+  onChange: (snippets: SqlSnippet[]) => void;
+}
+
+function toDraft(snippet: SqlSnippet): SnippetDraft {
+  return {
+    prefix: snippet.prefix,
+    name: snippet.name,
+    sql: snippet.sql,
+    dialect: snippet.dialect,
+    enabled: snippet.enabled,
+  };
+}
+
+function summary(sql: string): string {
+  const firstLine = sql.split(/\r?\n/).find((line) => line.trim().length > 0) ?? '';
+  const text = firstLine.replace(/\$CURSOR\$/g, '').trim();
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+}
+
+function validateDraft(
+  draft: SnippetDraft,
+  snippets: SqlSnippet[],
+  editingId: string | null,
+): string | null {
+  const prefix = draft.prefix.trim();
+  if (!/^[A-Za-z0-9_]{1,32}$/.test(prefix)) {
+    return '短码需为 1–32 个字母、数字或下划线。';
+  }
+  if (!draft.sql.trim()) return 'SQL 不能为空。';
+  if (draft.sql.length > 20_000) return 'SQL 超过 20,000 字符上限。';
+  if (draft.name.trim().length > 80) return '名称不能超过 80 字符。';
+  if (
+    snippets.some(
+      (snippet) =>
+        snippet.id !== editingId &&
+        snippetScopesConflict(
+          { prefix, dialect: draft.dialect },
+          { prefix: snippet.prefix, dialect: snippet.dialect },
+        ),
+    )
+  ) {
+    return '该短码在当前方言作用域下已存在；不同方言可以共用同一短码。';
+  }
+  return null;
+}
+
+export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPanelProps) {
+  const [filter, setFilter] = useState<FilterDialect>('any');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<SnippetDraft | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const visible =
+    filter === 'any' ? snippets : snippets.filter((snippet) => snippet.dialect === filter);
+
+  const startCreate = () => {
+    setEditingId('__new__');
+    setDraft({ prefix: '', name: '', sql: '', dialect: 'all', enabled: true });
+    setFormError(null);
+  };
+
+  const startEdit = (snippet: SqlSnippet) => {
+    setEditingId(snippet.id);
+    setDraft(toDraft(snippet));
+    setFormError(null);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setDraft(null);
+    setFormError(null);
+  };
+
+  const saveDraft = () => {
+    if (!draft) return;
+    const message = validateDraft(draft, snippets, editingId === '__new__' ? null : editingId);
+    if (message) {
+      setFormError(message);
+      return;
+    }
+    const prefix = draft.prefix.trim();
+    const name = draft.name.trim();
+    if (editingId === '__new__') {
+      const id = `snippet-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      onChange([
+        ...snippets,
+        { id, prefix, name, sql: draft.sql, dialect: draft.dialect, enabled: draft.enabled },
+      ]);
+    } else {
+      onChange(
+        snippets.map((snippet) =>
+          snippet.id === editingId
+            ? {
+                ...snippet,
+                prefix,
+                name,
+                sql: draft.sql,
+                dialect: draft.dialect,
+                enabled: draft.enabled,
+              }
+            : snippet,
+        ),
+      );
+    }
+    cancelEdit();
+  };
+
+  const removeSnippet = (snippet: SqlSnippet) => {
+    if (!window.confirm(`删除片段「${snippet.prefix}」？点击设置底部的「保存」后生效。`)) {
+      return;
+    }
+    onChange(snippets.filter((item) => item.id !== snippet.id));
+    if (editingId === snippet.id) cancelEdit();
+  };
+
+  const restoreDefaults = () => {
+    if (!window.confirm('恢复默认片段会覆盖当前片段列表（包括自定义片段），继续？')) return;
+    onChange(DEFAULT_SQL_SNIPPETS.map((snippet) => ({ ...snippet })));
+    cancelEdit();
+  };
+
+  const toggleEnabled = (snippet: SqlSnippet, enabled: boolean) => {
+    onChange(
+      snippets.map((item) => (item.id === snippet.id ? { ...item, enabled } : item)),
+    );
+  };
+
+  if (draft) {
+    return (
+      <div className="snippet-panel">
+        <div className="snippet-editor-head">
+          <button type="button" className="btn" onClick={cancelEdit}>
+            返回列表
+          </button>
+          <strong>{editingId === '__new__' ? '新增片段' : '编辑片段'}</strong>
+        </div>
+
+        <div className="snippet-form">
+          <label className="field">
+            <span>短码</span>
+            <input
+              autoFocus
+              value={draft.prefix}
+              maxLength={32}
+              placeholder="如 ssf"
+              onChange={(event) => setDraft({ ...draft, prefix: event.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span>名称</span>
+            <input
+              value={draft.name}
+              maxLength={80}
+              placeholder="可空，用于补全弹层右侧说明"
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span>方言</span>
+            <select
+              value={draft.dialect}
+              onChange={(event) =>
+                setDraft({ ...draft, dialect: event.target.value as SnippetDialect })
+              }
+            >
+              {DIALECT_OPTIONS.map((dialect) => (
+                <option key={dialect} value={dialect}>
+                  {DIALECT_LABELS[dialect]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
+            />
+            启用（出现在补全中）
+          </label>
+          <label className="field snippet-sql-field">
+            <span>SQL</span>
+            <textarea
+              value={draft.sql}
+              maxLength={20_000}
+              spellCheck={false}
+              placeholder="插入文本；可用 $CURSOR$ 指定光标位置"
+              onChange={(event) => setDraft({ ...draft, sql: event.target.value })}
+            />
+          </label>
+          <p className="form-note">
+            输入短码后按 Tab 或回车插入；`$CURSOR$` 会被移除，光标停在第一个标记处。
+          </p>
+          {formError && <div className="form-error">{formError}</div>}
+          <div className="snippet-editor-actions">
+            <button type="button" className="btn" onClick={cancelEdit}>
+              取消
+            </button>
+            <button type="button" className="btn btn-primary" onClick={saveDraft}>
+              保存片段
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="snippet-panel">
+      <div className="snippet-toolbar">
+        <button type="button" className="btn" onClick={startCreate}>
+          <Icon name="plus" size={12} /> 新增片段
+        </button>
+        <button type="button" className="btn" onClick={restoreDefaults}>
+          恢复默认片段
+        </button>
+        <span className="spacer" />
+        <select
+          aria-label="按方言筛选片段"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value as FilterDialect)}
+        >
+          <option value="any">全部作用域</option>
+          {DIALECT_OPTIONS.map((dialect) => (
+            <option key={dialect} value={dialect}>
+              {DIALECT_LABELS[dialect]}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <p className="form-note snippet-hint">
+        片段会出现在补全列表中；输入短码后按 Tab 或回车插入。默认片段来自内置转换集，可编辑、禁用或删除。
+      </p>
+
+      {visible.length === 0 ? (
+        <div className="history-empty">没有匹配的片段</div>
+      ) : (
+        <div className="snippet-list">
+          <div className="snippet-row snippet-row-head" aria-hidden="true">
+            <span>启用</span>
+            <span>短码</span>
+            <span>名称</span>
+            <span>方言</span>
+            <span>SQL</span>
+            <span />
+          </div>
+          {visible.map((snippet) => (
+            <div className={`snippet-row${snippet.enabled ? '' : ' is-disabled'}`} key={snippet.id}>
+              <span>
+                <input
+                  type="checkbox"
+                  aria-label={`启用片段 ${snippet.prefix}`}
+                  checked={snippet.enabled}
+                  onChange={(event) => toggleEnabled(snippet, event.target.checked)}
+                />
+              </span>
+              <code className="snippet-prefix">{snippet.prefix}</code>
+              <span className="snippet-name">{snippet.name || '—'}</span>
+              <span>{DIALECT_LABELS[snippet.dialect]}</span>
+              <span className="snippet-sql-summary" title={snippet.sql}>
+                {summary(snippet.sql)}
+              </span>
+              <span className="snippet-row-actions">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`编辑片段 ${snippet.prefix}`}
+                  title="编辑"
+                  onClick={() => startEdit(snippet)}
+                >
+                  <Icon name="script" size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`删除片段 ${snippet.prefix}`}
+                  title="删除"
+                  onClick={() => removeSnippet(snippet)}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

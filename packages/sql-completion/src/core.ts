@@ -78,7 +78,8 @@ export type CompletionKind =
   | 'database'
   | 'schema'
   | 'column'
-  | 'alias';
+  | 'alias'
+  | 'snippet';
 
 export interface CompletionCandidate {
   label: string;
@@ -171,6 +172,8 @@ export function completionExpectation(context: CompletionContext): CompletionExp
 /** 补全项类型的默认展示优先级（数字越小越靠前）。 */
 export function completionKindPriority(kind: CompletionKind): number {
   switch (kind) {
+    case 'snippet':
+      return 0;
     case 'column':
       return 0;
     case 'alias':
@@ -261,6 +264,115 @@ export function completionCandidatesForContext(
       priority: completionKindPriority('function'),
     })),
   ];
+}
+
+/** 片段方言作用域；MySQL / Percona / MariaDB 统一为 mysql。 */
+export type SnippetScope = 'all' | 'mssql' | 'mysql' | 'sqlite';
+
+/** 补全/插入需要的片段最小模型；宿主可映射自己的 SqlSnippet。 */
+export interface CompletionSnippet {
+  prefix: string;
+  name?: string | null;
+  sql: string;
+  dialect: SnippetScope;
+  enabled?: boolean;
+}
+
+/** 把编辑器方言映射到片段作用域；未知方言返回 null（只匹配 all）。 */
+export function snippetScopeForDialect(
+  dialect?: SqlDialect | null,
+): Exclude<SnippetScope, 'all'> | null {
+  switch (dialect) {
+    case 'mssql':
+      return 'mssql';
+    case 'mysql':
+    case 'percona':
+    case 'mariadb':
+      return 'mysql';
+    case 'sqlite':
+      return 'sqlite';
+    default:
+      return null;
+  }
+}
+
+function snippetDetail(snippet: CompletionSnippet): string {
+  const name = snippet.name?.trim();
+  if (name) return name;
+  const firstLine = snippet.sql.split(/\r?\n/)[0] ?? '';
+  return firstLine.replace(/\$CURSOR\$/g, '').trim().slice(0, 60);
+}
+
+/**
+ * 片段候选：只在有待补全前缀、非字符串/注释、非限定符、非通配符上下文时加入。
+ * 不按 needle 过滤（交给 `rankCompletions`），保证拼音大小写/匹配层级一致。
+ */
+export function completionSnippetCandidates(
+  snippets: readonly CompletionSnippet[],
+  context: CompletionContext,
+  dialect?: SqlDialect | null,
+): CompletionCandidate[] {
+  const needle = context.needle.trim();
+  if (!needle) return [];
+  if (context.inLiteral || context.qualifier || context.wildcard) return [];
+  // 引号/方括号标识符内不展开片段（例如 `[ssf`、`` `ssf ``）。
+  if (/[[\]`"]/.test(context.prefix)) return [];
+
+  const scope = snippetScopeForDialect(dialect);
+  const seen = new Set<string>();
+  const result: CompletionCandidate[] = [];
+
+  for (const snippet of snippets) {
+    if (snippet.enabled === false) continue;
+    if (snippet.dialect !== 'all' && snippet.dialect !== scope) continue;
+    const prefix = snippet.prefix.trim();
+    if (!prefix || !snippet.sql.trim()) continue;
+    // 单字符输入只给完全同名片段，避免 `a`/`s` 把大量短码灌进补全。
+    if (needle.length < 2 && prefix.toLowerCase() !== needle.toLowerCase()) continue;
+    const key = prefix.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      label: prefix,
+      kind: 'snippet',
+      detail: snippetDetail(snippet) || '片段',
+      insertText: snippet.sql,
+      priority: completionKindPriority('snippet'),
+    });
+  }
+
+  return result;
+}
+
+/** 直接 Tab 展开用：按短码 + 当前方言找唯一片段。 */
+export function findSnippetForPrefix(
+  snippets: readonly CompletionSnippet[],
+  prefix: string,
+  dialect?: SqlDialect | null,
+): CompletionSnippet | null {
+  const needle = prefix.trim().toLowerCase();
+  if (!needle) return null;
+  const scope = snippetScopeForDialect(dialect);
+  for (const snippet of snippets) {
+    if (snippet.enabled === false) continue;
+    if (snippet.dialect !== 'all' && snippet.dialect !== scope) continue;
+    if (snippet.prefix.trim().toLowerCase() === needle) return snippet;
+  }
+  return null;
+}
+
+/**
+ * 插入前准备片段文本：删除所有 `$CURSOR$`，记录第一个标记在结果文本中的偏移。
+ * 没有标记时 `cursorOffset` 为 null（光标落末尾）。
+ */
+export function prepareSnippetInsert(sql: string): {
+  text: string;
+  cursorOffset: number | null;
+} {
+  const marker = '$CURSOR$';
+  const first = sql.indexOf(marker);
+  if (first < 0) return { text: sql, cursorOffset: null };
+  return { text: sql.split(marker).join(''), cursorOffset: first };
 }
 
 /** 常用函数（不含方言专有函数；Phase 1 先给出名称，后续可带签名）。 */
@@ -1672,6 +1784,8 @@ function completionKindScore(kind: CompletionKind): number {
       return 120;
     case 'alias':
       return 110;
+    case 'snippet':
+      return 105;
     case 'table':
       return 100;
     case 'view':

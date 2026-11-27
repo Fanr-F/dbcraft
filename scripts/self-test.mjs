@@ -29,6 +29,7 @@ const logicTests = [
   'test:timeouts',
   'test:pagination',
   'test:settings',
+  'test:snippets',
   'test:sql-highlight',
   'test:sql-format',
   'test:sql-completion',

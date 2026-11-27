@@ -31,6 +31,7 @@
     "test:timeouts": "node --no-warnings --experimental-strip-types scripts/test-timeouts.mjs",
     "test:pagination": "node --no-warnings --experimental-strip-types scripts/test-pagination.mjs",
     "test:settings": "node --no-warnings --experimental-strip-types scripts/test-settings.mjs",
+    "test:snippets": "node --no-warnings --experimental-strip-types scripts/test-snippets.mjs",
     "test:sql-highlight": "node --no-warnings --experimental-strip-types scripts/test-sql-highlight.mjs",
     "test:sql-format": "node --no-warnings --experimental-strip-types scripts/test-sql-format.mjs",
     "test:sql-completion": "node --no-warnings --experimental-strip-types scripts/test-sql-completion.mjs",

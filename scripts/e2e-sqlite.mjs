@@ -83,7 +83,8 @@ try {
 
   // 查询超时由设置面板下发；环境变量只在未下发时兜底。
   await page.locator('.toolbar .icon-btn[title="设置"]').click();
-  await page.waitForSelector('.modal', { timeout: 5000 });
+  await page.waitForSelector('.settings-modal', { timeout: 5000 });
+  await page.locator('.settings-nav-item', { hasText: '执行与连接' }).click();
   await page.locator('.modal .field', { hasText: '查询超时' }).locator('select').selectOption('10000');
   await page.locator('.modal').getByRole('button', { name: '保存', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 });
@@ -297,6 +298,92 @@ try {
   assert(
     tabCompletion.includes('demo_'),
     `Tab did not accept completion: ${JSON.stringify(tabCompletion)}`,
+  );
+
+  // SQL 片段：补全弹层里出现 ssf，Tab 展开为 SELECT * FROM。
+  await page.locator('.cm-content').fill('ssf');
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('.cm-tooltip-autocomplete')
+        ?.textContent?.includes('ssf') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(
+    () => document.querySelector('.cm-content')?.innerText?.includes('SELECT * FROM') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+
+  // 弹层关闭时，短码 + Tab 直接展开。
+  await page.locator('.cm-content').fill('ssf');
+  await page.waitForSelector('.cm-tooltip-autocomplete', { timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(
+    () => !document.querySelector('.cm-tooltip-autocomplete'),
+    null,
+    { timeout: 2000 },
+  );
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(
+    () => document.querySelector('.cm-content')?.innerText?.includes('SELECT * FROM') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+
+  // 设置改版：左分类含 SQL 片段，默认集出现在列表中。
+  await page.locator('.toolbar .icon-btn[title="设置"]').click();
+  await page.waitForSelector('.settings-modal', { timeout: 5000 });
+  const settingsNav = await page.locator('.settings-nav').innerText();
+  assert(settingsNav.includes('SQL 片段'), 'settings nav missing SQL snippets');
+  await page.locator('.settings-nav-item', { hasText: 'SQL 片段' }).click();
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('.snippet-row')).some((row) =>
+        row.textContent?.includes('ssf'),
+      ),
+    null,
+    { timeout: 5000 },
+  );
+  assert(
+    await page.locator('.snippet-row', { hasText: 'st100' }).first().isVisible(),
+    'default st100 snippet missing from settings',
+  );
+
+  // 自定义片段：新增后保存，回到编辑器用短码 + Tab 展开。
+  await page.getByRole('button', { name: '新增片段', exact: true }).click();
+  await page.locator('.snippet-form .field', { hasText: '短码' }).locator('input').fill('zzz');
+  await page.locator('.snippet-form textarea').fill('SELECT 1');
+  await page.getByRole('button', { name: '保存片段', exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('.snippet-row')).some((row) =>
+        row.textContent?.includes('zzz'),
+      ),
+    null,
+    { timeout: 5000 },
+  );
+  await page.locator('.settings-modal').getByRole('button', { name: '保存', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.settings-modal'), null, {
+    timeout: 5000,
+  });
+
+  await page.locator('.cm-content').fill('zzz');
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('.cm-tooltip-autocomplete')
+        ?.textContent?.includes('zzz') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(
+    () => document.querySelector('.cm-content')?.innerText?.includes('SELECT 1') ?? false,
+    null,
+    { timeout: 5000 },
   );
 
   await page.locator('.cm-content').fill('select id, name from users');

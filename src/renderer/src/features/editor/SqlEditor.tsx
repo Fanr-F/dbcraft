@@ -48,7 +48,7 @@ import {
   sql,
 } from '@codemirror/lang-sql';
 import { tags } from '@lezer/highlight';
-import type { DatabaseType, ShortcutMap } from '@shared/ipc-contract';
+import type { DatabaseType, ShortcutMap, SqlSnippet } from '@shared/ipc-contract';
 import { DEFAULT_SHORTCUTS } from '@shared/settings';
 import { normalizeShortcut } from '../../utils/shortcuts';
 import { warmUpSqlAnalysis } from '../../utils/sql-analysis';
@@ -56,10 +56,13 @@ import { statementAtCursor } from '../../utils/sql-script';
 import {
   completionCandidatesForContext,
   completionResultLimit,
+  completionSnippetCandidates,
   excludeReferencedTables,
   extractCompletionContext,
   extractSignatureHelp,
+  findSnippetForPrefix,
   matchCompletionCase,
+  prepareSnippetInsert,
   rankCompletions,
   shouldOpenCompletionOnInput,
   type CompletionCandidate,
@@ -106,6 +109,8 @@ interface SqlEditorProps {
   onRequestCompletion?: (context: CompletionContext) => Promise<CompletionCandidate[]>;
   /** 当前连接的方言；用于语法高亮、分句与函数签名提示。 */
   dialect?: DatabaseType | null;
+  /** SQL 片段；补全候选与直接 Tab 展开共用。 */
+  snippets?: SqlSnippet[];
   shortcuts?: ShortcutMap;
   /** 当前标签 id；切换标签时重建编辑器状态，清空撤销历史。 */
   editorId?: string;
@@ -131,6 +136,7 @@ const KIND_LABELS: Record<CompletionKind, string> = {
   schema: 'Schema',
   column: '列',
   alias: '别名',
+  snippet: '片段',
 };
 
 function completionType(kind: CompletionKind): string {
@@ -150,6 +156,8 @@ function completionType(kind: CompletionKind): string {
     case 'column':
     case 'alias':
       return 'property';
+    case 'snippet':
+      return 'snippet';
     default:
       return 'text';
   }
@@ -365,6 +373,11 @@ export function SqlEditor(props: SqlEditorProps) {
       schemas: [],
     };
     const base = completionCandidatesForContext(ourContext, groups);
+    const snippetCandidates = completionSnippetCandidates(
+      current.snippets ?? [],
+      ourContext,
+      current.dialect,
+    );
     // CodeMirror 弹层没有内置加载态：本地候选为空、需要等元数据时，
     // 超过 120ms 仍未返回就显示「正在加载补全…」，避免用户以为没反应。
     let loadingTimer: number | null = null;
@@ -396,7 +409,10 @@ export function SqlEditor(props: SqlEditorProps) {
     setCompletionLoading(null);
     if (context.aborted) return null;
 
-    const candidates = excludeReferencedTables([...extra, ...base], ourContext);
+    const candidates = excludeReferencedTables(
+      [...extra, ...snippetCandidates, ...base],
+      ourContext,
+    );
     const ranked = rankCompletions(candidates, ourContext.needle, {
       context: ourContext,
       limit: completionResultLimit(ourContext),
@@ -414,10 +430,18 @@ export function SqlEditor(props: SqlEditorProps) {
         boost: Math.max(0, 99 - index),
         apply: (view, _completion, from, to) => {
           const typed = view.state.sliceDoc(from, to);
-          const insert = item.insertText ?? matchCompletionCase(item.label, typed);
+          const raw = item.insertText ?? matchCompletionCase(item.label, typed);
+          const prepared =
+            item.kind === 'snippet'
+              ? prepareSnippetInsert(raw)
+              : { text: raw, cursorOffset: null };
+          const anchor =
+            prepared.cursorOffset === null
+              ? from + prepared.text.length
+              : from + prepared.cursorOffset;
           view.dispatch({
-            changes: { from, to, insert },
-            selection: { anchor: from + insert.length },
+            changes: { from, to, insert: prepared.text },
+            selection: { anchor },
             userEvent: 'input.complete',
           });
         },
@@ -539,13 +563,51 @@ export function SqlEditor(props: SqlEditorProps) {
   };
 
   /**
-   * Tab：补全弹层打开时接受候选（与 Enter 一致）；否则缩进。
-   * 有选区时按行缩进，光标处插入与「Tab 宽度」设置一致的空格。
+   * 弹层没打开时，输入短码 + Tab 直接展开片段。
+   * 只接受完整短码（大小写不敏感），其余情况交回缩进逻辑。
+   */
+  const expandSnippetAtCursor = (view: EditorView): boolean => {
+    if (latest.current.completionEnabled === false) return false;
+    const range = view.state.selection.main;
+    if (!range.empty) return false;
+    const doc = view.state.doc.toString();
+    if (doc.length > 1_000_000) return false;
+
+    const context = extractCompletionContext(doc, range.head, latest.current.dialect);
+    if (context.inLiteral || context.qualifier || context.wildcard) return false;
+    if (/[[\]`"]/.test(context.prefix)) return false;
+    // 单字符短码（如默认的 j）直接 Tab 太容易误触，只保留弹层插入。
+    if (context.needle.trim().length < 2) return false;
+
+    const snippet = findSnippetForPrefix(
+      latest.current.snippets ?? [],
+      context.needle,
+      latest.current.dialect,
+    );
+    if (!snippet) return false;
+
+    const prepared = prepareSnippetInsert(snippet.sql);
+    const anchor =
+      prepared.cursorOffset === null
+        ? context.replaceStart + prepared.text.length
+        : context.replaceStart + prepared.cursorOffset;
+    view.dispatch({
+      changes: { from: context.replaceStart, to: context.replaceEnd, insert: prepared.text },
+      selection: { anchor },
+      userEvent: 'input.complete',
+    });
+    return true;
+  };
+
+  /**
+   * Tab：补全弹层打开时接受候选（与 Enter 一致）；弹层未打开时短码直接展开；
+   * 否则缩进。有选区时按行缩进，光标处插入与「Tab 宽度」设置一致的空格。
    * 需要把焦点移出编辑器时可按 Ctrl+M 切换 CodeMirror 的 Tab 焦点模式。
    */
   const handleTab = (view: EditorView): boolean => {
     if (acceptCompletionWhenReady(view)) return true;
     if (completionStatus(view.state) === 'pending') closeCompletion(view);
+    if (expandSnippetAtCursor(view)) return true;
 
     const range = view.state.selection.main;
     if (!range.empty) return indentMore(view);

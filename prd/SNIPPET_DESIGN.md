@@ -1,6 +1,6 @@
 # SQL 片段（Snippet）设计
 
-> 状态：**设计稿（2026-11-27 评审通过 P0/P1 范围，未实现）**
+> 状态：**设计稿 + P0 已实现（2026-11-27，W-20261127-07）；P1 未实现**
 > 关联：`prd/COMPLETION_ROADMAP.md`（B2 代码片段）、`prd/PROJECT_MASTER.md`（MOD-02 编辑器 / MOD-07 设置）
 > 参考：Redgate SQL Prompt 的 Snippet 交互（只参考公开行为，不复制代码、资源或词表）
 
@@ -35,7 +35,7 @@
 | P0 | **内置默认片段集**：把本机 Redgate SQL Prompt 的 70 条片段转换进代码，按方言改写为 `all` / `mssql` / `mysql` / `sqlite` 作用域；不依赖 Redgate 运行时，也不做导入器 | ✅ 本期 |
 | P0 | 补全候选 + 插入；未连接标签可用 | ✅ 本期 |
 | P0 | **直接 Tab 展开**：弹层关闭时，光标前恰好是片段短码则 Tab 展开；否则保持缩进 | ✅ 本期 |
-| P0 | 单 `$CURSOR$` 定位：插入后光标停在第一个标记处（默认片段大量依赖该标记） | ✅ 本期（建议提前，待确认） |
+| P0 | 单 `$CURSOR$` 定位：插入后光标停在第一个标记处（默认片段大量依赖该标记） | ✅ 本期（已实现） |
 | P0 | 设置弹窗改版为「左侧分类 + 右侧内容」，新增独立「SQL 片段」分类；片段可新增/编辑/删除/启停/按方言过滤，默认片段也出现在管理界面并可修改 | ✅ 本期 |
 | P1 | 命名 Literal 占位、选区包裹（`$SELECTEDTEXT$`/`$SELECTIONSTART/END$`）、`$SELECTION$` 行为 | ⏸ P1 |
 | P1 | 导入/导出 JSON，便于备份和团队共享 | ⏸ 已确认做，P1 |
@@ -49,7 +49,7 @@
 
 片段候选由补全引擎在每次补全请求时额外生成，规则：
 
-1. **必须有输入前缀**：`context.needle.trim()` 非空时才加入片段候选；空弹层（例如手动 Ctrl+Space 或刚输入 `.`）不展示片段，避免几十条片段淹没表和关键字。
+1. **必须有输入前缀**：`context.needle.trim()` 非空时才加入片段候选；空弹层（例如手动 Ctrl+Space 或刚输入 `.`）不展示片段，避免几十条片段淹没表和关键字。单字符输入只返回短码完全相同的片段（避免 `a`/`s` 灌入大量 `at*`/`ssf` 候选），两字符及以上交给排序过滤。
 2. **不在字符串/注释里出现**：`context.inLiteral === true` 时跳过。`CompletionContext` 已提供该字段。
 3. **不在限定符后出现**：`context.qualifier` 非空（如 `dbo.`、`u.`）时跳过。
 4. **不在通配符替换上下文中出现**：`context.wildcard === true` 时跳过。
@@ -92,7 +92,7 @@ ssf2   片段 · SELECT * FROM WHERE
   - 自动触发延迟/开关沿用补全设置。
 - 撤销：插入作为一次 CodeMirror 事务进入 `history`，Ctrl+Z 可整体撤销。
 
-`$CURSOR$`（P0 建议提前；多占位符仍 P1）：
+`$CURSOR$`（P0 已实现；多占位符仍 P1）：
 
 - 默认片段集大量使用 `$CURSOR$`（如 `CREATE TABLE ... ( $CURSOR$ )`、`cte`、`cp`）。如果 P0 只删除标记、光标落末尾，展开后经常要手动回到中间，体验很差。
 - 建议 P0 就支持单个 `$CURSOR$`：插入时删除全部标记，光标停在**第一个**标记的位置；没有标记时落末尾。
@@ -103,7 +103,7 @@ ssf2   片段 · SELECT * FROM WHERE
 
 除了补全弹层，弹层关闭时也允许直接展开：
 
-- 光标前是一个完整的词（`extractCompletionContext` 的 `needle`），且与某个启用片段短码完全匹配（大小写不敏感）→ Tab 替换该词并插入片段。
+- 光标前是一个完整的词（`extractCompletionContext` 的 `needle`），长度 ≥2 且与某个启用片段短码完全匹配（大小写不敏感）→ Tab 替换该词并插入片段。单字符短码（如默认的 `j`）不走直接 Tab，避免误触，只能在弹层里插入。
 - 有选区、光标在字符串/注释内、限定符后、或没有匹配 → 保持现有 Tab 行为（缩进/选区缩进）。
 - 弹层打开时仍由 CodeMirror 的补全键位优先处理 Tab（接受当前候选），不进入直接展开分支。
 - 「启用 SQL 补全」关闭时，片段与直接 Tab 展开一并关闭（片段是补全的一种）。
@@ -112,8 +112,8 @@ ssf2   片段 · SELECT * FROM WHERE
 
 ### 3.5 无连接 / 未就绪标签
 
-- 片段候选在渲染层请求补全时合并，不经过 `CompletionService` 的元数据路径。
-- 当前 `App.requestCompletion` 在「无连接 / 会话未 ready」时直接返回 `[]`；改为**先计算片段候选**，即使随后元数据路径返回空，也把片段返回给编辑器。
+- 片段候选在编辑器组装补全时直接加入，不经过 `CompletionService` 的元数据路径，也不依赖 `App.requestCompletion` 的会话 early-return。
+- `SqlEditor` 每次补全时调用 `completionSnippetCandidates(current.snippets, context, dialect)`，与元数据候选一起交给 `rankCompletions`。
 - 因此 `ssf` 在新建但未连接的查询标签里同样可用；但未连接时方言未知，只展示 `all` 作用域的片段。
 
 ### 3.6 方言作用域
@@ -181,7 +181,7 @@ snippets: SqlSnippet[];
 
 ### 4.3 内置默认片段集（来自本机 Redgate）
 
-评审结论：**不做 Redgate 导入器，也不保留 Redgate 兼容层**。把本机 `%LOCALAPPDATA%\Red Gate\SQL Prompt 9\Snippets` 下的 70 条片段在开发期转换成内置默认值，随应用一起发布；运行时只读 `snippet-defaults.ts`。
+评审结论：**不做 Redgate 导入器，也不保留 Redgate 兼容层**。把本机 `%LOCALAPPDATA%\Red Gate\SQL Prompt 9\Snippets` 下的 70 条片段在开发期转换成内置默认值（按方言拆分为 102 条记录），随应用一起发布；运行时只读 `snippet-defaults.ts`。
 
 - 转换产物：`src/shared/snippet-defaults.ts`（`DEFAULT_SQL_SNIPPETS: SqlSnippet[]`）。默认片段与自定义片段同结构，可编辑、禁用、删除。
 - 转换规则：
@@ -310,27 +310,30 @@ snippets: SqlSnippet[];
 | `packages/sql-completion/src/index.ts` | 导出片段类型与 helper |
 | `src/shared/ipc-contract.ts` | `SqlSnippet` 类型、`AppSettings.snippets` |
 | `src/shared/settings.ts` | `normalizeSnippets()`、默认设置与归一化（默认值引用 `snippet-defaults.ts`） |
-| `src/shared/snippet-defaults.ts`（新增） | 70 条 Redgate 片段转换后的内置默认值：按方言拆分、占位符扁平化、短码/名称/SQL |
-| `src/renderer/src/App.tsx` | `requestCompletion` 计算并合并片段候选；把 `settings.snippets` 传给设置弹窗 |
-| `src/renderer/src/features/editor/SqlEditor.tsx` | `KIND_LABELS` 增加「片段」；`completionType` 增加 `snippet`；`apply` 解析 `$CURSOR$`；新增直接 Tab 展开键位（弹层关闭时） |
-| `src/renderer/src/components/SettingsDialog.tsx` | 弹窗内部改为「左分类 + 右内容」；接入片段分类，草稿与保存逻辑扩展 |
-| `src/renderer/src/components/SnippetSettingsPanel.tsx`（新增，建议） | 片段列表视图 + 编辑视图；校验短码/方言/SQL；把草稿回传给 SettingsDialog |
+| `src/shared/snippet-defaults.ts`（新增） | 70 条源短码转换后的内置默认值（按方言拆分为 102 条记录）：占位符扁平化、短码/名称/SQL |
+| `src/renderer/src/App.tsx` | 把 `settings.snippets` 传给 `Workspace` 与设置弹窗；不改 `requestCompletion` 的会话 early-return |
+| `src/renderer/src/components/Workspace.tsx` | 透传 `snippets` 给 `SqlEditor` |
+| `src/renderer/src/features/editor/SqlEditor.tsx` | 补全候选里合并 `completionSnippetCandidates`；`KIND_LABELS` 增加「片段」；`completionType` 增加 `snippet`；`apply` 解析 `$CURSOR$`；新增直接 Tab 展开键位（弹层关闭时） |
+| `src/renderer/src/components/SettingsDialog.tsx` | 弹窗内部改为「左分类 + 右内容」；接入片段分类，草稿与保存逻辑扩展（含 `completionAutoTrigger` 持久化修复） |
+| `src/renderer/src/components/SnippetSettingsPanel.tsx`（新增） | 片段列表视图 + 编辑视图；校验短码/方言/SQL；把草稿回传给 SettingsDialog |
+| `src/main/ipc/schemas.ts` | `settingsSaveSchema` 增加 `snippets` 与遗漏的 `completionAutoTrigger` |
 | `src/renderer/src/styles.css` | 设置两栏布局、分类导航、片段列表/编辑表单、片段候选图标 |
 | `scripts/test-settings.mjs` | 归一化：默认值、非法值、`(短码+方言)` 唯一、`all` 互斥、上限 |
 | `scripts/test-snippets.mjs`（新增） | 默认集完整性：70 条来源均被覆盖、短码/方言唯一、作用域合法、关键变体（`st100` TOP/LIMIT、`bt`、`atac`）存在、`$CURSOR$` 标记不泄漏 |
-| `scripts/test-completion-core.mjs` | 候选生成：needle 为空/在字符串里/限定符/dialect 过滤/insertText；同短码跨方言 |
-| `scripts/e2e-sqlite.mjs` | 输入 `ssf` → 弹层 → Tab；弹层关闭时 `ssf` + Tab 直接展开；设置左分类含「SQL 片段」 |
+| `packages/sql-completion/test/completion.test.mjs` | 候选生成：needle 为空/在字符串里/限定符/dialect 过滤/insertText；同短码跨方言、直接 Tab 查找、`$CURSOR$` 解析 |
+| `scripts/e2e-sqlite.mjs` | 输入 `ssf` → 弹层 → Tab；弹层关闭时 `ssf` + Tab 直接展开；设置左分类含「SQL 片段」并新增自定义片段验证 |
 
-数据流（P0）：
+数据流（P0，已实现）：
 
 ```
 settings.snippets (App state)
-  → App.requestCompletion(context)
-      → completionSnippetCandidates(settings.snippets, context, dialect)
-      → 会话 ready 时再合并 CompletionService.complete(...)
-  → SqlEditor.completionSource：rankCompletions([...extra, ...base])
+  → Workspace → SqlEditor props
+  → completionSource：
+      completionSnippetCandidates(settings.snippets, context, dialect)
+      + onRequestCompletion(元数据候选) + base
+      → rankCompletions(...)
   → 弹层显示 kind='snippet' 候选
-  → apply：insertText 替换短码，删除 `$CURSOR$` 并把光标放到第一个标记处
+  → apply / 直接 Tab：prepareSnippetInsert 删除 `$CURSOR$`，光标放第一个标记处
 ```
 
 要点：
@@ -468,20 +471,20 @@ settings.snippets (App state)
 1. 自定义片段本期做；片段属于补全，受「启用 SQL 补全」总开关控制。
 2. 默认片段：把本机 Redgate SQL Prompt 的 70 条片段转换成内置默认值，**不做导入器、不保留 Redgate 兼容层**；按方言改写（见 §4.3）。
 3. 支持直接 Tab 展开（弹层关闭时，短码完全匹配则展开），P0。
-4. `$CURSOR$` 支持；多个标记删除全部、光标取第一个。建议单光标定位提前到 P0（默认片段大量依赖）。
+4. `$CURSOR$` 支持；多个标记删除全部、光标取第一个。单光标定位已在 P0 实现。
 5. JSON 导入/导出需要，排 P1；导入时提供「合并 / 覆盖」。
 6. 设置继续用现有模态弹窗；弹窗内部改为左侧分类、右侧内容；SQL 片段是独立分类，分类名称/顺序按 §6.2。
-7. 底部「恢复默认」包含片段（回到内置 70 条转换结果）；「恢复默认片段」只重置片段。
+7. 底部「恢复默认」包含片段（回到内置 70 条源短码 / 102 条记录）；「恢复默认片段」只重置片段。
 8. 片段按方言作用域区分：`all` / `mssql` / `mysql`（MySQL 系共用）/ `sqlite`；同一短码可在不同作用域各有一条，补全按当前编辑器方言过滤（§3.6）。
 
-剩余待确认（不阻塞 P0 主体）：
+已实现（P0，W-20261127-07）：默认片段集、补全候选、直接 Tab、`$CURSOR$` 单光标、设置两栏 + 片段管理、方言过滤、恢复默认、`test:snippets`/`test:settings`/`test:completion-core`/`e2e:sqlite`。
+
+剩余待确认 / P1：
 
 1. **默认短码与作用域表**：§4.3 的 70 条映射是否认可；尤其是 `ata`/`atac`/`cni`/`cuni`/`bt`/`ctr`/`rt`/`st100` 的方言变体。
-2. **彩蛋片段**：`neo`、`yell` 是否保留（建议保留，只有输入短码才会出现）。
-3. **单光标提前**：是否同意 `$CURSOR$` 单光标定位放到 P0。
-4. **JSON 格式**：建议 `{ version: 1, exportedAt, snippets: SqlSnippet[] }`；导入合并/覆盖规则沿用上一版。
-5. **快捷键分类**：现有只读快捷键说明与可编辑映射重复，建议删除只读块。
+2. **彩蛋片段**：`neo`、`yell` 是否保留（当前保留，只有输入短码才会出现）。
+3. **JSON 格式**：建议 `{ version: 1, exportedAt, snippets: SqlSnippet[] }`；导入合并/覆盖规则沿用上一版。
+4. **快捷键分类**：现有只读快捷键说明与可编辑映射重复，上一版计划删除只读块；当前实现仍保留了可编辑区，未做只读块清理。
+5. **P1**：命名 Literal 跳转、选区包裹（`$SELECTEDTEXT$`/`$SELECTIONSTART/END$`）、JSON 导入导出。
 
-编码顺序建议：类型/归一化 + 默认集 → 补全 helper + 单测 → 直接 Tab + `$CURSOR$` → App/编辑器接线 → 设置弹窗改版 + 片段管理 → E2E/文档。
-
-编码顺序建议：类型/归一化 → 补全 helper + 单测 → Redgate 解析/导入 + 单测 → App/编辑器接线 → 设置弹窗改版 + 片段管理 → E2E/文档。
+实现顺序回顾：类型/归一化 + 默认集 → 补全 helper + 单测 → 直接 Tab + `$CURSOR$` → 编辑器接线 → 设置弹窗改版 + 片段管理 → E2E/文档。

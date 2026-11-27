@@ -660,6 +660,28 @@ export interface AppInfo {
 export type ShortcutAction = 'run' | 'complete' | 'format' | 'save' | 'history';
 export type ShortcutMap = Record<ShortcutAction, string>;
 
+/** 片段方言作用域；MySQL / Percona / MariaDB 统一为 mysql。 */
+export type SnippetDialect = 'all' | 'mssql' | 'mysql' | 'sqlite';
+
+/**
+ * SQL 片段：补全弹层里的短码，选中后整段替换。
+ * 默认片段与用户自定义片段使用同一结构。
+ */
+export interface SqlSnippet {
+  /** 稳定 id；内置片段为 builtin-<prefix>-<dialect>。 */
+  id: string;
+  /** 触发短码；1–32 字符，仅字母/数字/下划线。 */
+  prefix: string;
+  /** 展示名称；可空。 */
+  name: string;
+  /** 插入文本；1–20,000 字符。 */
+  sql: string;
+  /** 生效方言；all 表示全部。同一短码可在不同作用域各有一条。 */
+  dialect: SnippetDialect;
+  /** 关闭后仍保留，但不进入补全。 */
+  enabled: boolean;
+}
+
 export interface AppSettings {
   theme: 'dark' | 'light' | 'system';
   /** SQL 编辑器字号。 */
@@ -694,6 +716,8 @@ export interface AppSettings {
   completionDelayMs: number;
   /** FROM/JOIN 选择表时自动插入 `表 AS 别名`。 */
   completionTableAlias: boolean;
+  /** SQL 片段（默认集 + 用户自定义）。 */
+  snippets: SqlSnippet[];
   /** 可自定义快捷键；与设置面板共用同一映射。 */
   shortcuts: ShortcutMap;
 }

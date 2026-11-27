@@ -3221,3 +3221,197 @@ button:disabled {
   color: var(--muted);
   font-size: 12px;
 }
+
+/* 设置：左分类 + 右内容 */
+.settings-modal {
+  width: min(1120px, 100%);
+}
+
+.settings-body {
+  display: flex;
+  min-height: 480px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.settings-nav {
+  display: flex;
+  width: 180px;
+  flex: 0 0 180px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px;
+  overflow: auto;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.settings-nav-item {
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  background: var(--panel-soft);
+  color: var(--text-soft);
+}
+
+.settings-nav-item.is-selected {
+  background: var(--panel-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--accent);
+}
+
+.settings-content {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  overflow: auto;
+}
+
+/* SQL 片段管理 */
+.snippet-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.snippet-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.snippet-toolbar select {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: none;
+  background: var(--bg);
+  color: var(--text-soft);
+  font-size: 11px;
+}
+
+.snippet-hint {
+  margin: 0;
+}
+
+.snippet-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.snippet-row {
+  display: grid;
+  grid-template-columns: 36px 96px minmax(110px, 1fr) 84px minmax(160px, 2fr) 64px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-soft);
+  font-size: 11px;
+}
+
+.snippet-row:last-child {
+  border-bottom: none;
+}
+
+.snippet-row-head {
+  background: var(--panel-soft);
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.snippet-row.is-disabled {
+  opacity: 0.55;
+}
+
+.snippet-prefix {
+  overflow: hidden;
+  color: var(--accent);
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snippet-name,
+.snippet-sql-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snippet-sql-summary {
+  color: var(--muted);
+  font-family: "Cascadia Mono", Consolas, monospace;
+}
+
+.snippet-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  opacity: 0;
+}
+
+.snippet-row:hover .snippet-row-actions,
+.snippet-row:focus-within .snippet-row-actions {
+  opacity: 1;
+}
+
+.snippet-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.snippet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.snippet-sql-field textarea {
+  width: 100%;
+  min-height: 240px;
+  padding: 9px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  outline: none;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.snippet-sql-field textarea:focus {
+  border-color: var(--accent);
+}
+
+.snippet-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cm-completionIcon-snippet::after {
+  content: '片';
+  font-size: 10px;
+}

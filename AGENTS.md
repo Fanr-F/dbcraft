@@ -25,6 +25,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - 超时配置测试：`npm run test:timeouts`（纯 Node，不启动 Electron）
 - 分页 SQL 测试：`npm run test:pagination`（纯 Node，不启动 Electron）
 - 设置解析测试：`npm run test:settings`（纯 Node，不启动 Electron）
+- SQL 片段默认集测试：`npm run test:snippets`（纯 Node，不启动 Electron）
 - SQL 高亮词法测试：`npm run test:sql-highlight`（纯 Node，不启动 Electron）
 - SQL 格式化测试：`npm run test:sql-format`（纯 Node，不启动 Electron）
 - SQL 补全测试：`npm run test:sql-completion`（DBCraft 包装层 + AST 注入，纯 Node，不启动 Electron）
@@ -81,6 +82,10 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   补全元数据缓存统一走 `utils/metadata-store.ts`：用户/系统分区、loading Promise 合并、错误退避、
   generation 失效；通过 `CompletionMetadataProvider` 注入引擎，不要在 `App.tsx` 里重新建列/对象/外键缓存。
   系统分区懒加载，DDL 只失效用户分区。
+  SQL 片段是补全的一类候选：默认集在 `src/shared/snippet-defaults.ts`（由本机 Redgate 片段转换、按方言拆分，不要改成运行时导入第三方目录）；
+  候选生成用 `completionSnippetCandidates` / `findSnippetForPrefix`（`packages/sql-completion`），
+  编辑器负责合并候选、`$CURSOR$` 定位与弹层关闭时的直接 Tab；片段存 `AppSettings.snippets`，
+  受「启用 SQL 补全」总开关控制。设置弹窗为左分类 + 右内容，片段管理在 `SnippetSettingsPanel`。
   DBCC 子命令/`WITH` 选项是 T-SQL 命令而不是目录对象，词表在包的 `core.ts` 的
   `DBCC_COMMANDS` / `DBCC_OPTIONS`；`DBCC ` 与 `DBCC ... WITH ` 分别标记为 `dbcc` / `dbcc-with`，
   不要试图从 `sys.all_objects` 查 DBCC。
@@ -214,7 +219,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 
 ## 构建 / 测试细节
 
-- 没有 CI、lint；现有门槛是 `typecheck` + `test:safety` + `test:groups` + `test:ddl` + `test:dml` + `test:export` + `test:history` + `test:errors` + `test:connection-export` + `test:timeouts` + `test:pagination` + `test:settings` + `test:sql-highlight` + `test:sql-format` + `test:sql-completion` + `test:completion-core` + `typecheck:completion` + `test:metadata` + `test:sql-brackets` + `test:sql-mask` + `test:sql-script` + `test:xlsx` + `test:sqlite-rebuild` + `test:checks` + `test:mssql` + `test:table-paste` + `build` + `e2e:sqlite`。
+- 没有 CI、lint；现有门槛是 `typecheck` + `test:safety` + `test:groups` + `test:ddl` + `test:dml` + `test:export` + `test:history` + `test:errors` + `test:connection-export` + `test:timeouts` + `test:pagination` + `test:settings` + `test:snippets` + `test:sql-highlight` + `test:sql-format` + `test:sql-completion` + `test:completion-core` + `typecheck:completion` + `test:metadata` + `test:sql-brackets` + `test:sql-mask` + `test:sql-script` + `test:xlsx` + `test:sqlite-rebuild` + `test:checks` + `test:mssql` + `test:table-paste` + `build` + `e2e:sqlite`。
 - 纯逻辑模块（`shared/dialect/safety.ts`、`shared/dialect/ddl.ts`、`shared/table-paste.ts`、`renderer/src/utils/groups.ts`）
   由 Node 类型剥离直接跑测试；这些模块内部 import 其他 `.ts` 文件时要写显式 `.ts` 后缀
   （`tsconfig.json` 已开启 `allowImportingTsExtensions`）。

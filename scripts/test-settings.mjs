@@ -204,4 +204,86 @@ assert(
   'Ctrl+Space should match',
 );
 
+// 片段：默认集、缺失回退、非法条目、方言唯一性与 all 互斥。
+const defaultSnippets = normalizeAppSettings({}).snippets;
+assert(defaultSnippets.length >= 70, 'default snippets should cover Redgate sources');
+assert(
+  defaultSnippets.some(
+    (snippet) => snippet.prefix === 'ssf' && snippet.dialect === 'all',
+  ),
+  'ssf should be an all-dialect default',
+);
+assert(
+  defaultSnippets.some(
+    (snippet) => snippet.prefix === 'st100' && snippet.dialect === 'mssql',
+  ),
+  'st100 mssql default missing',
+);
+assert(
+  defaultSnippets.some(
+    (snippet) => snippet.prefix === 'st100' && snippet.dialect === 'mysql',
+  ),
+  'st100 mysql default missing',
+);
+
+const customSnippets = normalizeAppSettings({
+  snippets: [
+    {
+      id: 's1',
+      prefix: '  ssf  ',
+      name: '  test  ',
+      sql: 'SELECT 1 ',
+      dialect: 'mssql',
+      enabled: false,
+    },
+  ],
+}).snippets;
+assert(customSnippets.length === 1, 'custom snippet should normalize');
+assert(customSnippets[0].prefix === 'ssf', 'snippet prefix should trim');
+assert(customSnippets[0].name === 'test', 'snippet name should trim');
+assert(customSnippets[0].sql === 'SELECT 1 ', 'snippet sql trailing space should be preserved');
+assert(customSnippets[0].enabled === false, 'snippet enabled=false should be preserved');
+
+assert(
+  normalizeAppSettings({ snippets: [] }).snippets.length === 0,
+  'explicit empty snippet list should stay empty',
+);
+assert(
+  normalizeAppSettings({
+    snippets: [{ prefix: 'bad prefix', sql: 'SELECT 1', dialect: 'all' }],
+  }).snippets.length === 0,
+  'invalid prefix should be dropped',
+);
+assert(
+  normalizeAppSettings({
+    snippets: [{ prefix: 'bad', sql: '   ', dialect: 'all' }],
+  }).snippets.length === 0,
+  'empty sql should be dropped',
+);
+assert(
+  normalizeAppSettings({
+    snippets: [
+      { prefix: 'x', sql: 'SELECT 1', dialect: 'all' },
+      { prefix: 'X', sql: 'SELECT 2', dialect: 'mssql' },
+    ],
+  }).snippets.length === 1,
+  'all and specific scopes should conflict',
+);
+assert(
+  normalizeAppSettings({
+    snippets: [
+      { prefix: 'st100', sql: 'SELECT TOP 100 * FROM ', dialect: 'mssql' },
+      { prefix: 'ST100', sql: 'SELECT * FROM  LIMIT 100', dialect: 'mysql' },
+    ],
+  }).snippets.length === 2,
+  'same prefix should coexist across mssql/mysql',
+);
+const fallbackDialect = normalizeAppSettings({
+  snippets: [{ prefix: 'x', sql: 'SELECT 1', dialect: 'oracle' }],
+}).snippets;
+assert(
+  fallbackDialect.length === 1 && fallbackDialect[0].dialect === 'all',
+  'unknown snippet dialect should fall back to all',
+);
+
 console.log('settings check passed');

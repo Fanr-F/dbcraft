@@ -1,4 +1,11 @@
-import type { AppSettings, ShortcutAction, ShortcutMap } from './ipc-contract';
+import type {
+  AppSettings,
+  ShortcutAction,
+  ShortcutMap,
+  SnippetDialect,
+  SqlSnippet,
+} from './ipc-contract';
+import { DEFAULT_SQL_SNIPPETS } from './snippet-defaults.ts';
 
 export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   'run',
@@ -65,6 +72,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   completionAutoTrigger: true,
   completionDelayMs: 0,
   completionTableAlias: false,
+  snippets: DEFAULT_SQL_SNIPPETS,
   shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 
@@ -130,6 +138,7 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     )
       ? Number(record.completionDelayMs)
       : DEFAULT_APP_SETTINGS.completionDelayMs,
+    snippets: normalizeSnippets(record.snippets),
     shortcuts: normalizeShortcuts(record.shortcuts),
   };
 }
@@ -143,5 +152,71 @@ function normalizeShortcuts(raw: unknown): ShortcutMap {
       result[action] = value.trim();
     }
   }
+  return result;
+}
+
+const SNIPPET_PREFIX_PATTERN = /^[A-Za-z0-9_]+$/;
+const MAX_SNIPPETS = 200;
+const MAX_SNIPPET_SQL = 20_000;
+const MAX_SNIPPET_TOTAL = 200_000;
+
+/** 片段短码 + 方言作用域是否冲突（all 与任意具体作用域互斥）。 */
+export function snippetScopesConflict(
+  left: { prefix: string; dialect: SnippetDialect },
+  right: { prefix: string; dialect: SnippetDialect },
+): boolean {
+  if (left.prefix.toLowerCase() !== right.prefix.toLowerCase()) return false;
+  return (
+    left.dialect === right.dialect || left.dialect === 'all' || right.dialect === 'all'
+  );
+}
+
+/** 归一化片段列表；缺失字段回退内置默认集，非法条目直接丢弃。 */
+export function normalizeSnippets(raw: unknown): SqlSnippet[] {
+  if (!Array.isArray(raw)) {
+    return DEFAULT_SQL_SNIPPETS.map((item) => ({ ...item }));
+  }
+
+  const result: SqlSnippet[] = [];
+  const accepted: Array<{ prefix: string; dialect: SnippetDialect }> = [];
+  let totalSqlLength = 0;
+
+  for (const [index, entry] of raw.entries()) {
+    if (result.length >= MAX_SNIPPETS) break;
+    if (typeof entry !== 'object' || entry === null) continue;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.prefix !== 'string' || typeof record.sql !== 'string') continue;
+
+    const prefix = record.prefix.trim();
+    const sql = record.sql;
+    if (prefix.length < 1 || prefix.length > 32) continue;
+    if (!SNIPPET_PREFIX_PATTERN.test(prefix)) continue;
+    if (sql.trim().length === 0 || sql.length > MAX_SNIPPET_SQL) continue;
+    if (totalSqlLength + sql.length > MAX_SNIPPET_TOTAL) continue;
+
+    const dialect: SnippetDialect =
+      record.dialect === 'mssql' || record.dialect === 'mysql' || record.dialect === 'sqlite'
+        ? record.dialect
+        : 'all';
+    const scope = { prefix, dialect };
+    if (accepted.some((item) => snippetScopesConflict(item, scope))) continue;
+
+    const name = typeof record.name === 'string' ? record.name.trim().slice(0, 80) : '';
+    const requestedId =
+      typeof record.id === 'string' && record.id.trim().length > 0
+        ? record.id.trim().slice(0, 128)
+        : '';
+    result.push({
+      id: requestedId || `snippet-${index}-${prefix.toLowerCase()}-${dialect}`,
+      prefix,
+      name,
+      sql,
+      dialect,
+      enabled: record.enabled !== false,
+    });
+    accepted.push(scope);
+    totalSqlLength += sql.length;
+  }
+
   return result;
 }

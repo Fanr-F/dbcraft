@@ -268,6 +268,15 @@ export const exportStreamCancelSchema = z.object({
   requestId: z.string().min(1).max(128),
 });
 
+const snippetSchema = z.object({
+  id: z.string().min(1).max(128),
+  prefix: z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9_]+$/),
+  name: z.string().max(80),
+  sql: z.string().min(1).max(20_000),
+  dialect: z.enum(['all', 'mssql', 'mysql', 'sqlite']),
+  enabled: z.boolean(),
+});
+
 export const settingsSaveSchema = z.object({
   theme: z.enum(['dark', 'light', 'system']),
   editorFontSize: z.union([z.literal(12), z.literal(13), z.literal(14), z.literal(16)]),
@@ -275,6 +284,7 @@ export const settingsSaveSchema = z.object({
   editorTabSize: z.union([z.literal(2), z.literal(4), z.literal(8)]),
   sqlKeywordCase: z.enum(['upper', 'lower', 'preserve']),
   completionEnabled: z.boolean(),
+  completionAutoTrigger: z.boolean(),
   completionTableAlias: z.boolean(),
   completionDelayMs: z.union([z.literal(0), z.literal(100), z.literal(300), z.literal(500)]),
   historyRetention: z.union([z.literal(0), z.literal(1000), z.literal(5000), z.literal(10000), z.literal(50000)]),
@@ -285,6 +295,7 @@ export const settingsSaveSchema = z.object({
   historyMask: z.boolean(),
   gridAutoCommit: z.boolean(),
   gridConfirmCommit: z.boolean(),
+  snippets: z.array(snippetSchema).max(200),
   shortcuts: z.object({
     run: z.string().min(1).max(40),
     complete: z.string().min(1).max(40),

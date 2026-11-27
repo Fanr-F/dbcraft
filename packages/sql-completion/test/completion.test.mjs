@@ -10,22 +10,26 @@ import {
   completionCandidatesForContext,
   completionExpectation,
   completionResultLimit,
+  completionSnippetCandidates,
   extractAttachedDatabases,
   extractCompletionContext,
   extractSignatureHelp,
   excludeReferencedTables,
   extractVirtualTables,
   filterCompletions,
+  findSnippetForPrefix,
   foreignKeyEqualities,
   foreignKeyJoinTargets,
   functionCompletions,
   keywordCompletions,
   matchCompletionCase,
   normalizeCompletionNameCase,
+  prepareSnippetInsert,
   quoteCompletionIdentifier,
   rankCompletions,
   shouldAutoTriggerCompletion,
   shouldOpenCompletionOnInput,
+  snippetScopeForDialect,
   splitQualifier,
   stripSchemaPrefix,
   suggestJoinAlias,
@@ -1192,5 +1196,108 @@ assert(
   `mysql information_schema qualifier should list system objects: ${infoItems.map((i) => i.label)}`,
 );
 mysqlSystemService.dispose();
+
+// 片段：按方言作用域过滤、字符串/限定符不出现、直接 Tab 查找与光标标记。
+assert(snippetScopeForDialect('mysql') === 'mysql', 'mysql scope');
+assert(snippetScopeForDialect('mariadb') === 'mysql', 'mariadb should map to mysql scope');
+assert(snippetScopeForDialect('percona') === 'mysql', 'percona should map to mysql scope');
+assert(snippetScopeForDialect('mssql') === 'mssql', 'mssql scope');
+assert(snippetScopeForDialect('sqlite') === 'sqlite', 'sqlite scope');
+assert(snippetScopeForDialect(null) === null, 'unknown dialect should have no scope');
+
+const snippets = [
+  { prefix: 'ssf', name: 'SELECT * FROM', sql: 'SELECT * FROM ', dialect: 'all' },
+  {
+    prefix: 'st100',
+    name: 'TOP 100',
+    sql: 'SELECT TOP 100 * FROM ',
+    dialect: 'mssql',
+  },
+  {
+    prefix: 'st100',
+    name: 'LIMIT 100',
+    sql: 'SELECT * FROM  LIMIT 100',
+    dialect: 'mysql',
+  },
+  { prefix: 'off', sql: 'SELECT 1', dialect: 'all', enabled: false },
+  { prefix: 'blank', sql: '   ', dialect: 'all' },
+];
+
+const snippetText = 'SELECT ssf';
+const snippetCtx = extractCompletionContext(snippetText, snippetText.length, 'sqlite');
+const sqliteSnippets = completionSnippetCandidates(snippets, snippetCtx, 'sqlite');
+assert(
+  sqliteSnippets.some((item) => item.label === 'ssf' && item.kind === 'snippet'),
+  'all-scope snippet should appear for sqlite',
+);
+assert(
+  !sqliteSnippets.some((item) => item.label === 'st100'),
+  'mssql/mysql snippet should not appear for sqlite',
+);
+assert(
+  !sqliteSnippets.some((item) => item.label === 'off' || item.label === 'blank'),
+  'disabled/blank snippets should be skipped',
+);
+
+const mssqlSnippetCtx = extractCompletionContext('SELECT st100', 12, 'mssql');
+const mssqlSnippets = completionSnippetCandidates(snippets, mssqlSnippetCtx, 'mssql');
+assert(
+  mssqlSnippets.find((item) => item.label === 'st100')?.insertText.includes('TOP 100'),
+  'mssql should get TOP variant',
+);
+const mysqlSnippetCtx = extractCompletionContext('SELECT st100', 12, 'mysql');
+const mysqlSnippets = completionSnippetCandidates(snippets, mysqlSnippetCtx, 'mysql');
+assert(
+  mysqlSnippets.find((item) => item.label === 'st100')?.insertText.includes('LIMIT 100'),
+  'mysql should get LIMIT variant',
+);
+
+const literalCtx = extractCompletionContext("SELECT 'ssf", 11, 'sqlite');
+assert(
+  completionSnippetCandidates(snippets, literalCtx, 'sqlite').length === 0,
+  'snippets should not appear inside string literals',
+);
+const qualifierCtx = extractCompletionContext('SELECT dbo.ssf', 14, 'mssql');
+assert(
+  completionSnippetCandidates(snippets, qualifierCtx, 'mssql').length === 0,
+  'snippets should not appear after a qualifier',
+);
+const emptyCtx = extractCompletionContext('SELECT ', 7, 'sqlite');
+assert(
+  completionSnippetCandidates(snippets, emptyCtx, 'sqlite').length === 0,
+  'snippets should not appear without a typed prefix',
+);
+const oneCharCtx = extractCompletionContext('SELECT s', 8, 'sqlite');
+assert(
+  completionSnippetCandidates(snippets, oneCharCtx, 'sqlite').length === 0,
+  'single-character input should not flood snippet candidates',
+);
+
+assert(
+  findSnippetForPrefix(snippets, 'ST100', 'mssql')?.sql.includes('TOP 100'),
+  'direct Tab lookup should be case-insensitive and dialect-aware',
+);
+assert(
+  findSnippetForPrefix(snippets, 'st100', 'sqlite') === null,
+  'direct Tab lookup should respect dialect scope',
+);
+
+const prepared = prepareSnippetInsert('CREATE TABLE t\n(\n    $CURSOR$\n)');
+assert(!prepared.text.includes('$CURSOR$'), 'cursor marker should be removed');
+assert(
+  prepared.cursorOffset === prepared.text.indexOf('\n)'),
+  `cursor offset should point at marker: ${prepared.cursorOffset}`,
+);
+assert(prepareSnippetInsert('SELECT 1').cursorOffset === null, 'no marker should end cursor');
+
+const snippetRanked = rankCompletions(
+  [...mssqlSnippets, { label: 'st100', kind: 'table' }],
+  'st100',
+  { limit: 10 },
+);
+assert(
+  snippetRanked[0]?.kind === 'snippet',
+  `snippet should win same-label ranking: ${snippetRanked.map((item) => item.kind)}`,
+);
 
 console.log('sql completion check passed');
