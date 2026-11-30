@@ -90,6 +90,8 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   （`$CURSOR$`/`$SELECTEDTEXT$`/`$SELECTIONSTART$`/`$SELECTIONEND$`/`$name$`）统一由
   `utils/snippet-template.ts` 转成 CodeMirror snippet 模板，编辑器用 `@codemirror/autocomplete` 的
   `snippet()` 插入并依赖其字段/Tab 跳转，不要自己维护多区间状态。
+  片段使用频率存 localStorage（`utils/snippet-usage.ts`，只存 id/次数，不存 SQL）；分类是 `SqlSnippet.group`，
+  默认分组在 `snippet-defaults.ts`，设置列表按 group 分组并支持筛选。
   DBCC 子命令/`WITH` 选项是 T-SQL 命令而不是目录对象，词表在包的 `core.ts` 的
   `DBCC_COMMANDS` / `DBCC_OPTIONS`；`DBCC ` 与 `DBCC ... WITH ` 分别标记为 `dbcc` / `dbcc-with`，
   不要试图从 `sys.all_objects` 查 DBCC。

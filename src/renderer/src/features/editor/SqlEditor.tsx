@@ -74,6 +74,11 @@ import {
   type SignatureHelp,
 } from '../../utils/sql-completion';
 import { toCodeMirrorSnippet } from '../../utils/snippet-template';
+import {
+  loadSnippetUsage,
+  recordSnippetUsage,
+  snippetUsageBoost,
+} from '../../utils/snippet-usage';
 import { ContextMenu } from '../../components/ContextMenu';
 
 interface SqlEditorProps {
@@ -377,7 +382,10 @@ export function SqlEditor(props: SqlEditorProps) {
     };
     const base = completionCandidatesForContext(ourContext, groups);
     const snippetCandidates = completionSnippetCandidates(
-      current.snippets ?? [],
+      (current.snippets ?? []).map((snippet) => ({
+        ...snippet,
+        boost: snippetUsageBoost(loadSnippetUsage(), snippet.id),
+      })),
       ourContext,
       current.dialect,
     );
@@ -443,6 +451,7 @@ export function SqlEditor(props: SqlEditorProps) {
               from,
               to,
             );
+            if (item.snippetId) recordSnippetUsage(item.snippetId);
             return;
           }
           const typed = view.state.sliceDoc(from, to);
@@ -600,6 +609,7 @@ export function SqlEditor(props: SqlEditorProps) {
       context.replaceStart,
       context.replaceEnd,
     );
+    if (foundSnippet.id) recordSnippetUsage(foundSnippet.id);
     return true;
   };
 

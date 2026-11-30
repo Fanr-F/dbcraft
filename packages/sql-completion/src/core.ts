@@ -98,6 +98,8 @@ export interface CompletionCandidate {
   schema?: string;
   /** 列是否主键；JOIN ... ON 时优先。 */
   primaryKey?: boolean;
+  /** 片段 id；用于宿主记录使用频率。 */
+  snippetId?: string;
 }
 
 /** 排序后的补全项，`matches` 是用于高亮的前缀/子序列字符下标。 */
@@ -271,11 +273,14 @@ export type SnippetScope = 'all' | 'mssql' | 'mysql' | 'sqlite';
 
 /** 补全/插入需要的片段最小模型；宿主可映射自己的 SqlSnippet。 */
 export interface CompletionSnippet {
+  id?: string;
   prefix: string;
   name?: string | null;
   sql: string;
   dialect: SnippetScope;
   enabled?: boolean;
+  /** 宿主计算的使用频率加成；直接加到排序分数。 */
+  boost?: number;
 }
 
 /** 把编辑器方言映射到片段作用域；未知方言返回 null（只匹配 all）。 */
@@ -338,6 +343,8 @@ export function completionSnippetCandidates(
       detail: snippetDetail(snippet) || '片段',
       insertText: snippet.sql,
       priority: completionKindPriority('snippet'),
+      boost: snippet.boost ?? 0,
+      ...(snippet.id ? { snippetId: snippet.id } : {}),
     });
   }
 

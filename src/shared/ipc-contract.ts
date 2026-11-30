@@ -674,6 +674,8 @@ export interface SqlSnippet {
   prefix: string;
   /** 展示名称；可空。 */
   name: string;
+  /** 片段文件夹/分类；空字符串表示未分类。 */
+  group: string;
   /** 插入文本；1–20,000 字符。 */
   sql: string;
   /** 生效方言；all 表示全部。同一短码可在不同作用域各有一条。 */

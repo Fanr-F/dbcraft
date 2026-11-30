@@ -232,6 +232,7 @@ const customSnippets = normalizeAppSettings({
       id: 's1',
       prefix: '  ssf  ',
       name: '  test  ',
+      group: '  DDL  ',
       sql: 'SELECT 1 ',
       dialect: 'mssql',
       enabled: false,
@@ -241,6 +242,7 @@ const customSnippets = normalizeAppSettings({
 assert(customSnippets.length === 1, 'custom snippet should normalize');
 assert(customSnippets[0].prefix === 'ssf', 'snippet prefix should trim');
 assert(customSnippets[0].name === 'test', 'snippet name should trim');
+assert(customSnippets[0].group === 'DDL', 'snippet group should trim');
 assert(customSnippets[0].sql === 'SELECT 1 ', 'snippet sql trailing space should be preserved');
 assert(customSnippets[0].enabled === false, 'snippet enabled=false should be preserved');
 

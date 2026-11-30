@@ -494,8 +494,34 @@ END CATCH`,
   ),
 ];
 
+const QUERY_PREFIXES = new Set(
+  'ssf scf cte cj ij j lj loj rj roj fj foj gb ob ii df dt dv st100'.split(' '),
+);
+const DDL_PREFIXES = new Set(
+  'af ap at ata atac atd atdc atdt atdta atet ateta cci cdb cdbsnap citf cni cp csf ct ctf cuci cuni cv'.split(
+    ' ',
+  ),
+);
+const TRANSACTION_PREFIXES = new Set('be bt ctr rt'.split(' '));
+const SYSTEM_PREFIXES = new Set(
+  'cl clrp cu curff dd dfn di dl dp du err ifs is mro san sph spt sqi sxa tc w2 xpfd'.split(
+    ' ',
+  ),
+);
+const OTHER_PREFIXES = new Set('neo yell'.split(' '));
+
+function defaultGroup(prefix: string): string {
+  if (QUERY_PREFIXES.has(prefix)) return '查询';
+  if (DDL_PREFIXES.has(prefix)) return 'DDL';
+  if (TRANSACTION_PREFIXES.has(prefix)) return '事务';
+  if (SYSTEM_PREFIXES.has(prefix)) return '系统';
+  if (OTHER_PREFIXES.has(prefix)) return '其他';
+  return '其他';
+}
+
 export const DEFAULT_SQL_SNIPPETS: SqlSnippet[] = SEEDS.map((item) => ({
   ...item,
   id: `builtin-${item.prefix}-${item.dialect}`,
+  group: defaultGroup(item.prefix),
   enabled: true,
 }));

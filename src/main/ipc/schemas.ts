@@ -272,6 +272,7 @@ const snippetSchema = z.object({
   id: z.string().min(1).max(128),
   prefix: z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9_]+$/),
   name: z.string().max(80),
+  group: z.string().max(40),
   sql: z.string().min(1).max(20_000),
   dialect: z.enum(['all', 'mssql', 'mysql', 'sqlite']),
   enabled: z.boolean(),

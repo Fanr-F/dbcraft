@@ -3442,3 +3442,25 @@ button:disabled {
 .snippet-message {
   margin: 0;
 }
+
+.snippet-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.snippet-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-soft);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.snippet-group-count {
+  color: var(--faint);
+  font-weight: 400;
+}

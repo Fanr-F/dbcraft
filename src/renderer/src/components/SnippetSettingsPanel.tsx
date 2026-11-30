@@ -25,6 +25,7 @@ type FilterDialect = SnippetDialect | 'any';
 interface SnippetDraft {
   prefix: string;
   name: string;
+  group: string;
   sql: string;
   dialect: SnippetDialect;
   enabled: boolean;
@@ -39,6 +40,7 @@ function toDraft(snippet: SqlSnippet): SnippetDraft {
   return {
     prefix: snippet.prefix,
     name: snippet.name,
+    group: snippet.group,
     sql: snippet.sql,
     dialect: snippet.dialect,
     enabled: snippet.enabled,
@@ -63,6 +65,7 @@ function validateDraft(
   if (!draft.sql.trim()) return 'SQL 不能为空。';
   if (draft.sql.length > 20_000) return 'SQL 超过 20,000 字符上限。';
   if (draft.name.trim().length > 80) return '名称不能超过 80 字符。';
+  if (draft.group.trim().length > 40) return '分类不能超过 40 字符。';
   if (
     snippets.some(
       (snippet) =>
@@ -80,6 +83,7 @@ function validateDraft(
 
 export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPanelProps) {
   const [filter, setFilter] = useState<FilterDialect>('any');
+  const [groupFilter, setGroupFilter] = useState('any');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<SnippetDraft | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -87,12 +91,47 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
   const [pendingImport, setPendingImport] = useState<ParsedSnippetFile | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const visible =
-    filter === 'any' ? snippets : snippets.filter((snippet) => snippet.dialect === filter);
+  const groups = Array.from(
+    new Set(snippets.map((snippet) => snippet.group).filter(Boolean)),
+  ).sort((left, right) => left.localeCompare(right, 'zh-CN'));
+
+  const visible = snippets.filter(
+    (snippet) =>
+      (filter === 'any' || snippet.dialect === filter) &&
+      (groupFilter === 'any' ||
+        (groupFilter === '__ungrouped__'
+          ? snippet.group === ''
+          : snippet.group === groupFilter)),
+  );
+
+  const grouped = visible.reduce<Array<{ group: string; items: SqlSnippet[] }>>(
+    (result, snippet) => {
+      const group = snippet.group || '';
+      const existing = result.find((item) => item.group === group);
+      if (existing) {
+        existing.items.push(snippet);
+      } else {
+        result.push({ group, items: [snippet] });
+      }
+      return result;
+    },
+    [],
+  );
+  grouped.sort((left, right) =>
+    (left.group || '￿').localeCompare(right.group || '￿', 'zh-CN'),
+  );
 
   const startCreate = () => {
     setEditingId('__new__');
-    setDraft({ prefix: '', name: '', sql: '', dialect: 'all', enabled: true });
+    setDraft({
+      prefix: '',
+      name: '',
+      group:
+        groupFilter === 'any' || groupFilter === '__ungrouped__' ? '' : groupFilter,
+      sql: '',
+      dialect: 'all',
+      enabled: true,
+    });
     setFormError(null);
   };
 
@@ -117,11 +156,12 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
     }
     const prefix = draft.prefix.trim();
     const name = draft.name.trim();
+    const group = draft.group.trim();
     if (editingId === '__new__') {
       const id = `snippet-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       onChange([
         ...snippets,
-        { id, prefix, name, sql: draft.sql, dialect: draft.dialect, enabled: draft.enabled },
+        { id, prefix, name, group, sql: draft.sql, dialect: draft.dialect, enabled: draft.enabled },
       ]);
     } else {
       onChange(
@@ -131,6 +171,7 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
                 ...snippet,
                 prefix,
                 name,
+                group,
                 sql: draft.sql,
                 dialect: draft.dialect,
                 enabled: draft.enabled,
@@ -259,6 +300,21 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
             />
           </label>
           <label className="field">
+            <span>分类</span>
+            <input
+              list="snippet-group-options"
+              value={draft.group}
+              maxLength={40}
+              placeholder="如 查询 / DDL / 自定义"
+              onChange={(event) => setDraft({ ...draft, group: event.target.value })}
+            />
+            <datalist id="snippet-group-options">
+              {groups.map((group) => (
+                <option key={group} value={group} />
+              ))}
+            </datalist>
+          </label>
+          <label className="field">
             <span>方言</span>
             <select
               value={draft.dialect}
@@ -345,6 +401,19 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
             </option>
           ))}
         </select>
+        <select
+          aria-label="按分类筛选片段"
+          value={groupFilter}
+          onChange={(event) => setGroupFilter(event.target.value)}
+        >
+          <option value="any">全部分类</option>
+          <option value="__ungrouped__">未分类</option>
+          {groups.map((group) => (
+            <option key={group} value={group}>
+              {group}
+            </option>
+          ))}
+        </select>
       </div>
 
       <p className="form-note snippet-hint">
@@ -385,42 +454,53 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
             <span>SQL</span>
             <span />
           </div>
-          {visible.map((snippet) => (
-            <div className={`snippet-row${snippet.enabled ? '' : ' is-disabled'}`} key={snippet.id}>
-              <span>
-                <input
-                  type="checkbox"
-                  aria-label={`启用片段 ${snippet.prefix}`}
-                  checked={snippet.enabled}
-                  onChange={(event) => toggleEnabled(snippet, event.target.checked)}
-                />
-              </span>
-              <code className="snippet-prefix">{snippet.prefix}</code>
-              <span className="snippet-name">{snippet.name || '—'}</span>
-              <span>{DIALECT_LABELS[snippet.dialect]}</span>
-              <span className="snippet-sql-summary" title={snippet.sql}>
-                {summary(snippet.sql)}
-              </span>
-              <span className="snippet-row-actions">
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={`编辑片段 ${snippet.prefix}`}
-                  title="编辑"
-                  onClick={() => startEdit(snippet)}
+          {grouped.map(({ group, items }) => (
+            <div className="snippet-group" key={group || '__ungrouped__'}>
+              <div className="snippet-group-head">
+                <span>{group || '未分类'}</span>
+                <span className="snippet-group-count">{items.length}</span>
+              </div>
+              {items.map((snippet) => (
+                <div
+                  className={`snippet-row${snippet.enabled ? '' : ' is-disabled'}`}
+                  key={snippet.id}
                 >
-                  <Icon name="script" size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={`删除片段 ${snippet.prefix}`}
-                  title="删除"
-                  onClick={() => removeSnippet(snippet)}
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              </span>
+                  <span>
+                    <input
+                      type="checkbox"
+                      aria-label={`启用片段 ${snippet.prefix}`}
+                      checked={snippet.enabled}
+                      onChange={(event) => toggleEnabled(snippet, event.target.checked)}
+                    />
+                  </span>
+                  <code className="snippet-prefix">{snippet.prefix}</code>
+                  <span className="snippet-name">{snippet.name || '—'}</span>
+                  <span>{DIALECT_LABELS[snippet.dialect]}</span>
+                  <span className="snippet-sql-summary" title={snippet.sql}>
+                    {summary(snippet.sql)}
+                  </span>
+                  <span className="snippet-row-actions">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`编辑片段 ${snippet.prefix}`}
+                      title="编辑"
+                      onClick={() => startEdit(snippet)}
+                    >
+                      <Icon name="script" size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`删除片段 ${snippet.prefix}`}
+                      title="删除"
+                      onClick={() => removeSnippet(snippet)}
+                    >
+                      <Icon name="close" size={12} />
+                    </button>
+                  </span>
+                </div>
+              ))}
             </div>
           ))}
         </div>

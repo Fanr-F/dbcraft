@@ -6,6 +6,10 @@ import {
   serializeSnippets,
 } from '../src/shared/snippet-transfer.ts';
 import { toCodeMirrorSnippet } from '../src/renderer/src/utils/snippet-template.ts';
+import {
+  pruneSnippetUsage,
+  snippetUsageBoost,
+} from '../src/renderer/src/utils/snippet-usage.ts';
 
 const SOURCE_SHORTCUTS = `af ap at ata atac atd atdc atdt atdta atet ateta be bt cci cdb cdbsnap citf cj cl clrp cni cp csf ct cte ctf ctr cu cuci cuni curff cv dd df dfn di dl dp dt du dv err fj foj gb ifs ii ij is j lj loj mro neo ob rj roj rt san scf sph spt sqi ssf st100 sxa tc w2 xpfd yell`.split(
   ' ',
@@ -28,6 +32,8 @@ const seen = [];
 for (const snippet of snippets) {
   assert(/^[A-Za-z0-9_]{1,32}$/.test(snippet.prefix), `invalid prefix: ${snippet.prefix}`);
   assert(scopes.has(snippet.dialect), `invalid dialect: ${snippet.dialect}`);
+  assert(snippet.group.length > 0, `default snippet missing group: ${snippet.id}`);
+  assert(snippet.group.length <= 40, `default snippet group too long: ${snippet.id}`);
   assert(snippet.sql.trim().length > 0, `empty sql: ${snippet.id}`);
   assert(snippet.sql.length <= 20_000, `sql too long: ${snippet.id}`);
   assert.equal(snippet.enabled, true, `default must start enabled: ${snippet.id}`);
@@ -149,6 +155,34 @@ assert(
 assert(
   toCodeMirrorSnippet('$SELECTEDTEXT$', { selectedText: '{x}' }) === '\\{x\\}',
   'braces in selected text should be escaped',
+);
+
+// 使用频率加权/淘汰
+const now = Date.now();
+assert(snippetUsageBoost({}, 'x', now) === 0, 'unknown snippet should have no boost');
+assert(
+  snippetUsageBoost({ x: { count: 1, lastUsed: now } }, 'x', now) === 14,
+  'one recent use should give 2+12 boost',
+);
+assert(
+  snippetUsageBoost(
+    { x: { count: 10, lastUsed: now - 8 * 86_400_000 } },
+    'x',
+    now,
+  ) === 22,
+  'frequent old use should be capped at 20 + recency 2',
+);
+const pruned = pruneSnippetUsage(
+  {
+    a: { count: 1, lastUsed: 1 },
+    b: { count: 1, lastUsed: 3 },
+    c: { count: 1, lastUsed: 2 },
+  },
+  2,
+);
+assert(
+  Object.keys(pruned).sort().join(',') === 'b,c',
+  'usage pruning should keep most recently used',
 );
 
 console.log('snippet defaults check passed');

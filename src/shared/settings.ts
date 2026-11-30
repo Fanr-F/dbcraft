@@ -202,6 +202,8 @@ export function normalizeSnippets(raw: unknown): SqlSnippet[] {
     if (accepted.some((item) => snippetScopesConflict(item, scope))) continue;
 
     const name = typeof record.name === 'string' ? record.name.trim().slice(0, 80) : '';
+    const group =
+      typeof record.group === 'string' ? record.group.trim().slice(0, 40) : '';
     const requestedId =
       typeof record.id === 'string' && record.id.trim().length > 0
         ? record.id.trim().slice(0, 128)
@@ -210,6 +212,7 @@ export function normalizeSnippets(raw: unknown): SqlSnippet[] {
       id: requestedId || `snippet-${index}-${prefix.toLowerCase()}-${dialect}`,
       prefix,
       name,
+      group,
       sql,
       dialect,
       enabled: record.enabled !== false,

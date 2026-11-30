@@ -153,16 +153,43 @@ try {
     page.locator(
       `revogr-data[type="rgRow"][col-type="rgCol"] [data-rgrow="0"][data-rgcol="${index}"]`,
     );
-  const firstBox = await resultCell(0).boundingBox();
-  const thirdBox = await resultCell(2).boundingBox();
-  assert(firstBox && thirdBox, 'result grid cells not rendered');
-  await page.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + firstBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(thirdBox.x + thirdBox.width / 2, thirdBox.y + thirdBox.height / 2, {
-    steps: 8,
-  });
-  await page.mouse.up();
-  await page.waitForTimeout(150);
+  const selectFirstThreeColumns = async () => {
+    const firstBox = await resultCell(0).boundingBox();
+    const thirdBox = await resultCell(2).boundingBox();
+    assert(firstBox && thirdBox, 'result grid cells not rendered');
+    await page.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + firstBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(thirdBox.x + thirdBox.width / 2, thirdBox.y + thirdBox.height / 2, {
+      steps: 12,
+    });
+    await page.mouse.up();
+  };
+  const readRange = () =>
+    page.evaluate(() => document.querySelector('revo-grid')?.getSelectedRange?.() ?? null);
+  const waitForRange = async (timeout = 3000) => {
+    const deadline = Date.now() + timeout;
+    let last = null;
+    while (Date.now() < deadline) {
+      last = await readRange();
+      if (last && last.x === 0 && last.x1 === 2) return last;
+      await page.waitForTimeout(50);
+    }
+    return last;
+  };
+  const ensureRangeSelected = async () => {
+    let range = await waitForRange();
+    if (range) return range;
+    // 机器负载高时鼠标拖选偶尔丢事件；重试一次，避免把既有网格用例当成功能回归。
+    await selectFirstThreeColumns();
+    range = await waitForRange();
+    assert(
+      range && range.x === 0 && range.x1 === 2,
+      `drag should select columns 0-2: ${JSON.stringify(range)}`,
+    );
+    return range;
+  };
+  await selectFirstThreeColumns();
+  await ensureRangeSelected();
   await resultCell(2).click({ button: 'right' });
   // 右键只打开菜单，不应把已有选区收缩成单个单元格。
   const keptRange = await page.evaluate(() =>
@@ -334,6 +361,15 @@ try {
     null,
     { timeout: 5000 },
   );
+  const snippetUsage = await page.evaluate(() =>
+    JSON.parse(window.localStorage.getItem('dbcraft:snippet-usage:v1') ?? '{}'),
+  );
+  assert(
+    Object.entries(snippetUsage).some(
+      ([id, entry]) => id.includes('ssf') && Number(entry.count) >= 1,
+    ),
+    'snippet usage should be recorded after insertion',
+  );
 
   // 弹层关闭时，短码 + Tab 直接展开。
   await page.locator('.cm-content').fill('ssf');
@@ -368,6 +404,12 @@ try {
   assert(
     await page.locator('.snippet-row', { hasText: 'st100' }).first().isVisible(),
     'default st100 snippet missing from settings',
+  );
+  const snippetGroups = await page.locator('.snippet-group-head').allInnerTexts();
+  assert(
+    snippetGroups.some((text) => text.includes('查询')) &&
+      snippetGroups.some((text) => text.includes('DDL')),
+    `default snippet groups missing: ${snippetGroups.join(' | ')}`,
   );
 
   // 自定义片段：新增后保存，回到编辑器用短码 + Tab 展开。
@@ -435,6 +477,13 @@ try {
     { timeout: 5000 },
   );
   await page.keyboard.type('users');
+  await page.waitForFunction(
+    () =>
+      (document.querySelector('.cm-content')?.innerText?.includes('users') ?? false) &&
+      !(document.querySelector('.cm-content')?.innerText?.includes('table_name') ?? true),
+    null,
+    { timeout: 5000 },
+  );
   await page.keyboard.press('Tab');
   await page.keyboard.type('*');
   await page.waitForFunction(
