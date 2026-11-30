@@ -77,7 +77,7 @@
 | M02-18 | 错误波浪线、当前行高亮、代码折叠 | ⏸ | 当前行高亮已实现；错误波浪线与代码折叠尚未接入 CodeMirror 扩展（v1.x）（W-20261109-61；编辑器内核已于 W-20261116-09 迁移） |
 | M02-19 | 参数化执行（`?` / `:name`）与查询收藏夹 | ⏸ | PRD §9 v1.x |
 | M02-20 | 快捷键自定义与冲突检测 | ✅ | 设置面板可编辑执行/补全/格式化/保存/历史快捷键；自动规范化并阻止重复（W-20261109-62） |
-| M02-21 | SQL 片段（Snippet）：补全短码 + 直接 Tab 展开 | ✅ | 默认 70 条 Redgate 转换集（按方言拆分为 `all`/`mssql`/`mysql`/`sqlite`）；设置内管理、`$CURSOR$` 定位；`test:snippets`/`test:completion-core`/`e2e:sqlite` 覆盖（W-20261127-07） |
+| M02-21 | SQL 片段（Snippet）：补全短码 + 直接 Tab 展开 | ✅ | 默认 70 条 Redgate 转换集（按方言拆分）；设置内管理、`$CURSOR$`、JSON 导入/导出、选区标记、命名 Literal 字段与 Tab 跳转；`test:snippets`/`test:completion-core`/`e2e:sqlite` 覆盖（W-20261127-07/08、W-20261130-01） |
 
 ### 2.1 SQL 补全专项清单（2026-11-13 复核）
 

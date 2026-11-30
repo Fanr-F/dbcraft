@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import { DEFAULT_SQL_SNIPPETS } from '../src/shared/snippet-defaults.ts';
+import {
+  mergeSnippets,
+  parseSnippetFile,
+  serializeSnippets,
+} from '../src/shared/snippet-transfer.ts';
+import { toCodeMirrorSnippet } from '../src/renderer/src/utils/snippet-template.ts';
 
 const SOURCE_SHORTCUTS = `af ap at ata atac atd atdc atdt atdta atet ateta be bt cci cdb cdbsnap citf cj cl clrp cni cp csf ct cte ctf ctr cu cuci cuni curff cv dd df dfn di dl dp dt du dv err fj foj gb ifs ii ij is j lj loj mro neo ob rj roj rt san scf sph spt sqi ssf st100 sxa tc w2 xpfd yell`.split(
   ' ',
@@ -66,5 +72,83 @@ for (const snippet of snippets) {
     assert(snippet.sql.indexOf('$CURSOR$') >= 0, `cursor marker broken: ${snippet.id}`);
   }
 }
+
+// JSON 导入/导出
+const serialized = serializeSnippets([snippets[0]]);
+const roundTrip = parseSnippetFile(JSON.parse(serialized));
+assert(roundTrip?.snippets.length === 1, 'serialize/parse round trip failed');
+assert(roundTrip?.skipped === 0, 'round trip should not skip');
+
+const bareArray = parseSnippetFile([
+  { prefix: 'js', name: 'json snippet', sql: 'SELECT 1', dialect: 'all' },
+]);
+assert(bareArray?.snippets.length === 1, 'bare array import failed');
+
+assert(parseSnippetFile({ nope: true }) === null, 'invalid structure should be rejected');
+assert(parseSnippetFile('nope') === null, 'non-object import should be rejected');
+
+const invalidImport = parseSnippetFile([
+  { prefix: 'ok', sql: 'SELECT 1', dialect: 'all' },
+  { prefix: 'bad prefix', sql: 'SELECT 1', dialect: 'all' },
+]);
+assert(
+  invalidImport?.snippets.length === 1 && invalidImport.skipped === 1,
+  'invalid imported entries should be counted',
+);
+
+const existing = [
+  { id: 'e1', prefix: 'ssf', name: '', sql: 'SELECT * FROM ', dialect: 'all', enabled: true },
+];
+const merged = mergeSnippets(existing, [
+  { id: 'i1', prefix: 'ssf', name: '', sql: 'SELECT 2', dialect: 'mssql', enabled: true },
+  { id: 'i2', prefix: 'st100', name: '', sql: 'SELECT 3', dialect: 'mysql', enabled: true },
+]);
+assert(merged.added === 1, `merge should add one: ${merged.added}`);
+assert(merged.skipped === 1, `merge should skip one: ${merged.skipped}`);
+assert(merged.snippets.length === 2, 'merged length wrong');
+assert(merged.snippets[1].id !== 'i2', 'merged snippet id should be reassigned');
+
+// Redgate 标记 → CodeMirror snippet 模板
+assert(
+  toCodeMirrorSnippet('SELECT * FROM ') === 'SELECT * FROM ',
+  'plain snippet should stay unchanged',
+);
+assert(
+  toCodeMirrorSnippet('SELECT $CURSOR$') === 'SELECT ${0}',
+  'cursor marker should become final stop',
+);
+assert(
+  toCodeMirrorSnippet('ALTER TABLE t ADD $SELECTIONEND$INT$SELECTIONSTART$') ===
+    'ALTER TABLE t ADD ${1:INT}',
+  'reversed selection markers should become a field',
+);
+assert(
+  toCodeMirrorSnippet('ALTER TABLE t ADD $SELECTIONSTART$INT$SELECTIONEND$') ===
+    'ALTER TABLE t ADD ${1:INT}',
+  'normal selection markers should become a field',
+);
+assert(
+  toCodeMirrorSnippet('BEGIN\n    $SELECTEDTEXT$$CURSOR$\nEND', {
+    selectedText: 'SELECT 1',
+  }) === 'BEGIN\n    SELECT 1${0}\nEND',
+  'selected text should be inserted before the final stop',
+);
+assert(
+  toCodeMirrorSnippet('$table_name$ $table_name$') === '${1:table_name} ${1:table_name}',
+  'same named literal should share a field',
+);
+assert(
+  toCodeMirrorSnippet('$table_name$', { literals: { table_name: 'users' } }) ===
+    '${1:users}',
+  'named literal default should be used',
+);
+assert(
+  toCodeMirrorSnippet('SELECT ${1:1}') === 'SELECT ${1:1}',
+  'existing CodeMirror template should pass through',
+);
+assert(
+  toCodeMirrorSnippet('$SELECTEDTEXT$', { selectedText: '{x}' }) === '\\{x\\}',
+  'braces in selected text should be escaped',
+);
 
 console.log('snippet defaults check passed');

@@ -361,20 +361,6 @@ export function findSnippetForPrefix(
   return null;
 }
 
-/**
- * 插入前准备片段文本：删除所有 `$CURSOR$`，记录第一个标记在结果文本中的偏移。
- * 没有标记时 `cursorOffset` 为 null（光标落末尾）。
- */
-export function prepareSnippetInsert(sql: string): {
-  text: string;
-  cursorOffset: number | null;
-} {
-  const marker = '$CURSOR$';
-  const first = sql.indexOf(marker);
-  if (first < 0) return { text: sql, cursorOffset: null };
-  return { text: sql.split(marker).join(''), cursorOffset: first };
-}
-
 /** 常用函数（不含方言专有函数；Phase 1 先给出名称，后续可带签名）。 */
 export const SQL_FUNCTIONS: Record<SqlDialect, string[]> = {
   sqlite: [

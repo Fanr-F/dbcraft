@@ -3415,3 +3415,30 @@ button:disabled {
   content: '片';
   font-size: 10px;
 }
+
+.snippet-file-input {
+  display: none;
+}
+
+.snippet-import-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--panel-soft);
+  color: var(--text-soft);
+  font-size: 11px;
+}
+
+.snippet-import-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.snippet-message {
+  margin: 0;
+}

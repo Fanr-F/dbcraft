@@ -86,6 +86,10 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   候选生成用 `completionSnippetCandidates` / `findSnippetForPrefix`（`packages/sql-completion`），
   编辑器负责合并候选、`$CURSOR$` 定位与弹层关闭时的直接 Tab；片段存 `AppSettings.snippets`，
   受「启用 SQL 补全」总开关控制。设置弹窗为左分类 + 右内容，片段管理在 `SnippetSettingsPanel`。
+  JSON 导入/导出在 `shared/snippet-transfer.ts`（合并按短码+方言冲突跳过）；Redgate 标记
+  （`$CURSOR$`/`$SELECTEDTEXT$`/`$SELECTIONSTART$`/`$SELECTIONEND$`/`$name$`）统一由
+  `utils/snippet-template.ts` 转成 CodeMirror snippet 模板，编辑器用 `@codemirror/autocomplete` 的
+  `snippet()` 插入并依赖其字段/Tab 跳转，不要自己维护多区间状态。
   DBCC 子命令/`WITH` 选项是 T-SQL 命令而不是目录对象，词表在包的 `core.ts` 的
   `DBCC_COMMANDS` / `DBCC_OPTIONS`；`DBCC ` 与 `DBCC ... WITH ` 分别标记为 `dbcc` / `dbcc-with`，
   不要试图从 `sys.all_objects` 查 DBCC。

@@ -1,6 +1,13 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
 import type { SnippetDialect, SqlSnippet } from '@shared/ipc-contract';
 import { DEFAULT_SQL_SNIPPETS } from '@shared/snippet-defaults';
+import {
+  mergeSnippets,
+  parseSnippetFile,
+  serializeSnippets,
+  type ParsedSnippetFile,
+} from '@shared/snippet-transfer';
 import { snippetScopesConflict } from '@shared/settings';
 import { Icon } from './Icon';
 
@@ -76,6 +83,9 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<SnippetDraft | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<ParsedSnippetFile | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const visible =
     filter === 'any' ? snippets : snippets.filter((snippet) => snippet.dialect === filter);
@@ -152,6 +162,72 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
     );
   };
 
+  const exportSnippets = async () => {
+    const api = window.dbcraft;
+    if (!api) {
+      setMessage('未检测到 Electron IPC 桥接。');
+      return;
+    }
+    const result = await api.export.save({
+      suggestedName: 'dbcraft-snippets.json',
+      content: serializeSnippets(snippets),
+    });
+    if (result.ok) {
+      setMessage(`已导出 ${snippets.length} 条片段。`);
+    } else if (!result.canceled) {
+      setMessage(result.message);
+    }
+  };
+
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const parsed = parseSnippetFile(JSON.parse(await file.text()));
+      if (!parsed) {
+        setMessage('JSON 结构无法识别：需要 { snippets: [...] } 或片段数组。');
+        return;
+      }
+      if (parsed.snippets.length === 0) {
+        setMessage(
+          parsed.skipped > 0
+            ? `文件中的 ${parsed.skipped} 条片段均无效（短码/SQL/方言不合法）。`
+            : '文件中没有片段。',
+        );
+        return;
+      }
+      setPendingImport(parsed);
+      setMessage(null);
+    } catch {
+      setMessage('读取或解析 JSON 失败，请检查文件格式。');
+    }
+  };
+
+  const applyMerge = () => {
+    if (!pendingImport) return;
+    const result = mergeSnippets(snippets, pendingImport.snippets);
+    onChange(result.snippets);
+    setMessage(
+      `已合并 ${result.added} 条，跳过 ${result.skipped + pendingImport.skipped} 条（冲突/无效/达到上限）。`,
+    );
+    setPendingImport(null);
+  };
+
+  const applyOverwrite = () => {
+    if (!pendingImport) return;
+    const stamp = Date.now().toString(36);
+    const imported = pendingImport.snippets.map((snippet, index) => ({
+      ...snippet,
+      id: `import-${stamp}-${index}-${snippet.prefix}-${snippet.dialect}`,
+    }));
+    onChange(imported);
+    setMessage(
+      `已覆盖为 ${imported.length} 条，跳过 ${pendingImport.skipped} 条无效条目。`,
+    );
+    setPendingImport(null);
+  };
+
   if (draft) {
     return (
       <div className="snippet-panel">
@@ -211,12 +287,13 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
               value={draft.sql}
               maxLength={20_000}
               spellCheck={false}
-              placeholder="插入文本；可用 $CURSOR$ 指定光标位置"
+              placeholder="插入文本；可用 $CURSOR$、$table_name$ 或 ${1:default}"
               onChange={(event) => setDraft({ ...draft, sql: event.target.value })}
             />
           </label>
           <p className="form-note">
-            输入短码后按 Tab 或回车插入；`$CURSOR$` 会被移除，光标停在第一个标记处。
+            输入短码后按 Tab 或回车插入。`$CURSOR$` 定位最终光标；`$name$` 或{' '}
+            <code>{'${1:default}'}</code> 会变成可 Tab 跳转的字段；`$SELECTEDTEXT$` 插入当前选区。
           </p>
           {formError && <div className="form-error">{formError}</div>}
           <div className="snippet-editor-actions">
@@ -241,6 +318,20 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
         <button type="button" className="btn" onClick={restoreDefaults}>
           恢复默认片段
         </button>
+        <button type="button" className="btn" onClick={() => fileInputRef.current?.click()}>
+          导入 JSON…
+        </button>
+        <button type="button" className="btn" onClick={() => void exportSnippets()}>
+          导出 JSON…
+        </button>
+        <input
+          ref={fileInputRef}
+          className="snippet-file-input"
+          type="file"
+          accept=".json,application/json"
+          aria-label="导入片段 JSON"
+          onChange={(event) => void handleImportFile(event)}
+        />
         <span className="spacer" />
         <select
           aria-label="按方言筛选片段"
@@ -259,6 +350,28 @@ export function SnippetSettingsPanel({ snippets, onChange }: SnippetSettingsPane
       <p className="form-note snippet-hint">
         片段会出现在补全列表中；输入短码后按 Tab 或回车插入。默认片段来自内置转换集，可编辑、禁用或删除。
       </p>
+
+      {pendingImport && (
+        <div className="snippet-import-banner">
+          <span>
+            将导入 {pendingImport.snippets.length} 条，跳过 {pendingImport.skipped} 条无效条目；
+            导入后仍需点设置底部「保存」。
+          </span>
+          <div className="snippet-import-actions">
+            <button type="button" className="btn btn-primary" onClick={applyMerge}>
+              合并
+            </button>
+            <button type="button" className="btn btn-danger" onClick={applyOverwrite}>
+              覆盖
+            </button>
+            <button type="button" className="btn" onClick={() => setPendingImport(null)}>
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {message && <p className="form-note snippet-message">{message}</p>}
 
       {visible.length === 0 ? (
         <div className="history-empty">没有匹配的片段</div>

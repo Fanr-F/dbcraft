@@ -32,7 +32,7 @@
 | 通配符展开 | `SELECT *` 展开为**带别名**的列 | 有展开项，但按列名去重，多表会丢重复列 | **P0** |
 | 候选详情 | 名称、类型、所属表、schema、PK/FK 图标 | 只有类型/FK 描述 | **P1** |
 | 排序记忆 | 使用频率 + 收藏 + 最近使用 + 上下文 | 前缀/类型/上下文 + boost | **P1** |
-| 代码片段 | `ssf`/`ij` 等短码展开、可自定义 | ✅ 已实现：默认 70 条转换集 + 直接 Tab + 设置管理（W-20261127-07） | P1：命名 Literal/选区、JSON 导入导出 |
+| 代码片段 | `ssf`/`ij` 等短码展开、可自定义 | ✅ 已实现：默认转换集 + 直接 Tab + 设置管理 + JSON 导入导出/选区/命名 Literal 字段（W-20261127-07/08、W-20261130-01） | P2：使用频率排序 |
 | 临时表/表变量 | `#t`、`@t TABLE`、`SELECT INTO` 可补列 | 仅 CTE/派生表 | P1 |
 | 匹配方式 | 前缀 / 包含 / 驼峰可配 | 严格前缀 + 限定符下按 `_` 词段命中（`sys.sql` / `sys.dm_sql` → `dm_exec_sql_text`） | P2 |
 | 重构 | 限定/取消限定、插入/移除别名、重命名 | 自动别名开关 | P2 |
@@ -102,8 +102,10 @@
 - 默认集：把本机 Redgate SQL Prompt 的 70 条片段在开发期转换成 `src/shared/snippet-defaults.ts`，不做运行时导入器/兼容层；按方言改写。
 - 方言作用域：`all` / `mssql` / `mysql`（MySQL 系共用）/ `sqlite`；同一短码可在不同作用域各有一条（如 `st100` 的 MSSQL `TOP` 与 MySQL/SQLite `LIMIT` 版本），补全按当前编辑器方言过滤。
 - 设置弹窗同步改版为「左侧分类 + 右侧内容」，新增独立「SQL 片段」分类；默认片段也出现在管理列表中，可编辑/禁用/删除。
-- 后续（P1）：命名 Literal/选区包裹、导入/导出 JSON；P2 再做使用频率排序。
-- 验收：`test:settings`（归一化）、`test:snippets`（默认集完整性）、`test:completion-core`（候选生成）、`e2e:sqlite`（输入 `ssf` → Tab 展开；弹层关闭时直接 Tab；设置左分类含「SQL 片段」）。
+- 已实现（P1，W-20261127-08）：JSON 导入/导出（合并/覆盖）、选区标记 `$SELECTEDTEXT$`/`$SELECTIONSTART/END$`。
+- 已实现（P2，W-20261130-01）：命名 Literal 多占位 Tab 跳转（转 CodeMirror snippet 字段）。
+- 后续（P2）：使用频率排序。
+- 验收：`test:settings`（归一化）、`test:snippets`（默认集/JSON）、`test:completion-core`（候选/标记）、`e2e:sqlite`（输入 `ssf` → Tab 展开；弹层关闭时直接 Tab；设置左分类含「SQL 片段」；JSON 导入后展开）。
 
 ### Phase C：语义层
 
@@ -138,7 +140,7 @@
 1. A1 通配符展开（先修正确性）；
 2. B1 使用频率 + 收藏（最接近 SQL Prompt 的“顺手”感）；
 3. A2 候选详情 + A3 匹配方式；
-4. B2 代码片段 P1（命名 Literal/选区、JSON 导入导出）；
+4. B2 代码片段 P2（命名 Literal 已完成；使用频率见 B1、片段文件夹）；
 5. C1 临时表/表变量；
 6. C2 重构；C3 弹层按需。
 

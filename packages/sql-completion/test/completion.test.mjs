@@ -24,7 +24,6 @@ import {
   keywordCompletions,
   matchCompletionCase,
   normalizeCompletionNameCase,
-  prepareSnippetInsert,
   quoteCompletionIdentifier,
   rankCompletions,
   shouldAutoTriggerCompletion,
@@ -1281,14 +1280,6 @@ assert(
   findSnippetForPrefix(snippets, 'st100', 'sqlite') === null,
   'direct Tab lookup should respect dialect scope',
 );
-
-const prepared = prepareSnippetInsert('CREATE TABLE t\n(\n    $CURSOR$\n)');
-assert(!prepared.text.includes('$CURSOR$'), 'cursor marker should be removed');
-assert(
-  prepared.cursorOffset === prepared.text.indexOf('\n)'),
-  `cursor offset should point at marker: ${prepared.cursorOffset}`,
-);
-assert(prepareSnippetInsert('SELECT 1').cursorOffset === null, 'no marker should end cursor');
 
 const snippetRanked = rankCompletions(
   [...mssqlSnippets, { label: 'st100', kind: 'table' }],

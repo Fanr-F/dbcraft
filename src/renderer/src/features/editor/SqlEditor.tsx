@@ -28,7 +28,10 @@ import {
   closeCompletion,
   completionStatus,
   currentCompletions,
+  nextSnippetField,
+  prevSnippetField,
   selectedCompletion,
+  snippet,
   startCompletion,
   type CompletionSource,
 } from '@codemirror/autocomplete';
@@ -62,7 +65,6 @@ import {
   extractSignatureHelp,
   findSnippetForPrefix,
   matchCompletionCase,
-  prepareSnippetInsert,
   rankCompletions,
   shouldOpenCompletionOnInput,
   type CompletionCandidate,
@@ -71,6 +73,7 @@ import {
   type CompletionKind,
   type SignatureHelp,
 } from '../../utils/sql-completion';
+import { toCodeMirrorSnippet } from '../../utils/snippet-template';
 import { ContextMenu } from '../../components/ContextMenu';
 
 interface SqlEditorProps {
@@ -428,20 +431,25 @@ export function SqlEditor(props: SqlEditorProps) {
         detail: item.detail ?? KIND_LABELS[item.kind],
         type: completionType(item.kind),
         boost: Math.max(0, 99 - index),
-        apply: (view, _completion, from, to) => {
+        apply: (view, completion, from, to) => {
+          if (item.kind === 'snippet' && item.insertText !== undefined) {
+            const currentSelection = view.state.selection.main;
+            const selectedText = currentSelection.empty
+              ? ''
+              : view.state.sliceDoc(currentSelection.from, currentSelection.to);
+            snippet(toCodeMirrorSnippet(item.insertText, { selectedText }))(
+              view,
+              completion,
+              from,
+              to,
+            );
+            return;
+          }
           const typed = view.state.sliceDoc(from, to);
-          const raw = item.insertText ?? matchCompletionCase(item.label, typed);
-          const prepared =
-            item.kind === 'snippet'
-              ? prepareSnippetInsert(raw)
-              : { text: raw, cursorOffset: null };
-          const anchor =
-            prepared.cursorOffset === null
-              ? from + prepared.text.length
-              : from + prepared.cursorOffset;
+          const insert = item.insertText ?? matchCompletionCase(item.label, typed);
           view.dispatch({
-            changes: { from, to, insert: prepared.text },
-            selection: { anchor },
+            changes: { from, to, insert },
+            selection: { anchor: from + insert.length },
             userEvent: 'input.complete',
           });
         },
@@ -579,23 +587,19 @@ export function SqlEditor(props: SqlEditorProps) {
     // 单字符短码（如默认的 j）直接 Tab 太容易误触，只保留弹层插入。
     if (context.needle.trim().length < 2) return false;
 
-    const snippet = findSnippetForPrefix(
+    const foundSnippet = findSnippetForPrefix(
       latest.current.snippets ?? [],
       context.needle,
       latest.current.dialect,
     );
-    if (!snippet) return false;
+    if (!foundSnippet) return false;
 
-    const prepared = prepareSnippetInsert(snippet.sql);
-    const anchor =
-      prepared.cursorOffset === null
-        ? context.replaceStart + prepared.text.length
-        : context.replaceStart + prepared.cursorOffset;
-    view.dispatch({
-      changes: { from: context.replaceStart, to: context.replaceEnd, insert: prepared.text },
-      selection: { anchor },
-      userEvent: 'input.complete',
-    });
+    snippet(toCodeMirrorSnippet(foundSnippet.sql))(
+      view,
+      null,
+      context.replaceStart,
+      context.replaceEnd,
+    );
     return true;
   };
 
@@ -605,6 +609,8 @@ export function SqlEditor(props: SqlEditorProps) {
    * 需要把焦点移出编辑器时可按 Ctrl+M 切换 CodeMirror 的 Tab 焦点模式。
    */
   const handleTab = (view: EditorView): boolean => {
+    // 片段字段处于激活状态时，Tab/Shift+Tab 优先在字段间移动。
+    if (nextSnippetField(view)) return true;
     if (acceptCompletionWhenReady(view)) return true;
     if (completionStatus(view.state) === 'pending') closeCompletion(view);
     if (expandSnippetAtCursor(view)) return true;
@@ -719,7 +725,11 @@ export function SqlEditor(props: SqlEditorProps) {
         tabSizeCompartment.current.of(tabSizeExtension(size)),
         shortcutsCompartment.current.of(shortcutKeymap()),
         keymap.of([
-          { key: 'Tab', run: handleTab, shift: (view) => indentLess(view) },
+          {
+            key: 'Tab',
+            run: handleTab,
+            shift: (view) => prevSnippetField(view) || indentLess(view),
+          },
           // 弹层刚打开时 CodeMirror 的 Enter 可能因 interactionDelay 落到换行；
           // 这里补一次接受，未打开补全时返回 false，仍由 defaultKeymap 换行。
           { key: 'Enter', run: (view) => acceptCompletionWhenReady(view) },

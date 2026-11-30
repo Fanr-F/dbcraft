@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron } from 'playwright-core';
@@ -8,6 +8,24 @@ const projectRoot = resolve(import.meta.dirname, '..');
 const workDirectory = mkdtempSync(join(tmpdir(), 'dbcraft-e2e-'));
 const databasePath = join(workDirectory, 'demo.db');
 const screenshotPath = join(workDirectory, 'sqlite-e2e.png');
+const snippetImportPath = join(workDirectory, 'snippets-import.json');
+writeFileSync(
+  snippetImportPath,
+  JSON.stringify({
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    snippets: [
+      {
+        id: 'imported-qqq',
+        prefix: 'qqq',
+        name: 'imported snippet',
+        sql: 'SELECT 42',
+        dialect: 'all',
+        enabled: true,
+      },
+    ],
+  }),
+);
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -365,6 +383,20 @@ try {
     null,
     { timeout: 5000 },
   );
+  await page.getByRole('button', { name: '新增片段', exact: true }).click();
+  await page.locator('.snippet-form .field', { hasText: '短码' }).locator('input').fill('fld');
+  await page
+    .locator('.snippet-form textarea')
+    .fill('SELECT $CURSOR$ FROM $table_name$');
+  await page.getByRole('button', { name: '保存片段', exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('.snippet-row')).some((row) =>
+        row.textContent?.includes('fld'),
+      ),
+    null,
+    { timeout: 5000 },
+  );
   await page.locator('.settings-modal').getByRole('button', { name: '保存', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.settings-modal'), null, {
     timeout: 5000,
@@ -382,6 +414,70 @@ try {
   await page.keyboard.press('Tab');
   await page.waitForFunction(
     () => document.querySelector('.cm-content')?.innerText?.includes('SELECT 1') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+
+  // 命名 Literal：插入后 table_name 字段被选中，Tab 跳到 $CURSOR$。
+  await page.locator('.cm-content').fill('fld');
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('.cm-tooltip-autocomplete')
+        ?.textContent?.includes('fld') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(
+    () => document.querySelector('.cm-content')?.innerText?.includes('table_name') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.type('users');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('*');
+  await page.waitForFunction(
+    () => document.querySelector('.cm-content')?.innerText?.includes('SELECT * FROM users') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+
+  // JSON 导入：合并后保存，片段立即可用。
+  await page.locator('.toolbar .icon-btn[title="设置"]').click();
+  await page.waitForSelector('.settings-modal', { timeout: 5000 });
+  await page.locator('.settings-nav-item', { hasText: 'SQL 片段' }).click();
+  await page.locator('input[type="file"][aria-label="导入片段 JSON"]').setInputFiles(snippetImportPath);
+  await page.waitForFunction(
+    () => document.querySelector('.snippet-import-banner')?.textContent?.includes('将导入') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.getByRole('button', { name: '合并', exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('.snippet-row')).some((row) =>
+        row.textContent?.includes('qqq'),
+      ),
+    null,
+    { timeout: 5000 },
+  );
+  await page.locator('.settings-modal').getByRole('button', { name: '保存', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.settings-modal'), null, {
+    timeout: 5000,
+  });
+  await page.locator('.cm-content').fill('qqq');
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('.cm-tooltip-autocomplete')
+        ?.textContent?.includes('qqq') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(
+    () => document.querySelector('.cm-content')?.innerText?.includes('SELECT 42') ?? false,
     null,
     { timeout: 5000 },
   );
