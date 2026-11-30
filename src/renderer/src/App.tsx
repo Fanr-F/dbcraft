@@ -17,6 +17,7 @@ import type {
   SchemaObject,
   TableDetail,
   TableEdit,
+  TableExtraKind,
   TableExtras,
   TableMeta,
 } from '@shared/ipc-contract';
@@ -39,6 +40,10 @@ import { splitSqlStatements } from './utils/sql-script';
 import { formatSql } from './utils/sql-format';
 import { buildTablePageQuery, buildTablePreviewSql, quoteIdent } from '@shared/dialect/identifiers';
 import type { TableFilter, TableSort } from '@shared/dialect/identifiers';
+import {
+  buildNewTableExtraSql,
+  type TableExtraFolder,
+} from '@shared/dialect/table-extra-templates';
 import { inspectDangerousSql, type DangerMatch } from '@shared/dialect/safety';
 import { explainErrorText, explainQueryError } from '@shared/errors';
 import {
@@ -1538,6 +1543,52 @@ export default function App() {
     if (!connection) return;
     const sql = connection.input.type === 'mssql' ? `EXEC ${name};` : `CALL ${name}();`;
     void openQueryForConnection(connectionId, sql, `过程 · ${name}`, database);
+  };
+
+  /** 对象树表子对象文件夹的「新建」：只打开模板，不自动执行。 */
+  const openNewTableExtra = (
+    connectionId: string,
+    database: string,
+    table: string,
+    folder: TableExtraFolder,
+  ) => {
+    const connection = connections.find((item) => item.id === connectionId);
+    if (!connection) {
+      showNotice('error', '保存连接已删除，无法新建该对象。');
+      return;
+    }
+    const label =
+      folder === 'constraints' ? '约束' : folder === 'triggers' ? '触发器' : '索引';
+    const sql = buildNewTableExtraSql(connection.input.type, database, table, folder);
+    void openQueryForConnection(connectionId, sql, `新建${label} · ${table}`, database);
+  };
+
+  /** 对象树某个约束/触发器/索引的「查看 SQL」。 */
+  const viewTableExtraSql = async (
+    connectionId: string,
+    database: string,
+    table: string,
+    kind: TableExtraKind,
+    name: string,
+  ) => {
+    const api = window.dbcraft;
+    if (!api) {
+      showNotice('error', '未检测到 Electron IPC 桥接。');
+      return;
+    }
+    const sessionId = browseSessionId(connectionId);
+    if (sessions[sessionId]?.status !== 'ready') {
+      showNotice('error', '对象树连接尚未就绪，请重新展开连接后再试。');
+      return;
+    }
+    const result = await api.schema.tableExtraDdl(sessionId, database, table, kind, name);
+    if (!result.ok) {
+      showNotice('error', result.message);
+      return;
+    }
+    const label =
+      kind === 'constraint' ? '约束' : kind === 'trigger' ? '触发器' : '索引';
+    await openQueryForConnection(connectionId, result.ddl, `${label} · ${name}`, database);
   };
 
   const openTableDataFromBrowse = async (
@@ -4822,6 +4873,10 @@ export default function App() {
             void openTableDesignTab('create', undefined, database, schema, connectionId)
           }
           onNewView={(database, connectionId) => void openCreateView(database, connectionId)}
+          onNewTableExtra={openNewTableExtra}
+          onViewTableExtraSql={(connectionId, database, table, kind, name) =>
+            void viewTableExtraSql(connectionId, database, table, kind, name)
+          }
           onRunScript={() => setScriptOpen(true)}
           onGenerateDatabaseDdl={generateDatabaseDdl}
           onExportConnection={(id) => void exportConnectionConfig(id)}

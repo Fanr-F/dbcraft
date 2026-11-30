@@ -16,6 +16,7 @@ import type {
   TableColumnMeta,
   TableConstraintInfo,
   TableDetail,
+  TableExtraKind,
   TableExtras,
   TableIndexInfo,
   TableMeta,
@@ -25,6 +26,7 @@ import { quoteIdent } from '../../../shared/dialect/identifiers.ts';
 import { parseTimeoutMs } from '../../../shared/timeouts.ts';
 import type { DatabaseSession } from '../DatabaseSession';
 import { encodeCell } from '../query-values.ts';
+import { mysqlTableExtraDdl } from './table-extra-ddl.ts';
 
 const MYSQL_TYPE_NAMES: Record<number, string> = {
   0: 'DECIMAL',
@@ -374,6 +376,31 @@ export class MysqlSession implements DatabaseSession {
     }
 
     return { constraints, triggers, indexes: [...indexMap.values()] };
+  }
+
+  async tableExtraDdl(
+    database: string,
+    table: string,
+    kind: TableExtraKind,
+    name: string,
+  ): Promise<string> {
+    return mysqlTableExtraDdl(
+      async (sql, params) => {
+        const [rows] = await this.connection.query({
+          sql,
+          values: params,
+          rowsAsArray: true,
+        });
+        return (rows as unknown[][]).map((row) =>
+          row.map((cell) => cell as QueryCell),
+        );
+      },
+      this.dialect,
+      database,
+      table,
+      kind,
+      name,
+    );
   }
 
   async getDdl(name: string, kind: DdlObjectKind): Promise<string> {

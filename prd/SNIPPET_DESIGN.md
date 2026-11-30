@@ -42,6 +42,7 @@
 | P2 | 命名 Literal 多占位 Tab 跳转（Redgate `$table_name$` 那种多段编辑） | ✅ 已实现（CodeMirror snippet 字段；默认内容为标记名） |
 | P2 | 使用频率排序（localStorage 记录次数/最近使用） | ✅ 已实现（boost 加权） |
 | P2 | 片段文件夹/分类（`group` 字段、分组列表、分类筛选） | ✅ 已实现（默认分组：查询/DDL/事务/系统/其他） |
+| P2 | **片段展开后自动续接补全**：插入片段或 Tab 跳到 `$CURSOR$` 后，按新光标上下文主动弹一次候选（如 `ssf` 展开后直接列表）；片段字段里 Tab 先接受补全再跳字段 | ✅ 已实现 |
 
 > 评审结论（2026-11-27 第二轮）：不做 Redgate 导入器；直接把本机 70 条 Redgate 片段转换成内置默认值，并按方言改写。片段属于补全（受「启用 SQL 补全」总开关控制），除弹层外还支持直接 Tab 展开。
 
@@ -94,6 +95,7 @@ ssf2   片段 · SELECT * FROM WHERE
   - Esc 关闭；
   - 自动触发延迟/开关沿用补全设置。
 - 撤销：插入作为一次 CodeMirror 事务进入 `history`，Ctrl+Z 可整体撤销。
+- **自动续接补全**：片段插入后（弹层 apply 或直接 Tab），若光标处满足现有自动触发规则（`FROM `、`JOIN `、`WHERE `、`SELECT ` 等期望对象/列的位置），延迟 0ms 主动请求一次补全，用户不用再敲一个字符就能看到表/列候选。片段字段的默认文本被整段选中时不弹，避免把 `table_name` 当搜索词；关闭「输入时自动弹出」后也不主动弹，仍可用 Ctrl+Space。Tab 在片段字段间跳到 `$CURSOR$` 后同样会按新位置续接补全。
 
 `$CURSOR$`（P0 已实现；命名 Literal 多占位仍 P2）：
 
@@ -109,6 +111,7 @@ ssf2   片段 · SELECT * FROM WHERE
 - 光标前是一个完整的词（`extractCompletionContext` 的 `needle`），长度 ≥2 且与某个启用片段短码完全匹配（大小写不敏感）→ Tab 替换该词并插入片段。单字符短码（如默认的 `j`）不走直接 Tab，避免误触，只能在弹层里插入。
 - 有选区、光标在字符串/注释内、限定符后、或没有匹配 → 保持现有 Tab 行为（缩进/选区缩进）。
 - 弹层打开时仍由 CodeMirror 的补全键位优先处理 Tab（接受当前候选），不进入直接展开分支。
+- 片段字段激活后 CodeMirror 会追加一个 `Prec.highest` 的 Tab 键位（默认直接 `nextSnippetField`），会绕过编辑器的 Tab 处理。编辑器通过 `snippetKeymap` facet 覆盖该键位：Tab 先 `acceptCompletionWhenReady`，没有再跳字段，保证字段里选表/选列时 Tab 是「接受候选」而不是「跳过字段」。
 - 「启用 SQL 补全」关闭时，片段与直接 Tab 展开一并关闭（片段是补全的一种）。
 - 若同短码在多个方言作用域各有一条，按当前编辑器方言过滤；未连接只取 `all`。
 - 直接展开不改变 `completionAutoTrigger` 的语义：自动触发只控制弹层是否自动弹出，直接 Tab 只看总开关。
@@ -119,7 +122,7 @@ ssf2   片段 · SELECT * FROM WHERE
 - `$SELECTIONSTART$` / `$SELECTIONEND$`：删除标记，插入完成后选中两者之间的文本；标记顺序不限（Redgate 有 `$SELECTIONEND$INT$SELECTIONSTART$` 这种反向写法）。选区偏移按插入后的文本计算。
 - 选区优先于 `$CURSOR$`：同一片段同时包含两者时，插入后选中标记区间，光标落在选区末尾。
 - 直接 Tab 仍要求无选区（有选区时保持缩进），但选区标记仍可在插入后生效；完成弹层 apply 时如果编辑器有选区，会把选区文本带入 `$SELECTEDTEXT$`。
-- 命名 Literal（`$table_name$` 等）的多段 Tab 跳转已实现：转成 CodeMirror 字段后，插入时选中第一个字段，Tab/Shift+Tab 在字段间移动，Esc 退出；默认内容为标记名（内置片段在转换时已扁平化，不再含命名标记）。自定义片段也可直接写 CodeMirror 的 `${1:default}` 模板。
+- 命名 Literal（`$table_name$` 等）的多段 Tab 跳转已实现：转成 CodeMirror 字段后，插入时选中第一个字段，Tab/Shift+Tab 在字段间移动，Esc 退出；默认内容为标记名（内置片段在转换时已扁平化，不再含命名标记）。自定义片段也可直接写 CodeMirror 的 `${1:default}` 模板。字段里输入触发补全后，Tab 优先接受候选；接受完再按 Tab 才跳到下一个字段，跳到 `$CURSOR$` 后自动续接该位置的补全。
 
 ### 3.5 无连接 / 未就绪标签
 
@@ -353,6 +356,7 @@ settings.snippets (App state)
   → apply / 直接 Tab：toCodeMirrorSnippet 生成模板 → CodeMirror snippet() 插入
   → 字段选中/`$CURSOR$` 最终光标；Tab/Shift+Tab 在字段间移动
   → 插入成功后 recordSnippetUsage(id) 写入 localStorage
+  → 光标落定后按新上下文 startCompletion（片段展开/字段跳转自动续接补全）
 ```
 
 要点：
@@ -453,14 +457,15 @@ settings.snippets (App state)
    - 打开查询标签，清空编辑器，输入 `ssf`；
    - 等待 `.cm-tooltip-autocomplete`，断言列表含 `ssf`；
    - 按 Tab（或 Enter），断言 `.cm-content` 含 `SELECT * FROM`；
-   - 按 Esc 关闭弹层后再输入 `ssf` + Tab，断言直接展开（弹层未打开）；
+   - 展开后不再输入，断言补全弹层自动出现且包含 `demo_users`（片段展开自动续接补全）；
+   - 按 Esc 关闭弹层后再输入 `ssf` + Tab，断言直接展开且同样自动出现表候选；
    - 在未连接标签重复一次，确认 `all` 片段仍可用。
 7. `npm run e2e:sqlite` 设置改版与 JSON 导入：
    - 打开设置，断言左栏分类包含「SQL 片段」；
    - 进入「SQL 片段」，断言默认 `ssf`、`st100` 出现在列表中，分组标题包含「查询」「DDL」；
    - 新增一个自定义片段（如 `zzz` → `SELECT 1`）并保存；
    - 回到编辑器输入 `zzz` → Tab，断言插入 `SELECT 1`；
-   - 新增命名 Literal 片段 `fld` → `SELECT $CURSOR$ FROM $table_name$`，保存后在编辑器输入 `fld` → Tab，断言 `table_name` 字段被选中，输入 `users` → Tab → 输入 `*`，得到 `SELECT * FROM users`；
+   - 新增命名 Literal 片段 `fld` → `SELECT $CURSOR$ FROM $table_name$`，保存后在编辑器输入 `fld` → Tab，断言 `table_name` 字段被选中；输入 `demo_u` 等候选前缀，断言弹层出现 `demo_users`；Tab 先接受补全（而不是跳字段），断言文本变为 `FROM demo_users`；再按 Tab 跳到 `$CURSOR$`，断言自动出现 `demo_users` 的列补全；Esc 后输入 `*`，得到 `SELECT * FROM demo_users`；
    - 导入一个临时 JSON（`qqq` → `SELECT 42`），点「合并」并保存，回到编辑器 `qqq` + Tab 断言插入；
    - 插入 `ssf` 后断言 `dbcraft:snippet-usage:v1` 记录了对应片段 id 与次数；
    - 重开设置，确认自定义片段仍在列表中（删除路径由手工验收覆盖）。
@@ -473,7 +478,8 @@ settings.snippets (App state)
 - 自动触发关闭时，`ssf` + Ctrl+Space 仍能出现片段；弹层关闭时 `ssf` + Tab 直接展开；
 - 短码与表名撞名时的表现符合 §3.3；
 - 片段多行 SQL 插入后缩进/换行符合原文，`$CURSOR$` 定位正确；
-- 命名 Literal 片段插入后第一个字段选中，Tab/Shift+Tab 可在字段间移动，Esc 退出；`${1:default}` 原生模板也能用；
+- 命名 Literal 片段插入后第一个字段选中，Tab/Shift+Tab 可在字段间移动，Esc 退出；`${1:default}` 原生模板也能用；字段里选候选时 Tab 先接受候选，再按 Tab 才跳字段；
+- `ssf` 等以 `FROM ` 结尾的片段展开后立即出现表候选，`$CURSOR$` 位于 `WHERE ` 后时立即出现列候选；关闭「输入时自动弹出」后不再自动弹；
 - 默认片段可编辑、删除、禁用；「恢复默认片段」只影响片段；
 - 方言覆盖：MSSQL 编辑器中 `st100` 是 TOP，MySQL/SQLite 编辑器中是 LIMIT；`ssf` 三种方言都出现。
 

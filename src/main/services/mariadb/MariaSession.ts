@@ -14,6 +14,7 @@ import type {
   TableColumnMeta,
   TableConstraintInfo,
   TableDetail,
+  TableExtraKind,
   TableExtras,
   TableIndexInfo,
   TableMeta,
@@ -23,6 +24,7 @@ import { quoteIdent } from '../../../shared/dialect/identifiers.ts';
 import { parseTimeoutMs } from '../../../shared/timeouts.ts';
 import type { DatabaseSession } from '../DatabaseSession';
 import { encodeCell } from '../query-values.ts';
+import { mysqlTableExtraDdl } from '../mysql/table-extra-ddl.ts';
 
 /** 能确认返回结果集的语句；其余走普通 query 以保留 affectedRows。 */
 const ROW_STATEMENT = /^(?:select|show|describe|desc|explain|with|table|values|call)\b/i;
@@ -374,6 +376,28 @@ export class MariaSession implements DatabaseSession {
     }
 
     return { constraints, triggers, indexes: [...indexMap.values()] };
+  }
+
+  async tableExtraDdl(
+    database: string,
+    table: string,
+    kind: TableExtraKind,
+    name: string,
+  ): Promise<string> {
+    return mysqlTableExtraDdl(
+      async (sql, params) => {
+        const rows = (await this.connection.query(
+          { sql, rowsAsArray: true },
+          params,
+        )) as unknown[][];
+        return rows.map((row) => row.map((cell) => cell as QueryCell));
+      },
+      this.dialect,
+      database,
+      table,
+      kind,
+      name,
+    );
   }
 
   async getDdl(name: string, kind: DdlObjectKind): Promise<string> {

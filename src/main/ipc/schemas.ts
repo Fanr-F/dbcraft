@@ -144,6 +144,14 @@ export const schemaTableExtrasSchema = z.object({
   table: z.string().min(1).max(256),
 });
 
+export const schemaTableExtraDdlSchema = z.object({
+  sessionId: z.string().min(1).max(128),
+  database: z.string().min(1).max(256),
+  table: z.string().min(1).max(256),
+  kind: z.enum(['constraint', 'trigger', 'index']),
+  name: z.string().min(1).max(256),
+});
+
 export const ddlGetSchema = z.object({
   sessionId: z.string().min(1).max(128),
   name: z.string().min(1).max(256),

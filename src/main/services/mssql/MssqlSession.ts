@@ -13,6 +13,7 @@ import type {
   TableColumnMeta,
   TableConstraintInfo,
   TableDetail,
+  TableExtraKind,
   TableExtras,
   TableForeignKeyInfo,
   TableIndexInfo,
@@ -111,6 +112,23 @@ function constraintKind(typeDesc: string): string {
     default:
       return typeDesc;
   }
+}
+
+function normalizedReferentialAction(description: string): string {
+  switch (description.toUpperCase()) {
+    case 'CASCADE':
+      return 'CASCADE';
+    case 'SET_NULL':
+      return 'SET NULL';
+    case 'SET_DEFAULT':
+      return 'SET DEFAULT';
+    default:
+      return 'NO ACTION';
+  }
+}
+
+function appendStatementComment(sql: string, comments: string[]): string {
+  return comments.length > 0 ? `${sql}\n${comments.map((item) => `-- ${item}`).join('\n')}` : sql;
 }
 
 /** SQL Server 列类型还原成 UI/DDL 可读的声明类型。 */
@@ -450,6 +468,255 @@ export class MssqlSession implements DatabaseSession {
         columns,
       })),
     };
+  }
+
+  async tableExtraDdl(
+    database: string,
+    table: string,
+    kind: TableExtraKind,
+    name: string,
+  ): Promise<string> {
+    const db = database.trim();
+    if (!db) throw new Error('数据库名不能为空。');
+    const prefix = `${quoteMssql(db)}.`;
+    const target = splitSchemaName(table);
+    const targetName = `${quoteMssql(db)}.${quoteQualified(`${target.schema}.${target.name}`)}`;
+
+    const idResult = await this.run(
+      `SELECT o.object_id
+       FROM ${prefix}sys.objects o
+       JOIN ${prefix}sys.schemas s ON s.schema_id = o.schema_id
+       WHERE s.name = @p1 AND o.name = @p2 AND o.type = 'U'`,
+      [target.schema, target.name],
+    );
+    const objectId = asNumber(idResult.rows[0]?.[0]?.value);
+    if (!objectId) throw new Error(`表「${table}」不存在。`);
+
+    if (kind === 'trigger') {
+      const trigger = await this.run(
+        `SELECT object_id, is_disabled FROM ${prefix}sys.triggers
+         WHERE parent_id = @p1 AND name = @p2`,
+        [objectId, name],
+      );
+      const triggerId = asNumber(trigger.rows[0]?.[0]?.value);
+      if (!triggerId) throw new Error(`未找到触发器「${name}」。`);
+      const definition = await this.run(
+        `SELECT definition FROM ${prefix}sys.sql_modules WHERE object_id = @p1`,
+        [triggerId],
+      );
+      const ddl = asString(definition.rows[0]?.[0]?.value).trim();
+      if (!ddl) throw new Error(`无法读取触发器「${name}」的定义（可能已加密）。`);
+      const disabled = asBoolean(trigger.rows[0]?.[1]?.value);
+      return appendStatementComment(ddl, disabled ? ['当前触发器已禁用'] : []);
+    }
+
+    if (kind === 'index') {
+      const rows = await this.run(
+        `SELECT i.name, i.type_desc, i.is_unique, i.is_primary_key,
+                i.is_unique_constraint, i.has_filter, i.filter_definition,
+                i.is_disabled, c.name, ic.key_ordinal,
+                ic.is_descending_key, ic.is_included_column
+         FROM ${prefix}sys.indexes i
+         LEFT JOIN ${prefix}sys.index_columns ic
+           ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+         LEFT JOIN ${prefix}sys.columns c
+           ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+         WHERE i.object_id = @p1 AND i.name = @p2
+         ORDER BY ic.is_included_column, ic.key_ordinal, ic.index_column_id`,
+        [objectId, name],
+      );
+      if (rows.rows.length === 0) throw new Error(`未找到索引「${name}」。`);
+
+      const first = rows.rows[0] ?? [];
+      const typeDesc = asString(first[1]?.value).toUpperCase();
+      const unique = asBoolean(first[2]?.value);
+      const primary = asBoolean(first[3]?.value);
+      const uniqueConstraint = asBoolean(first[4]?.value);
+      const filtered = asBoolean(first[5]?.value);
+      const filter = asString(first[6]?.value);
+      const disabled = asBoolean(first[7]?.value);
+      const quotedName = quoteMssql(name);
+      const keyColumns = rows.rows
+        .filter((row) => asNumber(row[9]?.value) > 0)
+        .map((row) => {
+          const column = quoteMssql(asString(row[8]?.value));
+          return asBoolean(row[10]?.value) ? `${column} DESC` : `${column} ASC`;
+        });
+      const allColumns = rows.rows
+        .map((row) => asString(row[8]?.value))
+        .filter(Boolean)
+        .map((column) => quoteMssql(column));
+      const included = rows.rows
+        .filter((row) => asBoolean(row[11]?.value))
+        .map((row) => quoteMssql(asString(row[8]?.value)));
+      const comments = disabled ? ['当前索引已禁用'] : [];
+
+      if (primary || uniqueConstraint) {
+        const keyword = primary ? 'PRIMARY KEY' : 'UNIQUE';
+        const clustered =
+          typeDesc === 'CLUSTERED' ? ' CLUSTERED' : ' NONCLUSTERED';
+        return appendStatementComment(
+          `ALTER TABLE ${targetName} ADD CONSTRAINT ${quotedName} ${keyword}${clustered} (${keyColumns.join(
+            ', ',
+          )});`,
+          comments,
+        );
+      }
+
+      if (typeDesc.includes('COLUMNSTORE')) {
+        const columns = typeDesc.startsWith('NONCLUSTERED') && allColumns.length > 0
+          ? ` (${allColumns.join(', ')})`
+          : '';
+        return appendStatementComment(
+          `CREATE ${typeDesc} INDEX ${quotedName} ON ${targetName}${columns};`,
+          comments,
+        );
+      }
+
+      if (['XML', 'SPATIAL', 'HASH', 'JSON'].some((type) => typeDesc.includes(type))) {
+        return [
+          `-- 索引「${name}」类型为 ${typeDesc}；创建语法依赖主索引/列类型，请在 SSMS 中查看完整定义。`,
+          `-- 表：${table}`,
+        ].join('\n');
+      }
+
+      const include = included.length > 0 ? ` INCLUDE (${included.join(', ')})` : '';
+      const where = filtered && filter ? ` WHERE ${filter}` : '';
+      const kindKeyword =
+        typeDesc === 'CLUSTERED'
+          ? 'CLUSTERED '
+          : typeDesc === 'NONCLUSTERED'
+            ? 'NONCLUSTERED '
+            : '';
+      return appendStatementComment(
+        `CREATE ${unique ? 'UNIQUE ' : ''}${kindKeyword}INDEX ${quotedName} ON ${targetName} (${keyColumns.join(
+          ', ',
+        )})${include}${where};`,
+        comments,
+      );
+    }
+
+    const typeResult = await this.run(
+      `SELECT type FROM ${prefix}sys.objects
+       WHERE parent_object_id = @p1 AND name = @p2 AND type IN ('PK', 'UQ', 'F', 'C', 'D')`,
+      [objectId, name],
+    );
+    const type = asString(typeResult.rows[0]?.[0]?.value).toUpperCase();
+    if (!type) throw new Error(`未找到约束「${name}」。`);
+    const quotedName = quoteMssql(name);
+
+    if (type === 'PK' || type === 'UQ') {
+      const rows = await this.run(
+        `SELECT kc.type, i.type_desc, c.name, ic.is_descending_key
+         FROM ${prefix}sys.key_constraints kc
+         JOIN ${prefix}sys.indexes i
+           ON i.object_id = kc.parent_object_id AND i.index_id = kc.unique_index_id
+         JOIN ${prefix}sys.index_columns ic
+           ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0
+         JOIN ${prefix}sys.columns c
+           ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+         WHERE kc.parent_object_id = @p1 AND kc.name = @p2
+         ORDER BY ic.key_ordinal`,
+        [objectId, name],
+      );
+      if (rows.rows.length === 0) throw new Error(`未找到约束「${name}」的列。`);
+      const typeDesc = asString(rows.rows[0]?.[1]?.value).toUpperCase();
+      const columns = rows.rows.map((row) => {
+        const column = quoteMssql(asString(row[2]?.value));
+        return asBoolean(row[3]?.value) ? `${column} DESC` : `${column} ASC`;
+      });
+      const keyword = type === 'PK' ? 'PRIMARY KEY' : 'UNIQUE';
+      const clustered =
+        typeDesc === 'CLUSTERED' ? ' CLUSTERED' : ' NONCLUSTERED';
+      return `ALTER TABLE ${targetName} ADD CONSTRAINT ${quotedName} ${keyword}${clustered} (${columns.join(
+        ', ',
+      )});`;
+    }
+
+    if (type === 'F') {
+      const rows = await this.run(
+        `SELECT fk.delete_referential_action_desc, fk.update_referential_action_desc,
+                pc.name, rs.name, rt.name, rc.name
+         FROM ${prefix}sys.foreign_keys fk
+         JOIN ${prefix}sys.foreign_key_columns fkc
+           ON fkc.constraint_object_id = fk.object_id
+         JOIN ${prefix}sys.columns pc
+           ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+         JOIN ${prefix}sys.tables rt ON rt.object_id = fkc.referenced_object_id
+         JOIN ${prefix}sys.schemas rs ON rs.schema_id = rt.schema_id
+         JOIN ${prefix}sys.columns rc
+           ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+         WHERE fk.parent_object_id = @p1 AND fk.name = @p2
+         ORDER BY fkc.constraint_column_id`,
+        [objectId, name],
+      );
+      if (rows.rows.length === 0) throw new Error(`未找到外键「${name}」。`);
+      const columns = rows.rows.map((row) =>
+        quoteMssql(asString(row[2]?.value)),
+      );
+      const referencedSchema = asString(rows.rows[0]?.[3]?.value);
+      const referencedTable = asString(rows.rows[0]?.[4]?.value);
+      const referencedColumns = rows.rows.map((row) =>
+        quoteMssql(asString(row[5]?.value)),
+      );
+      const onDelete = normalizedReferentialAction(asString(rows.rows[0]?.[0]?.value));
+      const onUpdate = normalizedReferentialAction(asString(rows.rows[0]?.[1]?.value));
+      const actions = [
+        onDelete !== 'NO ACTION' ? `ON DELETE ${onDelete}` : '',
+        onUpdate !== 'NO ACTION' ? `ON UPDATE ${onUpdate}` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      // SQL Server 外键不能跨库引用，REFERENCES 只能写 [schema].[table]；
+      // 带数据库名会报 “more than the maximum number of prefixes”。
+      return `ALTER TABLE ${targetName} ADD CONSTRAINT ${quotedName} FOREIGN KEY (${columns.join(
+        ', ',
+      )}) REFERENCES ${quoteQualified(
+        `${referencedSchema}.${referencedTable}`,
+      )} (${referencedColumns.join(', ')})${actions ? ` ${actions}` : ''};`;
+    }
+
+    if (type === 'C') {
+      const rows = await this.run(
+        `SELECT definition, is_disabled, is_not_trusted, is_not_for_replication
+         FROM ${prefix}sys.check_constraints
+         WHERE parent_object_id = @p1 AND name = @p2`,
+        [objectId, name],
+      );
+      if (rows.rows.length === 0) throw new Error(`未找到 CHECK 约束「${name}」。`);
+      const definition = asString(rows.rows[0]?.[0]?.value);
+      const disabled = asBoolean(rows.rows[0]?.[1]?.value);
+      const untrusted = asBoolean(rows.rows[0]?.[2]?.value);
+      const notForReplication = asBoolean(rows.rows[0]?.[3]?.value);
+      const comments = [
+        disabled ? '当前 CHECK 约束已禁用' : '',
+        untrusted ? '当前 CHECK 约束未被信任（对现有数据未校验）' : '',
+      ].filter(Boolean);
+      return appendStatementComment(
+        `ALTER TABLE ${targetName} ADD CONSTRAINT ${quotedName} CHECK ${
+          notForReplication ? 'NOT FOR REPLICATION ' : ''
+        }(${definition});`,
+        comments,
+      );
+    }
+
+    const rows = await this.run(
+      `SELECT definition, parent_column_id FROM ${prefix}sys.default_constraints
+       WHERE parent_object_id = @p1 AND name = @p2`,
+      [objectId, name],
+    );
+    if (rows.rows.length === 0) throw new Error(`未找到默认值约束「${name}」。`);
+    const definition = asString(rows.rows[0]?.[0]?.value);
+    const columnId = asNumber(rows.rows[0]?.[1]?.value);
+    const column = await this.run(
+      `SELECT name FROM ${prefix}sys.columns WHERE object_id = @p1 AND column_id = @p2`,
+      [objectId, columnId],
+    );
+    const columnName = asString(column.rows[0]?.[0]?.value);
+    if (!columnName) throw new Error(`未找到默认值约束「${name}」的列。`);
+    return `ALTER TABLE ${targetName} ADD CONSTRAINT ${quotedName} DEFAULT ${definition} FOR ${quoteMssql(
+      columnName,
+    )};`;
   }
 
   async getDdl(name: string, kind: DdlObjectKind): Promise<string> {

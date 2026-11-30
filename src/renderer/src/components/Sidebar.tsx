@@ -6,6 +6,7 @@ import type {
   DatabaseInfo,
   DdlObjectKind,
   SchemaObject,
+  TableExtraKind,
   TableExtras,
 } from '@shared/ipc-contract';
 import { agentRunStatusLabel } from '@shared/agent';
@@ -107,6 +108,21 @@ interface SidebarProps {
   onNewTable: (schema?: string, database?: string, connectionId?: string) => void;
   /** 新建视图：可指定目标库与连接。 */
   onNewView: (database?: string, connectionId?: string) => void;
+  /** 表子对象文件夹右键「新建」：打开带创建模板的查询标签。 */
+  onNewTableExtra: (
+    connectionId: string,
+    database: string,
+    table: string,
+    folder: 'constraints' | 'triggers' | 'indexes',
+  ) => void;
+  /** 某个约束/触发器/索引右键「查看 SQL」。 */
+  onViewTableExtraSql: (
+    connectionId: string,
+    database: string,
+    table: string,
+    kind: TableExtraKind,
+    name: string,
+  ) => void;
   onRunScript: () => void;
   onGenerateDatabaseDdl: (connectionId: string) => void;
   onExportConnection: (connectionId: string) => void;
@@ -198,6 +214,8 @@ export function Sidebar({
   onManageIndex,
   onNewTable,
   onNewView,
+  onNewTableExtra,
+  onViewTableExtraSql,
   onRunScript,
   onGenerateDatabaseDdl,
   onExportConnection,
@@ -970,6 +988,16 @@ export function Sidebar({
         case 'extras':
           return [
             {
+              label:
+                target.folder === 'constraints'
+                  ? '新建约束'
+                  : target.folder === 'triggers'
+                    ? '新建触发器'
+                    : '新建索引',
+              onSelect: () =>
+                onNewTableExtra(connectionId, target.database, target.table, target.folder),
+            },
+            {
               label: '刷新此项',
               onSelect: () =>
                 onReloadTableExtras(connectionId, target.database, target.table),
@@ -992,6 +1020,17 @@ export function Sidebar({
           ];
         case 'detail':
           return [
+            {
+              label: '查看 SQL',
+              onSelect: () =>
+                onViewTableExtraSql(
+                  connectionId,
+                  target.database,
+                  target.table,
+                  target.detailKind,
+                  target.name,
+                ),
+            },
             {
               label: '复制名称',
               onSelect: () => copyText(target.name),

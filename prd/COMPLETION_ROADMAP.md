@@ -19,7 +19,7 @@
 | 元数据 | `utils/metadata-store.ts`：用户/系统分区、Promise 合并、错误退避、generation 失效、LRU、AST 预取 |
 | JOIN | 外键推导目标表、`JOIN ... ON ...` 片段、`ON` 等值条件 |
 | 对象 | MSSQL 系统视图/DMV/DMF（`function`）、扩展存储过程（`extended`）、DBCC 子命令/`WITH` 选项 |
-| 其他 | 自动别名开关、通配符「展开为 N 列」、大小写跟随、DBCC、CTE/派生表列 |
+| 其他 | 自动别名开关、通配符「展开为 N 列」、大小写跟随、函数补全自动 `()` + 光标入括号、DBCC、CTE/派生表列 |
 
 验证命令：`npm run test:sql-completion`、`npm run test:completion-core`、`npm run typecheck:completion`、`npm run test:metadata`、`npm run test:settings`、`npm run typecheck`、`npm run build`；MSSQL 真实实例用 `npm run check:mssql`。
 
@@ -105,7 +105,8 @@
 - 已实现（P1，W-20261127-08）：JSON 导入/导出（合并/覆盖）、选区标记 `$SELECTEDTEXT$`/`$SELECTIONSTART/END$`。
 - 已实现（P2，W-20261130-01）：命名 Literal 多占位 Tab 跳转（转 CodeMirror snippet 字段）。
 - 已实现（P2，W-20261130-02）：使用频率排序、片段文件夹/分类。
-- 验收：`test:settings`（归一化）、`test:snippets`（默认集/JSON）、`test:completion-core`（候选/标记）、`e2e:sqlite`（输入 `ssf` → Tab 展开；弹层关闭时直接 Tab；设置左分类含「SQL 片段」；JSON 导入后展开）。
+- 已实现（P2，W-20261130-04）：片段展开/字段跳到 `$CURSOR$` 后自动续接补全；片段字段内 Tab 先接受补全再跳字段。
+- 验收：`test:settings`（归一化）、`test:snippets`（默认集/JSON）、`test:completion-core`（候选/标记）、`e2e:sqlite`（输入 `ssf` → Tab 展开并自动出现表候选；弹层关闭时直接 Tab；设置左分类含「SQL 片段」；JSON 导入后展开；`fld` 字段内 Tab 接受补全）。
 
 ### Phase C：语义层
 

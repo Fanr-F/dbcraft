@@ -23,6 +23,7 @@ import type {
   TableApplyRequest,
   TableApplyResult,
   TableDetailResult,
+  TableExtraKind,
   TableExtrasResult,
   TableMetaResult,
 } from '../../shared/ipc-contract';
@@ -1009,6 +1010,41 @@ export async function getTableExtras(
     const details = errorDetails(error);
     log.warn('加载表子对象失败', {
       sessionId,
+      database,
+      table,
+      code: details.code,
+      errno: details.errno,
+    });
+    return { ok: false, message: details.message };
+  }
+}
+
+export async function getTableExtraDdl(
+  sessionId: string,
+  database: string,
+  table: string,
+  kind: TableExtraKind,
+  name: string,
+): Promise<DdlGetResult> {
+  const session = sessions.get(sessionId);
+  if (!session) {
+    return { ok: false, message: '会话未打开，请重新连接。' };
+  }
+
+  if (!session.alive) {
+    sessions.delete(sessionId);
+    return { ok: false, message: '会话已失效，请重新连接。' };
+  }
+
+  try {
+    const ddl = await session.tableExtraDdl(database, table, kind, name);
+    log.debug('读取表子对象 DDL', { sessionId, kind, database, table });
+    return { ok: true, dialect: session.dialect, ddl };
+  } catch (error) {
+    const details = errorDetails(error);
+    log.warn('读取表子对象 DDL 失败', {
+      sessionId,
+      kind,
       database,
       table,
       code: details.code,

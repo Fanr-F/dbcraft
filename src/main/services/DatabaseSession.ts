@@ -7,6 +7,7 @@ import type {
   SchemaGetOptions,
   SchemaObject,
   TableDetail,
+  TableExtraKind,
   TableExtras,
   TableMeta,
 } from '../../shared/ipc-contract';
@@ -32,6 +33,13 @@ export interface DatabaseSession {
   useDatabase(database: string): Promise<void>;
   /** 表下的约束/触发器/索引；database 用于跨库查询，不改变会话当前库。 */
   tableExtras(database: string, table: string): Promise<TableExtras>;
+  /** 单个约束/触发器/索引的创建 SQL；database 用于跨库查询，不改变会话当前库。 */
+  tableExtraDdl(
+    database: string,
+    table: string,
+    kind: TableExtraKind,
+    name: string,
+  ): Promise<string>;
   /** 返回对象当前的建表/建视图 SQL；找不到时抛错。 */
   getDdl(name: string, kind: DdlObjectKind): Promise<string>;
   /** 表/视图的列、主键与可编辑性；视图也会返回列信息。 */

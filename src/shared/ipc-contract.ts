@@ -325,6 +325,9 @@ export type TableExtrasResult =
   | { ok: true; extras: TableExtras }
   | { ok: false; message: string };
 
+/** 表子对象（约束/触发器/索引）的创建 SQL 查询目标。 */
+export type TableExtraKind = 'constraint' | 'trigger' | 'index';
+
 export type SchemaGetResult =
   | { ok: true; objects: SchemaObject[] }
   | { ok: false; message: string };
@@ -814,6 +817,14 @@ export interface DBCraftApi {
       database: string,
       table: string,
     ) => Promise<TableExtrasResult>;
+    /** 单个约束/触发器/索引的创建 SQL；database 不改变会话当前库。 */
+    tableExtraDdl: (
+      sessionId: string,
+      database: string,
+      table: string,
+      kind: TableExtraKind,
+      name: string,
+    ) => Promise<DdlGetResult>;
     table: (sessionId: string, name: string, kind: DdlObjectKind) => Promise<TableMetaResult>;
     describe: (sessionId: string, name: string) => Promise<TableDetailResult>;
   };
@@ -907,6 +918,7 @@ export const IPC_CHANNELS = {
   schemaDatabases: 'schema:databases',
   schemaUseDatabase: 'schema:use-database',
   schemaTableExtras: 'schema:table-extras',
+  schemaTableExtraDdl: 'schema:table-extra-ddl',
   schemaTable: 'schema:table',
   schemaDescribe: 'schema:describe',
   tableApply: 'table:apply',

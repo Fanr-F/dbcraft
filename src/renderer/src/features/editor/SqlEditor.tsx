@@ -23,6 +23,7 @@ import {
 import {
   acceptCompletion,
   autocompletion,
+  clearSnippet,
   closeBrackets,
   closeBracketsKeymap,
   closeCompletion,
@@ -32,6 +33,7 @@ import {
   prevSnippetField,
   selectedCompletion,
   snippet,
+  snippetKeymap,
   startCompletion,
   type CompletionSource,
 } from '@codemirror/autocomplete';
@@ -351,6 +353,39 @@ export function SqlEditor(props: SqlEditorProps) {
     );
   };
 
+  /**
+   * 片段插入后光标通常落在 `FROM ` / `WHERE ` 这类期望对象名/列名的位置。
+   * 主动再请求一次补全，避免用户还要多敲一个字符才看到候选。
+   * 片段字段的默认文本被整段选中时不弹（否则会拿默认值当搜索词）；
+   * 只在自动弹出开启时生效，关闭后仍可用 Ctrl+Space 手动触发。
+   */
+  const reopenCompletionAfterSnippet = (view: EditorView) => {
+    if (latest.current.completionEnabled === false) return;
+    if (latest.current.completionAutoTrigger === false) return;
+    window.setTimeout(() => {
+      if (viewRef.current !== view || !view.hasFocus) return;
+      const range = view.state.selection.main;
+      if (!range.empty) return;
+      const doc = view.state.doc.toString();
+      if (doc.length > 1_000_000) return;
+      const ourContext = extractCompletionContext(
+        doc,
+        range.head,
+        latest.current.dialect,
+      );
+      if (ourContext.inLiteral) return;
+      if (
+        !shouldOpenCompletionOnInput(doc, range.head, {
+          inserted: true,
+          context: ourContext,
+        })
+      ) {
+        return;
+      }
+      startCompletion(view);
+    }, 0);
+  };
+
   const completionSource: CompletionSource = async (context) => {
     const current = latest.current;
     if (current.completionEnabled === false) return null;
@@ -452,13 +487,29 @@ export function SqlEditor(props: SqlEditorProps) {
               to,
             );
             if (item.snippetId) recordSnippetUsage(item.snippetId);
+            reopenCompletionAfterSnippet(view);
             return;
           }
           const typed = view.state.sliceDoc(from, to);
-          const insert = item.insertText ?? matchCompletionCase(item.label, typed);
+          let insert = item.insertText ?? matchCompletionCase(item.label, typed);
+          let cursorOffset = insert.length;
+          // 函数补全自动补齐括号，并把光标放在括号中间；用户已经写了 `(` 或
+          // 候选本身带括号时不再重复添加。已有 `(` 时把光标放进现有括号。
+          if (
+            item.kind === 'function' &&
+            item.insertText === undefined &&
+            !/[()]$/.test(insert)
+          ) {
+            if (view.state.sliceDoc(to, to + 1) === '(') {
+              cursorOffset = insert.length + 1;
+            } else {
+              insert = `${insert}()`;
+              cursorOffset = insert.length - 1;
+            }
+          }
           view.dispatch({
             changes: { from, to, insert },
-            selection: { anchor: from + insert.length },
+            selection: { anchor: from + cursorOffset },
             userEvent: 'input.complete',
           });
         },
@@ -610,6 +661,18 @@ export function SqlEditor(props: SqlEditorProps) {
       context.replaceEnd,
     );
     if (foundSnippet.id) recordSnippetUsage(foundSnippet.id);
+    reopenCompletionAfterSnippet(view);
+    return true;
+  };
+
+  /**
+   * 片段字段激活时 Tab 的完整语义：弹层打开先接受候选，否则跳到下一个字段，
+   * 跳完后按新位置再补一次上下文补全。
+   */
+  const advanceSnippetField = (view: EditorView): boolean => {
+    if (acceptCompletionWhenReady(view)) return true;
+    if (!nextSnippetField(view)) return false;
+    reopenCompletionAfterSnippet(view);
     return true;
   };
 
@@ -619,9 +682,9 @@ export function SqlEditor(props: SqlEditorProps) {
    * 需要把焦点移出编辑器时可按 Ctrl+M 切换 CodeMirror 的 Tab 焦点模式。
    */
   const handleTab = (view: EditorView): boolean => {
-    // 片段字段处于激活状态时，Tab/Shift+Tab 优先在字段间移动。
-    if (nextSnippetField(view)) return true;
-    if (acceptCompletionWhenReady(view)) return true;
+    // 片段字段激活时 CodeMirror 会安装一个 Prec.highest 的 Tab 键位，
+    // 这里必须走同一个 advanceSnippetField，acceptCompletionWhenReady 才不会被绕过。
+    if (advanceSnippetField(view)) return true;
     if (completionStatus(view.state) === 'pending') closeCompletion(view);
     if (expandSnippetAtCursor(view)) return true;
 
@@ -746,6 +809,12 @@ export function SqlEditor(props: SqlEditorProps) {
           ...closeBracketsKeymap,
           ...defaultKeymap,
           ...historyKeymap,
+        ]),
+        // 片段激活时 CodeMirror 用该 facet 的键位（Prec.highest）。
+        // Tab 先接受补全再跳字段，避免字段里选表时 Tab 直接跳走。
+        snippetKeymap.of([
+          { key: 'Tab', run: advanceSnippetField },
+          { key: 'Escape', run: clearSnippet },
         ]),
         EditorView.contentAttributes.of({
           'aria-label': 'SQL 编辑器',

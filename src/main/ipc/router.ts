@@ -74,6 +74,7 @@ import {
   schemaDescribeSchema,
   schemaDatabasesSchema,
   schemaGetSchema,
+  schemaTableExtraDdlSchema,
   schemaTableExtrasSchema,
   schemaTableSchema,
   schemaUseDatabaseSchema,
@@ -90,6 +91,7 @@ import {
   executeDdl,
   getSchema,
   getTableDetail,
+  getTableExtraDdl,
   getTableExtras,
   getTableMeta,
   getDdl,
@@ -489,6 +491,23 @@ export function registerIpcHandlers(): void {
         parsed.data.sessionId,
         parsed.data.database,
         parsed.data.table,
+      );
+    },
+  );
+
+  handle(
+    IPC_CHANNELS.schemaTableExtraDdl,
+    async (_event, rawInput: unknown): Promise<DdlGetResult> => {
+      const parsed = schemaTableExtraDdlSchema.safeParse(rawInput);
+      if (!parsed.success) {
+        return { ok: false, message: '表子对象 DDL 参数无效。' };
+      }
+      return getTableExtraDdl(
+        parsed.data.sessionId,
+        parsed.data.database,
+        parsed.data.table,
+        parsed.data.kind,
+        parsed.data.name,
       );
     },
   );

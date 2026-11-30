@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron } from 'playwright-core';
+import Database from 'better-sqlite3';
 
 const projectRoot = resolve(import.meta.dirname, '..');
 const workDirectory = mkdtempSync(join(tmpdir(), 'dbcraft-e2e-'));
@@ -41,6 +42,12 @@ const seed = spawnSync(
   { cwd: projectRoot, encoding: 'utf8' },
 );
 assert(seed.status === 0, `seed failed: ${seed.stderr || seed.stdout}`);
+// 表子对象用例需要触发器；脚本分句器不处理 SQLite 触发器体内的分号，直接写库。
+const seedDatabase = new Database(databasePath);
+seedDatabase.exec(
+  'CREATE TRIGGER trg_demo_users_after_insert AFTER INSERT ON demo_users BEGIN SELECT 1; END;',
+);
+seedDatabase.close();
 
 const app = await electron.launch({
   args: [`--user-data-dir=${workDirectory}`, '.'],
@@ -197,7 +204,7 @@ try {
   );
   assert(
     keptRange && keptRange.x === 0 && keptRange.x1 === 2,
-    'right click should keep the selected range',
+    `right click should keep the selected range: ${JSON.stringify(keptRange)}`,
   );
   await page.getByRole('menuitem', { name: '复制区域（TSV）' }).click();
   await page.waitForFunction(
@@ -275,6 +282,29 @@ try {
     'completion popup did not offer SELECT',
   );
   await page.keyboard.press('Escape');
+
+  // 函数补全自动补括号，光标落在括号中间。
+  await page.locator('.cm-content').fill('SELECT COU');
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('.cm-tooltip-autocomplete')
+        ?.textContent?.includes('COUNT') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(
+    () => document.querySelector('.cm-content')?.innerText?.includes('COUNT()') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.type('*');
+  await page.waitForFunction(
+    () => document.querySelector('.cm-content')?.innerText?.includes('SELECT COUNT(*)') ?? false,
+    null,
+    { timeout: 5000 },
+  );
 
   // 列上下文自动补全：INSERT 列清单、WHERE、ORDER BY 都应直接给出列。
   const expectColumnCompletion = async (sql) => {
@@ -370,6 +400,16 @@ try {
     ),
     'snippet usage should be recorded after insertion',
   );
+  // 片段展开后光标在 FROM 后，应自动再弹一次补全，不用额外输入。
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('.cm-tooltip-autocomplete')
+        ?.textContent?.includes('demo_users') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.press('Escape');
 
   // 弹层关闭时，短码 + Tab 直接展开。
   await page.locator('.cm-content').fill('ssf');
@@ -386,6 +426,16 @@ try {
     null,
     { timeout: 5000 },
   );
+  // 直接 Tab 展开同样应立即给出表补全。
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('.cm-tooltip-autocomplete')
+        ?.textContent?.includes('demo_users') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.press('Escape');
 
   // 设置改版：左分类含 SQL 片段，默认集出现在列表中。
   await page.locator('.toolbar .icon-btn[title="设置"]').click();
@@ -460,7 +510,8 @@ try {
     { timeout: 5000 },
   );
 
-  // 命名 Literal：插入后 table_name 字段被选中，Tab 跳到 $CURSOR$。
+  // 命名 Literal：插入后 table_name 字段被选中；字段内 Tab 先接受补全，
+  // 再按一次 Tab 跳到 $CURSOR$，并在新位置自动弹出列补全。
   await page.locator('.cm-content').fill('fld');
   await page.waitForFunction(
     () =>
@@ -476,18 +527,35 @@ try {
     null,
     { timeout: 5000 },
   );
-  await page.keyboard.type('users');
+  await page.keyboard.type('demo_u', { delay: 40 });
   await page.waitForFunction(
     () =>
-      (document.querySelector('.cm-content')?.innerText?.includes('users') ?? false) &&
-      !(document.querySelector('.cm-content')?.innerText?.includes('table_name') ?? true),
+      document
+        .querySelector('.cm-tooltip-autocomplete')
+        ?.textContent?.includes('demo_users') ?? false,
     null,
     { timeout: 5000 },
   );
   await page.keyboard.press('Tab');
+  await page.waitForFunction(
+    () => document.querySelector('.cm-content')?.innerText?.includes('FROM demo_users') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(
+    () =>
+      (document.querySelector('.cm-tooltip-autocomplete')?.textContent ?? '').includes('name') &&
+      (document.querySelector('.cm-content')?.innerText?.includes('FROM demo_users') ?? false),
+    null,
+    { timeout: 5000 },
+  );
+  await page.keyboard.press('Escape');
   await page.keyboard.type('*');
   await page.waitForFunction(
-    () => document.querySelector('.cm-content')?.innerText?.includes('SELECT * FROM users') ?? false,
+    () =>
+      document.querySelector('.cm-content')?.innerText?.includes('SELECT * FROM demo_users') ??
+      false,
     null,
     { timeout: 5000 },
   );
@@ -1233,6 +1301,100 @@ try {
     () => document.querySelector('.result-error')?.textContent?.includes('查询超时') ?? false,
     null,
     { timeout: 20000 },
+  );
+
+  // 表子对象：约束/触发器/索引文件夹右键新建模板，具体项右键查看 SQL。
+  await page
+    .locator('button[aria-label="展开 demo_users 的约束、触发器和索引"]')
+    .click();
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('.tree-detail-row')).some((row) =>
+        row.textContent?.includes('idx_demo_users_status'),
+      ),
+    null,
+    { timeout: 15000 },
+  );
+
+  const extraFolder = (label) =>
+    page.locator('.tree-row.tree-muted', { hasText: label }).last();
+  const openNewExtra = async (label, expected) => {
+    await extraFolder(label).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: `新建${label}`, exact: true }).click();
+    await page.waitForFunction(
+      (name) =>
+        document.querySelector('.tab.is-active')?.textContent?.includes(`新建${name}`) ??
+        false,
+      label,
+      { timeout: 5000 },
+    );
+    const sql = await page.locator('.cm-content').innerText();
+    assert(
+      sql.includes(expected),
+      `new ${label} template missing ${expected}: ${JSON.stringify(sql)}`,
+    );
+  };
+
+  await openNewExtra('约束', 'SQLite 不支持 ALTER TABLE ADD CONSTRAINT');
+  await openNewExtra('触发器', 'CREATE TRIGGER "trg_demo_users_after_insert"');
+  await openNewExtra(
+    '索引',
+    'CREATE INDEX "idx_demo_users_column" ON "demo_users" ("column");',
+  );
+
+  const viewExtraSql = async (row, title, expected) => {
+    await row.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '查看 SQL', exact: true }).click();
+    await page.waitForFunction(
+      (target) => {
+        const active = document.querySelector('.tab.is-active')?.textContent ?? '';
+        const content = document.querySelector('.cm-content')?.innerText ?? '';
+        return active.includes(target.title) && content.includes(target.expected);
+      },
+      { title, expected },
+      { timeout: 5000 },
+    );
+  };
+
+  await viewExtraSql(
+    page.locator('.tree-detail-row', { hasText: 'idx_demo_users_status' }),
+    '索引 · idx_demo_users_status',
+    'CREATE INDEX idx_demo_users_status ON demo_users(status);',
+  );
+  await viewExtraSql(
+    page
+      .locator('.tree-detail-row', { hasText: 'sqlite_autoindex_demo_users_1' })
+      .first(),
+    '约束 · sqlite_autoindex_demo_users_1',
+    'UNIQUE ("email")',
+  );
+  await viewExtraSql(
+    page.locator('.tree-detail-row', { hasText: 'PRIMARY KEY' }).first(),
+    '约束 · PRIMARY KEY',
+    'PRIMARY KEY ("id")',
+  );
+  await viewExtraSql(
+    page.locator('.tree-detail-row', { hasText: 'trg_demo_users_after_insert' }),
+    '触发器 · trg_demo_users_after_insert',
+    'CREATE TRIGGER trg_demo_users_after_insert',
+  );
+
+  // 外键约束的查看 SQL（内联 REFERENCES 在 SQLite 里显示为 FK_0）。
+  await page
+    .locator('button[aria-label="展开 demo_orders 的约束、触发器和索引"]')
+    .click();
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('.tree-detail-row')).some((row) =>
+        row.textContent?.includes('FK_0'),
+      ),
+    null,
+    { timeout: 15000 },
+  );
+  await viewExtraSql(
+    page.locator('.tree-detail-row', { hasText: 'FK_0' }).first(),
+    '约束 · FK_0',
+    'FOREIGN KEY ("user_id") REFERENCES "demo_users" ("id")',
   );
 
   await page.screenshot({ path: screenshotPath });

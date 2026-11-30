@@ -66,7 +66,7 @@
 | M02-07 | 查询取消与超时 | ✅ | MySQL/MariaDB `KILL QUERY`；SQLite 终止 Worker；MSSQL cancel；F5 空闲执行、执行中再按取消（W-20261116-13） |
 | M02-08 | 语法高亮、行号、括号匹配、格式化 | ✅ | 纯逻辑测试覆盖词法/格式化/括号；函数调用独立高亮（W-20261111-130）；格式化支持 T-SQL `GO` 批分隔符与多语句分块（W-20261116-06）、MySQL `DELIMITER` 与 BEGIN/END 块缩进（W-20261116-08）；编辑器支持撤销/重做（W-20261116-07）；编辑器已迁移 CodeMirror 6 + 第三方 `sql-formatter`（W-20261116-09）；选区格式化（W-20261116-10） |
 | M02-09 | 补全：关键字、函数、表、列、别名、限定名、库/Schema | ✅ | W-20261109-19/20/21；整条语句解析表引用（FROM 在光标后也能补列）、逗号多表、别名优先、库/Schema 进入 FROM 候选（W-20261113-02）；`INSERT INTO t (` 列清单直接给该表列、别名优先级修正（W-20261116-11）；MSSQL `sys.`/`dbo.` 系统 schema 补全（W-20261116-15）；FROM/JOIN 只给用户对象，系统对象经 schema/EXEC 进入（W-20261117-01）；WHERE/select list 列补全与 MSSQL 元数据串行（W-20261117-02） |
-| M02-10 | 补全：自动触发、大小写跟随、函数签名提示 | ✅ | `.`、关键字后空格、普通单词、`Ctrl+Space`；新增「输入时自动弹出补全」独立开关（W-20261113-02）；`WHERE`/`HAVING`/`ORDER BY`/`GROUP BY` 后空格、`JOIN ... ON`、逗号后续列表也自动触发（W-20261116-11）；Tab 在弹层打开时接受候选、否则缩进，Shift+Tab 反缩进，Ctrl+M 切换 Tab 焦点模式（W-20261116-12）；方言关键字合并 CodeMirror 词表（`WAITFOR`/`DBCC` 等，W-20261116-15）；常用关键字同分时优先（W-20261117-01）；`SELECT`/`SELECT DISTINCT` 后空格自动触发（W-20261117-02）；签名表只覆盖常用函数 |
+| M02-10 | 补全：自动触发、大小写跟随、函数签名提示 | ✅ | `.`、关键字后空格、普通单词、`Ctrl+Space`；新增「输入时自动弹出补全」独立开关（W-20261113-02）；`WHERE`/`HAVING`/`ORDER BY`/`GROUP BY` 后空格、`JOIN ... ON`、逗号后续列表也自动触发（W-20261116-11）；Tab 在弹层打开时接受候选、否则缩进，Shift+Tab 反缩进，Ctrl+M 切换 Tab 焦点模式（W-20261116-12）；方言关键字合并 CodeMirror 词表（`WAITFOR`/`DBCC` 等，W-20261116-15）；常用关键字同分时优先（W-20261117-01）；`SELECT`/`SELECT DISTINCT` 后空格自动触发（W-20261117-02）；签名表只覆盖常用函数；函数候选插入自动补 `()` 且光标落在括号中间（W-20261130-05） |
 | M02-11 | 补全：版本感知、类型提示、通配符展开、SQLite ATTACH 库内对象、MySQL 跨库列 | ✅ | 版本感知关键字（CTE/窗口/`RETURNING`/`STRICT` + 方言关键字）、列类型随候选返回、`*` 一键展开、ATTACH 库对象、MySQL 系跨库列（W-20261109-58/20261111-114/20261113-02） |
 | M02-12 | schema / 列缓存与懒加载 | ✅ | 按 tab + 完整表名缓存列；DDL/刷新后清理；异步加载超过 120ms 显示「正在加载补全…」（CodeMirror 弹层下由编辑器恢复，W-20261116-11）；对象树按库懒加载，单类首屏 200 条并「显示更多」（W-20261109-51/20261111-113/20261113-02） |
 | M02-13 | SQL 文件打开 / 保存 | ✅ | `file:open-sql` / `file:save-sql` |
@@ -77,7 +77,7 @@
 | M02-18 | 错误波浪线、当前行高亮、代码折叠 | ⏸ | 当前行高亮已实现；错误波浪线与代码折叠尚未接入 CodeMirror 扩展（v1.x）（W-20261109-61；编辑器内核已于 W-20261116-09 迁移） |
 | M02-19 | 参数化执行（`?` / `:name`）与查询收藏夹 | ⏸ | PRD §9 v1.x |
 | M02-20 | 快捷键自定义与冲突检测 | ✅ | 设置面板可编辑执行/补全/格式化/保存/历史快捷键；自动规范化并阻止重复（W-20261109-62） |
-| M02-21 | SQL 片段（Snippet）：补全短码 + 直接 Tab 展开 | ✅ | 默认 70 条 Redgate 转换集（按方言拆分）；设置内管理、`$CURSOR$`、JSON 导入/导出、选区标记、命名 Literal 字段与 Tab 跳转、使用频率排序、分类文件夹；`test:snippets`/`test:completion-core`/`e2e:sqlite` 覆盖（W-20261127-07/08、W-20261130-01/02） |
+| M02-21 | SQL 片段（Snippet）：补全短码 + 直接 Tab 展开 | ✅ | 默认 70 条 Redgate 转换集（按方言拆分）；设置内管理、`$CURSOR$`、JSON 导入/导出、选区标记、命名 Literal 字段与 Tab 跳转、使用频率排序、分类文件夹、展开后自动续接补全；`test:snippets`/`test:completion-core`/`e2e:sqlite` 覆盖（W-20261127-07/08、W-20261130-01/02/04） |
 
 ### 2.1 SQL 补全专项清单（2026-11-13 复核）
 
@@ -161,6 +161,7 @@
 | M04-23 | MSSQL DDL 前 `ANSI_NULLS` / `QUOTED_IDENTIFIER` | ✅ | 会话建立后设置 `ANSI_NULLS ON; QUOTED_IDENTIFIER ON`（W-20261109-52） |
 | M04-24 | DDL 执行写入历史（`source=ddl-preview`） | ✅ | 一次执行合并一条 |
 | M04-25 | 表设计页签选择目标数据库 | ✅ | MySQL 系可见；SQLite 隐藏；编辑模式固定表所在库 |
+| M04-26 | 表子对象：树内新建模板 + 查看创建 SQL | ✅ | 约束/触发器/索引文件夹右键「新建」打开方言模板查询；具体项右键「查看 SQL」走 `schema:table-extra-ddl`，SQLite 用 `sqlite_master`/PRAGMA、MySQL 系用 `information_schema`/`SHOW CREATE`、MSSQL 用 `sys.*`（W-20261130-06；SQLite E2E + `test:table-extras` 覆盖） |
 
 ---
 

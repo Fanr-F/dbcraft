@@ -58,6 +58,20 @@ const api: DBCraftApi = {
       ipcRenderer.invoke(IPC_CHANNELS.schemaUseDatabase, { sessionId, database }),
     tableExtras: (sessionId: string, database: string, table: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.schemaTableExtras, { sessionId, database, table }),
+    tableExtraDdl: (
+      sessionId: string,
+      database: string,
+      table: string,
+      kind,
+      name: string,
+    ) =>
+      ipcRenderer.invoke(IPC_CHANNELS.schemaTableExtraDdl, {
+        sessionId,
+        database,
+        table,
+        kind,
+        name,
+      }),
     table: (sessionId: string, name: string, kind) =>
       ipcRenderer.invoke(IPC_CHANNELS.schemaTable, { sessionId, name, kind }),
     describe: (sessionId: string, name: string) =>

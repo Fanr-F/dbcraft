@@ -10,6 +10,7 @@ import type {
   TableColumnMeta,
   TableConstraintInfo,
   TableDetail,
+  TableExtraKind,
   TableExtras,
   TableIndexInfo,
   TableMeta,
@@ -184,6 +185,109 @@ export class SqliteSession implements DatabaseSession {
     }));
 
     return { constraints, triggers, indexes };
+  }
+
+  async tableExtraDdl(
+    database: string,
+    table: string,
+    kind: TableExtraKind,
+    name: string,
+  ): Promise<string> {
+    const schema = database.trim();
+    const prefix = schema && schema !== 'main' ? `${quoteIdent('sqlite', schema)}.` : '';
+    const quotedTable = quoteIdent('sqlite', table);
+
+    if (kind === 'trigger') {
+      const result = await this.query(
+        `SELECT sql FROM ${prefix}sqlite_master WHERE type = 'trigger' AND tbl_name = ? AND name = ?`,
+        [table, name],
+      );
+      const sql = String(result.rows[0]?.[0] ?? '').trim();
+      if (!sql) throw new Error(`未找到触发器「${name}」的创建 SQL。`);
+      return sql.endsWith(';') ? sql : `${sql};`;
+    }
+
+    if (kind === 'index') {
+      const result = await this.query(
+        `SELECT sql FROM ${prefix}sqlite_master WHERE type = 'index' AND tbl_name = ? AND name = ?`,
+        [table, name],
+      );
+      const sql = String(result.rows[0]?.[0] ?? '').trim();
+      if (sql) return sql.endsWith(';') ? sql : `${sql};`;
+
+      // UNIQUE 约束自动创建的索引没有 SQL；给出等价、可手动执行的唯一索引。
+      const info = await this.query(
+        `PRAGMA ${prefix}index_info(${quoteIdent('sqlite', name)})`,
+      );
+      const columns = info.rows
+        .map((row) => String(row[2] ?? ''))
+        .filter((column) => column.length > 0);
+      if (columns.length === 0) throw new Error(`未找到索引「${name}」的创建 SQL。`);
+      const generated = `ux_${table}_${columns.join('_')}`
+        .replace(/[^\w]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 60);
+      return [
+        `-- ${name} 是 UNIQUE 约束自动创建的索引，不能手动重建；等价的唯一索引：`,
+        `CREATE UNIQUE INDEX ${quoteIdent('sqlite', generated)} ON ${quotedTable} (${columns
+          .map((column) => quoteIdent('sqlite', column))
+          .join(', ')});`,
+      ].join('\n');
+    }
+
+    if (name === 'PRIMARY KEY') {
+      const info = await this.query(`PRAGMA ${prefix}table_info(${quotedTable})`);
+      const columns = info.rows
+        .filter((row) => Number(row[5] ?? 0) > 0)
+        .sort((left, right) => Number(left[5] ?? 0) - Number(right[5] ?? 0))
+        .map((row) => String(row[1] ?? ''))
+        .filter(Boolean);
+      if (columns.length === 0) throw new Error(`表「${table}」没有主键约束。`);
+      return `-- PRIMARY KEY 约束（SQLite 随 CREATE TABLE 定义）\nPRIMARY KEY (${columns
+        .map((column) => quoteIdent('sqlite', column))
+        .join(', ')})`;
+    }
+
+    if (name.startsWith('FK_')) {
+      const result = await this.query(
+        `PRAGMA ${prefix}foreign_key_list(${quotedTable})`,
+      );
+      const rows = result.rows
+        .filter((row) => `FK_${Number(row[0] ?? 0)}` === name)
+        .sort((left, right) => Number(left[1] ?? 0) - Number(right[1] ?? 0));
+      if (rows.length === 0) throw new Error(`未找到外键「${name}」。`);
+      const columns = rows.map((row) => String(row[3] ?? ''));
+      const referencedColumns = rows.map((row) => String(row[4] ?? ''));
+      const referencedTable = String(rows[0]?.[2] ?? '');
+      const onUpdate = String(rows[0]?.[5] ?? 'NO ACTION');
+      const onDelete = String(rows[0]?.[6] ?? 'NO ACTION');
+      return [
+        '-- 外键约束（SQLite 随 CREATE TABLE 定义）',
+        `FOREIGN KEY (${columns
+          .map((column) => quoteIdent('sqlite', column))
+          .join(', ')}) REFERENCES ${quoteIdent('sqlite', referencedTable)} (${referencedColumns
+          .map((column) => quoteIdent('sqlite', column))
+          .join(', ')}) ON UPDATE ${onUpdate} ON DELETE ${onDelete}`,
+      ].join('\n');
+    }
+
+    const indexList = await this.query(`PRAGMA ${prefix}index_list(${quotedTable})`);
+    const uniqueIndex = indexList.rows.find((row) => String(row[1] ?? '') === name);
+    if (uniqueIndex) {
+      const info = await this.query(
+        `PRAGMA ${prefix}index_info(${quoteIdent('sqlite', name)})`,
+      );
+      const columns = info.rows
+        .map((row) => String(row[2] ?? ''))
+        .filter(Boolean);
+      if (columns.length > 0) {
+        return `-- UNIQUE 约束（SQLite 随 CREATE TABLE 定义）\nUNIQUE (${columns
+          .map((column) => quoteIdent('sqlite', column))
+          .join(', ')})`;
+      }
+    }
+
+    throw new Error(`未找到约束「${name}」的创建 SQL。`);
   }
 
   async getDdl(name: string, kind: DdlObjectKind): Promise<string> {
