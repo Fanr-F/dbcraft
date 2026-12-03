@@ -1199,29 +1199,6 @@ export function Sidebar({
               onSelect: () => onNewQueryForConnection(menu.connection.id),
             },
             {
-              label:
-                browseViews[menu.connection.id] &&
-                expandedConnections[menu.connection.id]
-                  ? '收起对象树'
-                  : '打开对象树',
-              onSelect: () => {
-                const view = browseViews[menu.connection.id];
-                if (view && expandedConnections[menu.connection.id]) {
-                  setExpandedConnections((current) => ({
-                    ...current,
-                    [menu.connection.id]: false,
-                  }));
-                  onCollapseBrowseConnection(menu.connection.id);
-                  return;
-                }
-                setExpandedConnections((current) => ({
-                  ...current,
-                  [menu.connection.id]: true,
-                }));
-                onOpenBrowseConnection(menu.connection.id);
-              },
-            },
-            {
               label: '刷新对象树',
               disabled: browseViews[menu.connection.id]?.status !== 'ready',
               onSelect: () => {
