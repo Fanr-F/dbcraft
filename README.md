@@ -50,8 +50,10 @@ npm run e2e:mysql   # 构建后跑 MySQL UI E2E（需 127.0.0.1:3307 便携实�
 npm run e2e:mssql   # 构建后跑 MSSQL UI E2E（读取 .env.local，会建删临时表）
 npm run self-test   # 自测入口：纯逻辑 + 类型检查 + 构建 + SQLite E2E；
                     # 可加 -- --with-mssql / --with-mysql / --with-mariadb
+npm run logo        # 从 resources/icon.svg 重新生成 icon.png / icon.ico
 npm run pack        # 生成未打包目录（release/）
 npm run dist        # 生成 Windows NSIS 安装包
+npm run dist:portable  # 生成单文件便携版 exe（免安装，双击直接运行）
 ```
 
 MSSQL 联调（需要可连的 SQL Server）：

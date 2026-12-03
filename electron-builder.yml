@@ -35,3 +35,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   shortcutName: DBCraft
+
+# 单文件便携版：双击直接运行，不需要安装。
+portable:
+  artifactName: ${productName}-${version}-${arch}-portable.${ext}

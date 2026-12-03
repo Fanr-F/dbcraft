@@ -1,3 +1,4 @@
+import logo from '../assets/logo.svg';
 import { Icon } from './Icon';
 
 interface ToolbarProps {
@@ -16,7 +17,7 @@ export function Toolbar({
   return (
     <header className="toolbar">
       <div className="brand">
-        <span className="brand-mark">D</span>
+        <img className="brand-mark" src={logo} alt="DBCraft" draggable={false} />
         <span className="brand-text">
           <strong>DBCraft</strong>
           <span>M1 · MySQL 系</span>

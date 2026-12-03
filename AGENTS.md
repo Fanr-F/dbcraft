@@ -47,6 +47,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - MSSQL 多库联调：`npm run check:mssql-multidb`（列出数据库、跨库对象、切换库、约束/触发器/索引，需 SQL Server）
 - MySQL / MariaDB 会话联调：`npm run check:mysql` / `npm run check:mariadb`
   （默认 127.0.0.1:3307/3308，root 空密码；建删临时库，可用 `DBCRAFT_MYSQL_*` / `DBCRAFT_MARIADB_*` 覆盖）
+- Logo：`npm run logo`（从 `resources/icon.svg` 生成 `resources/icon.png`、`resources/icon.ico` 和 `src/renderer/src/assets/logo.svg`；改图标只改 SVG 后重跑）
 - 构建：`npm run build`（先 typecheck，产物在 `out/`）
 - 冒烟：`npm run smoke`（构建后检查窗口与 preload 桥接）
 - 自测：`npm run self-test`（纯逻辑 + typecheck + build + e2e:sqlite；可加 `-- --with-mssql` / `-- --with-mysql` / `-- --with-mariadb`）
@@ -54,7 +55,8 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - MySQL E2E：`npm run e2e:mysql`（需 `spikes/mysql-auth/scripts/setup.ps1` 启动的 127.0.0.1:3307 实例）
 - MSSQL E2E：`npm run e2e:mssql`（读取 `.env.local`，会建删临时表，需 SQL Server）
 - 演示库：`npm run demo:db` → `samples/demo.db`（被 `.gitignore` 忽略）
-- `npm run pack` / `npm run dist` 尚未验证，离线环境可能因下载打包工具失败
+- `npm run pack` / `npm run dist` / `npm run dist:portable`：`pack` 与 `dist:portable` 已验证可生成；
+  NSIS `dist` 未重新验证。离线环境可能因下载打包工具失败
 
 ## 架构不变量
 

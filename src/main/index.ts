@@ -40,6 +40,8 @@ function createWindow(): BrowserWindow {
     show: false,
     title: 'DBCraft',
     backgroundColor: '#0b1120',
+    // 打包后由可执行文件图标接管；开发时让任务栏/窗口显示新 logo。
+    ...(isDev ? { icon: join(__dirname, '../../resources/icon.png') } : {}),
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

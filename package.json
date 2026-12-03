@@ -55,7 +55,9 @@
     "check:mysql": "node --no-warnings --experimental-transform-types --env-file-if-exists=.env.local scripts/check-mysql-session.mjs mysql",
     "check:mariadb": "node --no-warnings --experimental-transform-types --env-file-if-exists=.env.local scripts/check-mysql-session.mjs mariadb",
     "pack": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder --win nsis"
+    "dist": "npm run build && electron-builder --win nsis",
+    "dist:portable": "npm run build && electron-builder --win portable",
+    "logo": "node --no-warnings scripts/generate-logo.mjs"
   },
   "dependencies": {
     "@dbcraft/sql-completion": "workspace:*",
