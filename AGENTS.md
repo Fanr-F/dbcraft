@@ -48,6 +48,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - MySQL / MariaDB 会话联调：`npm run check:mysql` / `npm run check:mariadb`
   （默认 127.0.0.1:3307/3308，root 空密码；建删临时库，可用 `DBCRAFT_MYSQL_*` / `DBCRAFT_MARIADB_*` 覆盖）
 - Logo：`npm run logo`（从 `resources/icon.svg` 生成 `resources/icon.png`、`resources/icon.ico` 和 `src/renderer/src/assets/logo.svg`；改图标只改 SVG 后重跑）
+- README 主界面截图：`node --no-warnings scripts/capture-screenshots.mjs`（需先 `npm run build`；用临时演示库启动真实 Electron，输出 `docs/screenshots/main.png`）
 - 构建：`npm run build`（先 typecheck，产物在 `out/`）
 - 冒烟：`npm run smoke`（构建后检查窗口与 preload 桥接）
 - 自测：`npm run self-test`（纯逻辑 + typecheck + build + e2e:sqlite；可加 `-- --with-mssql` / `-- --with-mysql` / `-- --with-mariadb`）
@@ -55,8 +56,10 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - MySQL E2E：`npm run e2e:mysql`（需 `spikes/mysql-auth/scripts/setup.ps1` 启动的 127.0.0.1:3307 实例）
 - MSSQL E2E：`npm run e2e:mssql`（读取 `.env.local`，会建删临时表，需 SQL Server）
 - 演示库：`npm run demo:db` → `samples/demo.db`（被 `.gitignore` 忽略）
-- `npm run pack` / `npm run dist` / `npm run dist:portable`：`pack` 与 `dist:portable` 已验证可生成；
-  NSIS `dist` 未重新验证。离线环境可能因下载打包工具失败
+- `npm run pack` / `npm run dist` / `npm run dist:portable` / `npm run dist:portable:store`：
+  `pack`、`dist:portable`（压缩，约 103MB，启动约 7s）、`dist:portable:store`（不压缩，约 348MB，
+  启动约 3s）已验证可生成；`portable` 每次启动都会自解压到 `%TEMP%`，启动慢是预期行为。
+  NSIS `dist` 未重新验证；离线环境可能因下载打包工具失败
 
 ## 架构不变量
 
@@ -248,6 +251,12 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   改 worker 后必须跑 `npm run e2e:sqlite`。
 - `better-sqlite3` 13 是 N-API 预编译，Electron 45 可直接加载，不要加 `@electron/rebuild`。
 - `asarUnpack: out/main/**` 是为了让 worker 及其共享 chunk 一起解包；不要只解包 `sqlite-worker.js`。
+- electron-builder 只把 `dependencies` 复制进 asar。渲染层依赖（React / CodeMirror / RevoGrid /
+  `node-sql-parser` / `sql-formatter`）已由 Vite 打进 `out/renderer`，只被 `scripts/` 使用的 `mssql`
+  也是联调工具，它们必须留在 `devDependencies`，不要移回 `dependencies`（会把整包再复制一份，
+  `node-sql-parser` 单包就 89MB）；主进程运行时依赖只有 `better-sqlite3`/`mariadb`/`mysql2`/`tedious`/`zod`。
+  `portable` target 每次启动都会把整个 `win-unpacked` 自解压到 `%TEMP%`，启动慢是预期行为；
+  日常使用用 NSIS 安装版或解压一次的目录，不要把 portable 的耗时当主进程性能问题排查。
 - MySQL / MariaDB 手工验证可启动便携实例：
 
   ```powershell
