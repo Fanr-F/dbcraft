@@ -57,10 +57,18 @@
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder --win nsis",
     "dist:portable": "npm run build && electron-builder --win portable",
+    "dist:portable:store": "npm run build && electron-builder --win portable -c.compression=store",
     "logo": "node --no-warnings scripts/generate-logo.mjs"
   },
   "dependencies": {
     "@dbcraft/sql-completion": "workspace:*",
+    "better-sqlite3": "^13.0.3",
+    "mariadb": "^3.5.4",
+    "mysql2": "^3.24.6",
+    "tedious": "^20.3.8",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-sql": "^6.10.0",
@@ -69,18 +77,6 @@
     "@codemirror/view": "^6.43.15",
     "@lezer/highlight": "^1.2.5",
     "@revolist/react-datagrid": "^4.31.4",
-    "better-sqlite3": "^13.0.3",
-    "mariadb": "^3.5.4",
-    "mssql": "^12.7.14",
-    "mysql2": "^3.24.6",
-    "node-sql-parser": "^5.4.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "sql-formatter": "^15.9.0",
-    "tedious": "^20.3.8",
-    "zod": "^4.6.7"
-  },
-  "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
     "@types/mssql": "^12.3.0",
     "@types/node": "^24.19.2",
@@ -90,7 +86,12 @@
     "electron": "^45.2.3",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "mssql": "^12.7.14",
+    "node-sql-parser": "^5.4.0",
     "playwright-core": "^1.64.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "sql-formatter": "^15.9.0",
     "typescript": "^5.9.3",
     "vite": "^7.3.7"
   }
