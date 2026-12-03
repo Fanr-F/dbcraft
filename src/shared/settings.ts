@@ -13,6 +13,7 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   'format',
   'save',
   'history',
+  'toggleResults',
 ];
 
 export const DEFAULT_SHORTCUTS: ShortcutMap = {
@@ -21,6 +22,7 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   format: 'Ctrl+Shift+F',
   save: 'Ctrl+S',
   history: 'Ctrl+E',
+  toggleResults: 'Ctrl+R',
 };
 
 /** 编辑器字号档位。 */

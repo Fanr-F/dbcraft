@@ -60,6 +60,7 @@ const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   format: '格式化 SQL',
   save: '保存 SQL 文件',
   history: '打开查询历史',
+  toggleResults: '显示 / 隐藏查询结果',
 };
 
 export function SettingsDialog({

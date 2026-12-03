@@ -150,6 +150,47 @@ try {
   );
   assert((await page.locator('revo-grid').innerText()).includes('User 1'), 'result grid missing User 1');
 
+  // 编辑器与结果之间的分隔条：拖动改变高度，双击恢复默认。
+  const editorBoxBefore = await page.locator('.editor-pane').boundingBox();
+  const splitterBox = await page.locator('.pane-splitter').boundingBox();
+  assert(editorBoxBefore && splitterBox, 'pane splitter not rendered');
+  const splitterX = splitterBox.x + splitterBox.width / 2;
+  const splitterY = splitterBox.y + splitterBox.height / 2;
+  await page.mouse.move(splitterX, splitterY);
+  await page.mouse.down();
+  await page.mouse.move(splitterX, splitterY + 60, { steps: 8 });
+  await page.mouse.up();
+  const editorBoxAfter = await page.locator('.editor-pane').boundingBox();
+  assert(
+    editorBoxAfter && editorBoxAfter.height > editorBoxBefore.height + 20,
+    `dragging splitter should grow editor pane: ${editorBoxBefore.height} -> ${editorBoxAfter?.height}`,
+  );
+  await page.locator('.pane-splitter').dblclick();
+  const editorBoxReset = await page.locator('.editor-pane').boundingBox();
+  assert(
+    editorBoxReset && Math.abs(editorBoxReset.height - editorBoxBefore.height) <= 8,
+    `double click splitter should reset height: ${editorBoxReset?.height} vs ${editorBoxBefore.height}`,
+  );
+
+  // Ctrl+R 隐藏结果面板（编辑器占满剩余高度），再按一次恢复。
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+r');
+  await page.waitForFunction(() => !document.querySelector('.result-pane'), null, {
+    timeout: 3000,
+  });
+  const editorExpandedBox = await page.locator('.editor-pane').boundingBox();
+  assert(
+    editorExpandedBox && editorExpandedBox.height > editorBoxReset.height + 40,
+    'closing results should expand editor pane',
+  );
+  await page.keyboard.press('Control+r');
+  await page.waitForSelector('.result-pane revo-grid', { timeout: 10000 });
+  await page.waitForFunction(
+    () => document.querySelector('revo-grid')?.textContent?.includes('User 1') ?? false,
+    null,
+    { timeout: 10000 },
+  );
+
   // 查询结果默认不固定第一列：RevoGrid 的固定列是独立视口，鼠标拖选无法跨越
   // 固定区边界（选 id 后拖不到其他列）。右键菜单还必须在网格里能打开。
   assert(

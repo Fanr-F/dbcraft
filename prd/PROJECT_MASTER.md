@@ -389,6 +389,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 - 30 秒草稿自动保存与启动恢复（最多 20 个标签）、关闭未保存标签确认。
 - SQL 文件打开/保存（Ctrl+S；首次保存弹对话框）。
 - 编辑器内多语句：`;` / MSSQL `GO` / MySQL `DELIMITER` 分句，逐条执行、遇错停止；每条查询一个结果页签，非查询/错误进入消息面板（W-20261109-22）。
+- 编辑器与结果上下分栏：分隔条可拖动调整高度、双击恢复默认，比例记 localStorage；Ctrl+R（可在设置「快捷键」中修改）显示 / 隐藏当前 SQL 标签的结果面板，同一标签执行新查询时自动重新展开（W-20261203-06）。
 - 多语句脚本窗口：按顶层分号切分（字符串/注释内分号不误切），单次最多 50 条，逐条结果。
 
 主要缺口：
@@ -1356,6 +1357,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 状态栏显示当前库与活动会话数（W-20261109-12；待人工验收）
 - [~] 编辑保存连接不重连标签、收起左侧树（W-20261109-12；待人工验收）
 - [~] 删除连接保留 tab session / SQL / 结果，标记「连接已删除」（W-20261109-12；快照持久化 W-20261109-17）
+- [~] 编辑器与结果之间可拖动分隔条调整高度（双击恢复默认，比例记 localStorage）；Ctrl+R 可在设置的快捷键中修改，用于显示 / 隐藏当前 SQL 标签的结果面板，同一标签执行新查询时自动重新展开（W-20261203-06；`e2e:sqlite` 覆盖拖动、双击恢复与 Ctrl+R 隐藏/显示，待人工验收）
 - [~] 完整 BEGIN/COMMIT 事务面板（W-20261109-13；主路径已实现，待人工验收）
 - [~] 服务器实体后端：`servers` 表 + `server_id` + 连接副标题服务器名（W-20261109-13；树形分组 UI W-20261109-14）
 - [~] 服务器 → 连接配置的树形分组（W-20261109-14；已显示服务器头，待人工验收）
@@ -1481,6 +1483,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 | 2026-11-09 | W-20261109-22 编辑器多语句 + 多结果/消息面板 | typecheck/test/build/E2E 通过，人工待验收 | 逐条 IPC；PRINT/warning 未进消息面板 |
 | 2026-11-09 | W-20261109-23 MySQL / MSSQL UI E2E | e2e:mysql / e2e:mssql 真机通过 | 未覆盖取消/超时/DDL/表编辑 |
 | 2026-11-09 | W-20261109-24 结果集「不限制」档位 | typecheck/test:settings/E2E 通过，人工待验收 | 真正无限加载，大结果集仍可能卡顿 |
+| 2026-12-03 | W-20261203-06 编辑/结果分隔条与 Ctrl+R | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖拖动调整高度、双击恢复默认、Ctrl+R 隐藏/显示结果 |
 
 ---
 
@@ -1822,6 +1825,8 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261203-04 移除连接右键的「打开/收起对象树」**：诉求是从连接右键菜单中去掉「展开对象树」和「收起对象树」。变更：删除 `Sidebar.tsx` 连接右键菜单里动态显示「打开对象树 / 收起对象树」的菜单项及其展开/收起处理；展开状态仍由单击连接节点或双击连接（W-20261118-06 的既有入口）切换，右击 →「查询」创建 tab 的行为不变。涉及 `src/renderer/src/components/Sidebar.tsx`、`prd/PROJECT_MASTER.md`（§5.1.1/§6）。验证：`npm run typecheck` 通过；`scripts/e2e-*.mjs` 未引用该菜单项，既有 E2E 路径不受影响；未在真实 Electron 中手工点验。遗留/风险：连接右键现在没有单独的树展开入口，只能通过节点点击/双击；若后续希望从菜单重新提供，需要重新加回并注意与双击状态保持一致。
 
 - **W-20261203-05 README 改为功能导向并加入主界面截图**：诉求是 README 主要介绍项目功能、配界面截图和目录结构，不涉及开发过程。变更：重写 `README.md`——按连接管理、SQL 编辑器、对象树、结果网格与表数据、数据编辑与安全分组介绍功能，补充数据库支持表、源码目录结构和安装版/便携版运行方式；删除开发、构建、测试、日志、当前进度与未完成项等过程性内容，保留精简的「文档」索引；新增 `scripts/capture-screenshots.mjs`，用临时演示库启动真实 Electron，保存连接、关闭启动自带的空标签、执行联表查询并等网格与提示稳定后截取整窗，输出 `docs/screenshots/main.png`（脚本只截主界面一张）；`AGENTS.md` 常用命令补充截图脚本。涉及 `README.md`、`docs/screenshots/main.png`、`scripts/capture-screenshots.mjs`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§6）。验证：`node --no-warnings scripts/capture-screenshots.mjs` 运行成功并人工查看截图，确认左侧对象树、SQL 编辑器、结果网格与状态栏正常；截图脚本依赖 `npm run build` 产物，本轮使用已构建的 `out/`。遗留/风险：截图使用演示库 `demo_users` / `demo_orders`，仓库里的 `samples/demo.db` 仍被忽略；截图内容随 UI 变化会过时，需要重新运行脚本；README 删除了原有开发/构建/测试说明，这些内容仍以 `AGENTS.md` 和 `prd/SELF_TEST.md` 为准。
+
+- **W-20261203-06 编辑/结果分隔条与 Ctrl+R 隐藏结果**：诉求是查询编辑器与查询结果之间能拖动调整高度，并增加 Ctrl+R 关闭查询结果。变更：`Workspace` 的 SQL/表数据分支用 `.split-area` 包住编辑器和结果面板，二者之间新增 `.pane-splitter` 分隔条——Pointer Events + `setPointerCapture` 拖动，按容器高度限制两侧最小 120px，双击恢复默认 38%，比例写入 `localStorage['dbcraft.editorRatio']`；结果面板按标签记录隐藏状态，Ctrl+R（新增可配置快捷键 `toggleResults`，默认 `Ctrl+R`）切换显示/隐藏，隐藏时编辑器占满剩余高度；同一标签执行新查询（`run.executedAt` 变化）时自动重新展开结果，切换标签不影响其他标签的隐藏状态；结果面板内的表格页签/表数据页不受影响，Ctrl+R 只在 SQL 标签生效；快捷键监听放在 window 捕获阶段，避免结果网格拦截按键；编辑器工具栏提示补充 Ctrl+R。涉及 `src/renderer/src/components/Workspace.tsx`、`src/renderer/src/styles.css`、`src/shared/ipc-contract.ts`、`src/shared/settings.ts`、`src/renderer/src/components/SettingsDialog.tsx`、`scripts/e2e-sqlite.mjs`、`prd/PROJECT_MASTER.md`（§3.4.2/§5.3/§5.9/§6）。验证：`npm run typecheck`、`npm run test:settings`、`npm run build`、`npm run e2e:sqlite` 通过；E2E 新增断言覆盖分隔条拖动增高、双击恢复默认高度、Ctrl+R 隐藏结果后编辑器增高、再按 Ctrl+R 恢复网格。遗留/风险：分栏比例是全局值（不按标签记忆）；热键在文本输入框聚焦时也会触发，但 Ctrl+R 不是文本编辑常用组合；表数据页不提供隐藏结果（隐藏后无内容可看）；未做窄窗口/浅色主题人工验收。
 
 ## 7. 附录：旧文档合并映射
 

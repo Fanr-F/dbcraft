@@ -660,7 +660,13 @@ export interface AppInfo {
   userDataPath: string;
 }
 
-export type ShortcutAction = 'run' | 'complete' | 'format' | 'save' | 'history';
+export type ShortcutAction =
+  | 'run'
+  | 'complete'
+  | 'format'
+  | 'save'
+  | 'history'
+  | 'toggleResults';
 export type ShortcutMap = Record<ShortcutAction, string>;
 
 /** 片段方言作用域；MySQL / Percona / MariaDB 统一为 mysql。 */

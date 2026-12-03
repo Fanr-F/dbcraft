@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import type {
   DatabaseInfo,
   DatabaseType,
@@ -24,6 +24,7 @@ import type {
 import type { TableFilter, TableFilterOperator } from '@shared/dialect/identifiers';
 import { SqlEditor } from '../features/editor/SqlEditor';
 import { ResultGrid, type GridPastePayload } from '../features/grid/ResultGrid';
+import { matchesShortcut } from '../utils/shortcuts';
 import { ContextMenu } from './ContextMenu';
 import { Icon } from './Icon';
 import { TableDesignTab } from './TableDesignTab';
@@ -35,6 +36,33 @@ const DIALECT_LABELS: Record<DatabaseType, string> = {
   mariadb: 'MariaDB',
   mssql: 'T-SQL',
 };
+
+/** 编辑器 / 结果分栏比例：默认 38%，拖动后记在 localStorage。 */
+const EDITOR_RATIO_KEY = 'dbcraft.editorRatio';
+const DEFAULT_EDITOR_RATIO = 0.38;
+/** 拖动时两侧至少保留的像素高度，避免把某一侧拖没。 */
+const MIN_PANE_HEIGHT = 120;
+
+function readEditorRatio(): number {
+  try {
+    const value = Number(window.localStorage.getItem(EDITOR_RATIO_KEY));
+    if (Number.isFinite(value) && value > 0 && value < 1) {
+      return Math.min(0.9, Math.max(0.1, value));
+    }
+  } catch {
+    // localStorage 不可用（隐私模式等）时退回默认值。
+  }
+  return DEFAULT_EDITOR_RATIO;
+}
+
+/** 按容器高度把拖动位置限制在上下两侧最小高度之间。 */
+function clampEditorRatio(ratio: number, containerHeight: number): number {
+  if (containerHeight <= 0) return DEFAULT_EDITOR_RATIO;
+  const minRatio = Math.min(0.8, Math.max(0.1, MIN_PANE_HEIGHT / containerHeight));
+  const maxRatio = Math.max(0.2, Math.min(0.9, 1 - MIN_PANE_HEIGHT / containerHeight));
+  if (minRatio >= maxRatio) return 0.5;
+  return Math.min(maxRatio, Math.max(minRatio, ratio));
+}
 
 interface FilterOperatorOption {
   value: TableFilterOperator;
@@ -381,6 +409,18 @@ export function Workspace({
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabId: string } | null>(
     null,
   );
+  /** 编辑器占分栏的比例（0～1）；拖动分隔条时更新。 */
+  const [editorRatio, setEditorRatio] = useState(readEditorRatio);
+  /** 按标签记录结果面板是否被 Ctrl+R 关闭。 */
+  const [closedResults, setClosedResults] = useState<Record<string, boolean>>({});
+  const splitAreaRef = useRef<HTMLDivElement | null>(null);
+  const resizingRef = useRef(false);
+  /** 记录上次执行的 executedAt，用于执行新查询时自动重新展开结果。 */
+  const lastExecutionRef = useRef<{ tabId: string; executedAt: number | null }>({
+    tabId: '',
+    executedAt: null,
+  });
+  const resultsClosed = isSqlTab && closedResults[activeTab.id] === true;
   const activeSorts =
     activeTab.table?.sorts ?? (activeTab.table?.sort ? [activeTab.table.sort] : []);
   const primarySort = activeSorts[0];
@@ -399,6 +439,73 @@ export function Workspace({
     setFilterDraft({ column: '', operator: 'contains', value: '' });
     setSelectedSql('');
   }, [activeTab.id]);
+
+  // 拖动分隔条后记住编辑器高度，下次打开沿用。
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(EDITOR_RATIO_KEY, String(editorRatio));
+    } catch {
+      // 存不下也不影响本次拖动。
+    }
+  }, [editorRatio]);
+
+  // 快捷键默认 Ctrl+R：显示 / 隐藏当前 SQL 标签的结果面板。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!matchesShortcut(event, shortcuts.toggleResults || 'Ctrl+R')) return;
+      if (event.defaultPrevented) return;
+      if (document.querySelector('.modal-backdrop')) return;
+      if (!isSqlTab) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setClosedResults((current) => ({
+        ...current,
+        [activeTab.id]: !current[activeTab.id],
+      }));
+    };
+    // 捕获阶段监听：结果网格内部可能拦截按键，不能依赖冒泡。
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [activeTab.id, isSqlTab, shortcuts.toggleResults]);
+
+  // 同一标签执行了新查询时自动展开结果；切换标签不改变其他标签的隐藏状态。
+  useEffect(() => {
+    const previous = lastExecutionRef.current;
+    lastExecutionRef.current = { tabId: activeTab.id, executedAt: run.executedAt };
+    if (previous.tabId !== activeTab.id) return;
+    if (run.executedAt === null || run.executedAt === previous.executedAt) return;
+    setClosedResults((current) =>
+      current[activeTab.id] ? { ...current, [activeTab.id]: false } : current,
+    );
+  }, [activeTab.id, run.executedAt]);
+
+  const beginResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    resizingRef.current = true;
+    document.body.classList.add('is-resizing-panes');
+  };
+
+  const moveResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizingRef.current) return;
+    const area = splitAreaRef.current;
+    if (!area) return;
+    const rect = area.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    setEditorRatio(clampEditorRatio((event.clientY - rect.top) / rect.height, rect.height));
+  };
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizingRef.current) return;
+    resizingRef.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    document.body.classList.remove('is-resizing-panes');
+  };
+
+  const resetResize = () => setEditorRatio(DEFAULT_EDITOR_RATIO);
 
   const addFilter = () => {
     if (!filterDraft.column) return;
@@ -660,9 +767,16 @@ export function Workspace({
           )}
         </div>
       ) : (
-        <>
+        <div className="split-area" ref={splitAreaRef}>
       {!activeTab.table && (
-      <div className="editor-pane">
+      <div
+        className="editor-pane"
+        style={
+          resultsClosed
+            ? { flex: '1 1 auto' }
+            : { flexBasis: `${(editorRatio * 100).toFixed(2)}%` }
+        }
+      >
         <div className="pane-toolbar">
           {/* 执行与取消共用同一个按钮：执行中显示「取消」，查询结束（或取消完成）后回到「执行」。 */}
           <button
@@ -810,7 +924,8 @@ export function Workspace({
           )}
           <span className="chip">{connectionType ? DIALECT_LABELS[connectionType] : 'SQL'}</span>
           <span className="pane-hint">
-            F5 执行/取消；Ctrl+Enter 当前语句；Ctrl+Space 补全；Tab 缩进/接受补全；有选区只处理选区
+            F5 执行/取消；Ctrl+Enter 当前语句；Ctrl+Space 补全；Ctrl+R 显示/隐藏结果；
+            Tab 缩进/接受补全；有选区只处理选区
           </span>
           <span className="spacer" />
           <span className={`badge ${badge.tone}`}>{badge.text}</span>
@@ -843,6 +958,23 @@ export function Workspace({
       </div>
       )}
 
+      {!activeTab.table && !resultsClosed && (
+        <div
+          className="pane-splitter"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="调整编辑器与查询结果的高度"
+          title="拖动调整编辑器与查询结果的高度；双击恢复默认"
+          onPointerDown={beginResize}
+          onPointerMove={moveResize}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          onLostPointerCapture={endResize}
+          onDoubleClick={resetResize}
+        />
+      )}
+
+      {!resultsClosed && (
       <div className="result-pane">
         <div className="pane-toolbar">
           <strong>{activeTab.table ? '表数据' : '结果'}</strong>
@@ -1426,7 +1558,8 @@ export function Workspace({
           />
         )}
       </div>
-        </>
+      )}
+        </div>
       )}
     </section>
   );
