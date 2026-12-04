@@ -3177,7 +3177,7 @@ body.is-resizing-panes {
   background: #f87171;
 }
 
-/* 连接点常驻：已连接=实心绿；连接中=空心琥珀；未连接=小灰点。未保存改在关闭按钮上显示琥珀点。 */
+/* 连接点常驻：已连接=实心绿；连接中=空心琥珀；未连接=空心绿圈。未保存改在关闭按钮上显示琥珀点。 */
 .tab-state.is-connected {
   background: var(--ok);
 }
@@ -3188,8 +3188,8 @@ body.is-resizing-panes {
 }
 
 .tab-state.is-disconnected {
-  background: var(--faint);
-  box-shadow: none;
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ok);
 }
 
 .db-select-inline {
