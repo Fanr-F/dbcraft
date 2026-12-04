@@ -1040,9 +1040,9 @@ export function Workspace({
             type="button"
             className="btn"
             onClick={onNewSqlFile}
-            title="新建 SQL 文件"
+            title="新建查询"
           >
-            新建 SQL
+            新建查询
           </button>
           <button
             type="button"
