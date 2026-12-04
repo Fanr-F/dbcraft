@@ -239,7 +239,8 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   不要直接执行未经预览的语句。
 - 查询历史由主进程在 `executeQuery` 内写入元数据库（内存队列 + 定时落库，关闭元数据库前 flush；
   SQL 文本本地明文保存，符合 PRD；但日志仍不得记录 SQL 文本）。关闭标签经 `history:record`
-  以 `status=saved` / `source=closed-tab` 写入（关闭 dedupe，避免改写执行记录）。
+  以 `status=saved` / `source=closed-tab` 写入：同连接同 SQL 已有记录时覆盖最近一条（只刷新来源与时间，
+  保留原执行状态/耗时/行数），没有匹配记录时才新增，避免同一 SQL 出现「执行 + 关闭」两条。
   去重/淘汰/搜索/脱敏在 `storage/history-store.ts`，改动后跑 `npm run test:history`。
 
 ## 构建 / 测试细节

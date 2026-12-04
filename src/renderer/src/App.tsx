@@ -91,23 +91,11 @@ function isDdlSql(sql: string): boolean {
   return /^(CREATE|ALTER|DROP|TRUNCATE|RENAME|COMMENT)\b/i.test(stripped);
 }
 
-const INITIAL_SQL = `SELECT name, type, sql
-FROM sqlite_master
-WHERE type IN ('table', 'view')
-ORDER BY type, name;`;
-
-const DEFAULT_SQL: Record<DatabaseType, string> = {
-  sqlite: INITIAL_SQL,
-  mysql: 'SHOW TABLES;',
-  percona: 'SHOW TABLES;',
-  mariadb: 'SHOW TABLES;',
-  mssql: 'SELECT 1;',
-};
-
+/** 新建查询标签一律空白，不再预填示例 SQL。 */
 const INITIAL_TAB: QueryTab = {
   id: 'query-1',
   title: '查询 1',
-  sql: INITIAL_SQL,
+  sql: '',
   connectionId: null,
 };
 
@@ -981,6 +969,18 @@ export default function App() {
     }
     return labels;
   }, [tabs, connections, currentDatabaseByTab]);
+  /** 每个标签对应的数据库方言，供标签栏用颜色区分 SQLite / MySQL 系 / MSSQL。 */
+  const tabDialects = useMemo(() => {
+    const dialects: Record<string, DatabaseType | null> = {};
+    for (const tab of tabs) {
+      const connection =
+        connections.find((item) => item.id === tab.connectionId) ??
+        tab.connectionSnapshot ??
+        null;
+      dialects[tab.id] = connection?.input.type ?? null;
+    }
+    return dialects;
+  }, [tabs, connections]);
   const tabStatuses = useMemo(() => {
     const statuses: Record<
       string,
@@ -990,7 +990,9 @@ export default function App() {
       const runtime = sessions[tab.id];
       statuses[tab.id] = {
         running: Boolean(runningTabs[tab.id]),
-        error: runtime?.status === 'error' || Boolean(runs[tab.id]?.error),
+        // 查询失败只在结果面板/状态栏提示，不把标签连接点染红：
+        // 标签点保持连接状态（已连接为绿），只有会话本身失败才显示红点。
+        error: runtime?.status === 'error',
         dirty: Boolean(tab.dirty) || countPendingEdits(pendingTableEdits[tab.id]) > 0,
         connection: runtime?.status ?? 'idle',
       };
@@ -1686,7 +1688,7 @@ export default function App() {
     const tab: QueryTab = {
       id: `query-${number}`,
       title: `查询 ${number}`,
-      sql: DEFAULT_SQL[connection.input.type],
+      sql: '',
       connectionId: connection.id,
     };
     setTabs((current) => [...current, tab]);
@@ -2924,7 +2926,7 @@ export default function App() {
     const tab: QueryTab = {
       id: `query-${number}`,
       title: `查询 ${number}`,
-      sql: connection ? DEFAULT_SQL[connection.input.type] : 'SELECT 1;',
+      sql: '',
       connectionId: connection?.id ?? null,
     };
 
@@ -2949,12 +2951,13 @@ export default function App() {
   const rememberClosedTabSql = (tab: QueryTab) => {
     const api = window.dbcraft;
     if (!api) return;
+    // 执行路径记录的是 trim 后的 SQL；这里保持一致，才能命中并覆盖同一条执行记录。
     const sql = tab.sql.trim();
     const connection = connectionForTab(tab);
     if (!sql || !connection) return;
     void api.history
       .record({
-        sqlText: tab.sql,
+        sqlText: sql,
         connectionId: connection.id,
         connectionName: connection.input.name,
         dialect: connection.input.type,
@@ -4633,7 +4636,7 @@ export default function App() {
     const tab: QueryTab = {
       id: `query-${number}`,
       title: `未命名 ${number}.sql`,
-      sql: 'SELECT 1;',
+      sql: '',
       connectionId: activeTab.connectionId,
       dirty: false,
     };
@@ -4884,6 +4887,7 @@ export default function App() {
           activeTabId={activeTabId}
           tabLabels={tabLabels}
           tabStatuses={tabStatuses}
+          tabDialects={tabDialects}
           run={activeRun}
           running={running}
           connectionType={activeConnection?.input.type ?? null}

@@ -48,7 +48,11 @@ let database: Database.Database | null = null;
 let openError: string | null = null;
 let cachedSettings: AppSettings | null = null;
 let historyTimer: ReturnType<typeof setTimeout> | null = null;
-const pendingHistory: Array<{ entry: HistoryEntry; dedupe?: boolean }> = [];
+const pendingHistory: Array<{
+  entry: HistoryEntry;
+  dedupe?: boolean;
+  overwriteRecent?: boolean;
+}> = [];
 
 /** 元数据库结构版本；每次新增迁移时 +1。 */
 export const METADATA_SCHEMA_VERSION = 6;
@@ -366,10 +370,14 @@ export function restoreMetadataDatabase(
 /** 查询历史写入失败只记日志，不影响查询结果。 */
 export function recordQueryHistory(
   entry: HistoryEntry,
-  options: { dedupe?: boolean } = {},
+  options: { dedupe?: boolean; overwriteRecent?: boolean } = {},
 ): void {
   if (!currentSettings().historyEnabled) return;
-  pendingHistory.push({ entry, dedupe: options.dedupe });
+  pendingHistory.push({
+    entry,
+    dedupe: options.dedupe,
+    overwriteRecent: options.overwriteRecent,
+  });
   if (historyTimer) return;
   historyTimer = setTimeout(() => {
     historyTimer = null;
@@ -384,10 +392,11 @@ export function flushQueryHistoryWrites(): void {
     historyTimer = null;
   }
   while (pendingHistory.length > 0) {
-    const { entry, dedupe } = pendingHistory.shift()!;
+    const { entry, dedupe, overwriteRecent } = pendingHistory.shift()!;
     try {
       recordHistory(requireDatabase(), entry, {
         dedupe: dedupe ?? currentSettings().historyDedupe,
+        overwriteRecent,
         retentionLimit: historyRetentionLimit(),
       });
     } catch (error) {

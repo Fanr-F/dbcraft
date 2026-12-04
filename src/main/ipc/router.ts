@@ -829,8 +829,8 @@ export function registerIpcHandlers(): void {
           source: 'closed-tab',
           executedAt: new Date().toISOString(),
         },
-        // 不与最近执行记录合并，避免把执行结果改写成“已保存”。
-        { dedupe: false },
+        // 关闭标签补记：覆盖同连接同 SQL 的最近一条，保留原执行结果，不新增重复记录。
+        { overwriteRecent: true, dedupe: false },
       );
       return { ok: true };
     },

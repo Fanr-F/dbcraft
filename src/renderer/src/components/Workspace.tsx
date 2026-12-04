@@ -173,6 +173,8 @@ interface WorkspaceProps {
     string,
     { running: boolean; error: boolean; dirty: boolean; connection: SessionStatus }
   >;
+  /** 每个标签的数据库方言，用于标签栏颜色区分。 */
+  tabDialects: Record<string, DatabaseType | null>;
   run: RunState;
   running: boolean;
   connectionType: DatabaseType | null;
@@ -295,6 +297,7 @@ export function Workspace({
   activeTabId,
   tabLabels,
   tabStatuses,
+  tabDialects,
   run,
   running,
   connectionType,
@@ -768,13 +771,16 @@ export function Workspace({
       <div className="tabbar" role="tablist" aria-label="查询标签页">
         {tabs.map((tab) => {
           const status = tabStatuses[tab.id];
+          const dialect = tabDialects[tab.id];
           return (
             <div
               key={tab.id}
               role="tab"
               aria-selected={tab.id === activeTabId}
               tabIndex={0}
-              className={`tab ${tab.id === activeTabId ? 'is-active' : ''}`}
+              className={`tab ${tab.id === activeTabId ? 'is-active' : ''} ${
+                dialect ? `tab-dialect-${dialect}` : ''
+              }`}
               onClick={() => onSelectTab(tab.id)}
               onContextMenu={(event) => {
                 event.preventDefault();
@@ -792,11 +798,15 @@ export function Workspace({
               {status?.running ? (
                 <span className="tab-state is-running" title="查询运行中" />
               ) : status?.error ? (
-                <span className="tab-state is-error" title="标签会话或查询失败" />
+                <span className="tab-state is-error" title="标签会话失败" />
               ) : (
                 <span
                   className={`tab-state ${
-                    status?.connection === 'ready' ? 'is-connected' : 'is-disconnected'
+                    status?.connection === 'ready'
+                      ? 'is-connected'
+                      : status?.connection === 'opening'
+                        ? 'is-opening'
+                        : 'is-disconnected'
                   }`}
                   title={
                     status?.connection === 'ready'

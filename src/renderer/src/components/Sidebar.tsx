@@ -586,6 +586,7 @@ export function Sidebar({
           <button
             type="button"
             className={`connection-item ${active || browsing ? 'is-active' : ''}`}
+            data-dialect={connection.input.type}
             title="右键查看更多操作"
             onClick={() => expandConnection(connection)}
             onDoubleClick={(event) => {

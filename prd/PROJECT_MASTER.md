@@ -314,7 +314,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 |---|---|---:|---|---|
 | MOD-01 连接管理 | 🟡 | 91% | 五类连接表单、测试连接、元数据库持久化（safeStorage）、编辑/复制/删除/断开、多级分组、搜索、最近使用、系统对象开关、生产危险语句拦截、SQLite 只读降级、库级 DDL、连接导入/导出、字符集、证书错误解释、超时、MSSQL 连接、多数据库对象树（库/schema/表/视图/存储过程/表子对象）、服务器实体与分组、独立 browse session | **v1.0 P0**：SQLite 文件拖入、认证插件字段、全量错误码、真实 Percona 与 MySQL 多库回归；H-02/H-03/H-04/H-08/H-09 |
 | MOD-02 SQL 编辑器 | 🟡 | 97% | 多标签、选区执行、取消、语法高亮、行号、括号匹配、格式化、关键字+函数+对象名补全、列/别名/限定名补全（W-20261109-19）、函数签名（W-20261109-20）、库/Schema/多段限定名/大小写跟随（W-20261109-21）、编辑器内多语句/多结果纵向堆叠与 `GO`/`DELIMITER` 分句（W-20261109-22、W-20261204-02）、草稿自动保存/恢复、关闭标签时写入查询历史（W-20261111-128）、SQL 文件打开/保存、多语句脚本窗口、整条语句表解析、`*` 展开、类型提示、版本感知、ATTACH/跨库列、排序/高亮、标识符引号、弹层定位/加载态/自动配对（W-20261113-02）、CTE/派生表列、引号标识符补全、`lower_case_table_names`（W-20261113-03）、编辑器内核 CodeMirror 6 + 第三方 `sql-formatter`（W-20261116-09）、INSERT 列清单/WHERE/ORDER BY 等列上下文补全与补全噪音过滤（W-20261116-11）、Tab 缩进/接受补全（W-20261116-12）、F5 执行/取消（W-20261116-13）、MSSQL `sys.`/`dbo.` 与 T-SQL 关键字补全（W-20261116-15）、补全候选去系统对象噪音与常用关键字优先（W-20261117-01）、WHERE/select list 列补全与 MSSQL 元数据串行（W-20261117-02）、SQL 片段（默认 70 条 Redgate 转换集、方言过滤、直接 Tab、设置内管理，W-20261127-07） | **v1.0 P0**：人工真机逐项验收；**v1.x**：错误波浪线、参数化执行 |
-| MOD-03 查询历史 | 🟢 | 99% | history 表、成功/失败/取消记录、可关闭的 60s 去重、保留条数（含不限制）、FTS5 trigram 搜索（短查询回退 LIKE）、命中片段高亮、组合过滤（今天/自定义时间）、时间/耗时排序、左右分栏（右侧完整 SQL 语法高亮预览，单击选中、双击/按钮插入，W-20261127-01）、再次执行回到原连接/原库、复制/仅看此连接、连接已删除标记、JSON 导出、删除/清空、默认脱敏、写入队列与退出前 flush | 更完整的敏感内容识别、历史列表分页/加载更多 |
+| MOD-03 查询历史 | 🟢 | 99% | history 表、成功/失败/取消记录、可关闭的 60s 去重、关闭标签时覆盖同 SQL 最近一条（保留执行状态/耗时/行数，W-20261204-11）、保留条数（含不限制）、FTS5 trigram 搜索（短查询回退 LIKE）、命中片段高亮、组合过滤（今天/自定义时间）、时间/耗时排序、左右分栏（右侧完整 SQL 语法高亮预览，单击选中、双击/按钮插入，W-20261127-01）、再次执行回到原连接/原库、复制/仅看此连接、连接已删除标记、JSON 导出、删除/清空、默认脱敏、写入队列与退出前 flush | 更完整的敏感内容识别、历史列表分页/加载更多 |
 | MOD-04 UI DDL | 🟢 | 97% | 查看/复制 DDL、新建表/编辑表结构页签（列差异生成 ALTER、SQLite 整表重建、删除列输入表名确认）、MSSQL schema + IDENTITY、新建视图、加/删/重命名/修改列、重命名/删除表、删除视图、索引管理、表结构（列/索引/外键/CHECK/注释）、表注释编辑、多语句脚本逐条结果、库级 DDL | CHECK 约束编辑、列序调整、编辑页签内唯一约束/索引变更、SQLite 重建保留外键/触发器、MSSQL 默认值/computed/rowversion 编辑 |
 | MOD-05 表数据编辑 | 🟢 | 97% | 数据页、50/200/500/1000 分页、多列排序、类型化多条件过滤、单元格编辑、Excel/TSV 多行多列粘贴（超出末行自动生成待提交新增行、类型校验标红）、增删行/批量删行、单事务提交/回滚、乐观锁与 rowversion、本地撤销栈、主键修改确认、自增列写入、NULL/默认值、类型化编辑器、列布局记忆、必填标记、自动提交/确认、冲突预检/跳过、退出三选一、rowid 表、TSV 区域复制、网格右键菜单 | BLOB/大文本 hex 查看器仍只保留前 32 字节；粘贴校验只做明显类型错误，不做数据库级校验 |
 | MOD-06 结果与导出 | 🟡 | 96% | 结果网格、NULL 灰斜体、数字/日期右对齐、长文本悬停、列头选中整列、右键复制区域/单元格、单元格查看器、多结果纵向堆叠（W-20261204-02）、CSV/JSON/SQL/Excel 导出、选中区域/多结果集导出、表数据流式 CSV（进度/取消/100MB 提示）、结果集全部加载（无行数上限，W-20261116-14） | 任意 SQL 的流式分页尚未实现（v1.x）；BLOB hex 查看；执行计划（v1.x） |
@@ -1295,6 +1295,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 保存连接与对象树合并为一棵：分组下直接列连接，连接节点打开/关闭对象树，当前连接对象内联显示
 - [~] 连接右键菜单已移除「打开对象树 / 收起对象树」；展开/收起仍由点击连接节点或双击切换（W-20261203-04；待真机验收）
 - [~] 连接节点显示打开/关闭状态，右侧状态点区分已连接 / 连接中 / 连接失败 / 未连接
+- [~] 连接节点按数据库方言显示左侧色条与类型圆点：SQLite 蓝、MySQL 系橙、MSSQL 紫（W-20261204-08；待人工验收）
 - [~] 未连接时只显示“未连接/正在连接”，不显示表、视图、存储过程、Agent 等对象细节
 - [~] `SQL Server Agent → 作业 → 作业项` 三级展开，且 Agent 位于对象树最后
 - [~] 表 / 视图节点可折叠，数量与对象搜索联动；空文件夹不再显示“无表/无视图”
@@ -1354,7 +1355,8 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 标签标题显示连接 / 当前库（W-20261109-12；E2E/构建通过，待人工验收）
 - [~] 执行按钮旁数据库下拉（W-20261109-12；SQLite 隐藏；MySQL 系待真机）
 - [~] 标签右键菜单：关闭 / 关闭其他 / 关闭右侧 / 全部关闭 / 复制 / 重命名（W-20261109-12；待人工验收）
-- [~] 标签状态点：左侧连接状态（绿=已连接 / 空心琥珀=未连接）、运行中、失败；未保存/未提交在关闭按钮位置显示琥珀点（W-20261109-12 / W-20261118-04；待人工验收）
+- [~] 标签状态点：左侧连接状态（绿=已连接 / 空心琥珀=连接中 / 小灰点=未连接）、运行中（蓝）、会话失败（红）；查询失败不再把标签点染红，只有会话本身失败才显示红点（W-20261204-09/10）；未保存/未提交在关闭按钮位置显示琥珀点（W-20261109-12 / W-20261118-04；待人工验收）
+- [~] 标签按数据库方言显示左侧色条：SQLite 蓝、MySQL 系橙、MSSQL 紫，与左侧连接节点配色一致（W-20261204-08；e2e:sqlite 覆盖 SQLite 标签类名，待人工验收）
 - [~] 状态栏显示当前库与活动会话数（W-20261109-12；待人工验收）
 - [~] 编辑保存连接不重连标签、收起左侧树（W-20261109-12；待人工验收）
 - [~] 删除连接保留 tab session / SQL / 结果，标记「连接已删除」（W-20261109-12；快照持久化 W-20261109-17）
@@ -1401,6 +1403,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 多结果纵向堆叠：每条 SELECT 一张网格、按语句顺序排列，非查询/错误显示执行状态，不再使用结果页签与消息面板（W-20261204-02；E2E 覆盖 SQLite/MySQL/MSSQL 多语句与失败停止，待人工验收）
 - [~] 驱动级多结果集、MSSQL `PRINT`/`RAISERROR` 消息、MySQL warning 展示（W-20261109-55/117；check:mssql 已验证多结果集）
 - [~] `GO n` 重复批次：MSSQL `GO 2`/`GO 5` 按整个批次重复，`GO 0` 和超过单次语句上限会拒绝（W-20261118-15；test:sql-script + e2e:mssql 验证）
+- [~] 新建查询标签不再预填示例 SQL，编辑器默认为空白（W-20261204-07；e2e:sqlite 覆盖新建标签为空）
 - [~] 打开/另存为/最近文件/拖入 `.sql`（W-20261109-54；待真机验收）
 
 ### 5.5 查询历史（MOD-03）
@@ -1492,6 +1495,11 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 | 2026-12-04 | W-20261204-03 结果框拖动改高 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖拖动结果框底部手柄增高、双击恢复自适应；仅验证 SQLite |
 | 2026-12-04 | W-20261204-04 结果框上沿拖动 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖上沿拖动后当前结果变高、上方结果变矮及双击复位；仅验证 SQLite |
 | 2026-12-04 | W-20261204-05 第一条结果上沿拖动 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖第一条结果上沿拖动时网格变高、编辑器变矮、卡片下沿不动及双击恢复；仅验证 SQLite |
+| 2026-12-04 | W-20261204-07 新建查询默认空白 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖点击「+」新建标签后编辑器为空 |
+| 2026-12-04 | W-20261204-08 标签/连接方言配色 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖 SQLite 标签方言类名与连接节点 `data-dialect`；配色需人工查看 |
+| 2026-12-04 | W-20261204-09 查询失败不染红标签点 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖失败查询后活动标签点仍为 `is-connected` 而非 `is-error` |
+| 2026-12-04 | W-20261204-10 未连接标签小灰点 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖启动时未连接标签带 `is-disconnected` 类；颜色需人工查看 |
+| 2026-12-04 | W-20261204-11 关闭标签覆盖同 SQL 历史 | 单测 + typecheck 通过，人工待验收 | `test:history` 覆盖保留执行信息、覆盖最近一条、无匹配时新增；未在 Electron 中关闭标签点验 |
 
 ---
 
@@ -1847,6 +1855,16 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261204-05 第一条结果的上沿也可拖动改高**：诉求是第一条结果框的上沿无法拖动。原因：第一条结果上方没有其他结果可分配高度。变更：为第一条结果也渲染上沿手柄，拖动时把「编辑器/结果分栏比例」与第一条结果网格高度绑定——上沿上移 d 时结果区整体上移 d（编辑器比例减少 `d / 分栏高度`）且第一条结果高度增加 d，因此卡片下沿保持不动；上沿下移则编辑器恢复、卡片变矮。拖动同时按网格 120～1600px 与分栏最小/最大高度做双向钳制；比例下限改为按编辑器 CSS `min-height: 170px` 计算（原先按 120px，接近下限时会被 CSS 兜底导致卡片下沿漂移）；拖动前按标签记录初始分栏比例，双击上沿时恢复高度覆盖值与该比例；手动拖动主分隔条或重新执行查询会清空记录。涉及 `src/renderer/src/components/Workspace.tsx`、`scripts/e2e-sqlite.mjs`、`prd/PROJECT_MASTER.md`（§5.6/§5.9/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；E2E 覆盖默认第一条网格 180px、拖动其上沿向上 60px 后网格变高、编辑器变矮、卡片下沿位置误差 <2px，双击后网格与编辑器高度恢复；E2E 右键保留选区处增加 150ms 等待，降低 React 选区同步造成的既有偶发失败。遗留/风险：第一条结果上沿拖动会修改全局编辑器/结果分栏比例（并写入 localStorage），所有标签共用该比例；双击恢复的是本次拖动前的比例，若期间手动拖过主分隔条则只恢复结果高度、不恢复比例；上沿只对结果网格生效；高度与比例仍只存在内存/本地存储，未做触屏/浅色主题人工验收。
 
 - **W-20261204-06 查询界面「新建 SQL」改为「新建查询」**：诉求是查询界面工具栏的新建按钮文案由「新建 SQL」改为「新建查询」。变更：`Workspace` 编辑器工具栏按钮的可见文案与 `title` 同步改为「新建查询」，行为不变（仍由 `App.newSqlFile` 创建 `未命名 N.sql` 查询标签并预置 `SELECT 1;`）；`SELF_TEST` FILE-01 步骤同步改名。涉及 `src/renderer/src/components/Workspace.tsx`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§6）。验证：`npm run typecheck` 通过；文案改动不影响逻辑，E2E 未引用该按钮文本。遗留/风险：工具栏与标签栏「+」仍各自提供新建入口，文案统一为「新建查询」后存在两个同名入口；未在真实 Electron 中人工点验。
+
+- **W-20261204-07 新建查询默认空白**：诉求是每次新建查询不再预填默认 SQL。变更：删除 `App.tsx` 的 `INITIAL_SQL` / `DEFAULT_SQL`（原先 SQLite 预填 `sqlite_master` 查询、MySQL 系预填 `SHOW TABLES`、MSSQL 预填 `SELECT 1`）；`INITIAL_TAB`、`addTab`、`ensureQueryTabForConnection`（连接右键「查询」/首次建标签）与 `newSqlFile`（工具栏「新建查询」）的 `sql` 统一改为空字符串。打开 SQL 文件、恢复草稿、复制标签仍保留原内容。涉及 `src/renderer/src/App.tsx`、`scripts/e2e-sqlite.mjs`、`prd/PROJECT_MASTER.md`（§5.4/§5.9/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；E2E 新增点击「+」新建标签后编辑器为空的断言。遗留/风险：新建查询需要用户自己输入 SQL；依赖默认示例 SQL 的使用习惯需要适应；未真机人工验收。
+
+- **W-20261204-08 标签栏与左侧连接按数据库方言配色**：诉求是标签栏和左侧树状连接都用颜色区分 SQLite / MySQL 系 / MSSQL。变更：`App` 新增 `tabDialects`（按 `connectionId` / `connectionSnapshot` 解析每个标签的方言）传给 `Workspace`，标签 class 增加 `tab-dialect-sqlite|mysql|percona|mariadb|mssql`；CSS 在标签左侧显示 3px 色条（SQLite 蓝 `#38bdf8`、MySQL 系橙 `#fbbf24`、MSSQL 紫 `#c084fc`，浅色主题用 `#0284c7` / `#b45309` / `#7e22ce`），悬停与 active 时提高不透明度。左侧 `Sidebar` 的连接节点增加 `data-dialect` 与 `connection-item[data-dialect]` 左侧 inset 色条；`.db-*` 类型圆点统一到同一套方言色（原先 SQLite 琥珀、MySQL 蓝、MSSQL 青，与标签配色不一致）。涉及 `src/renderer/src/App.tsx`、`src/renderer/src/components/Workspace.tsx`、`src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`prd/PROJECT_MASTER.md`（§5.1.1/§5.3/§5.9/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；E2E 断言 SQLite 活动标签带 `tab-dialect-sqlite`、连接节点 `data-dialect="sqlite"`。遗留/风险：颜色仅作视觉区分，没有文字图例；MySQL / Percona / MariaDB 共用橙色；未人工查看深色/浅色主题、无连接标签与大量标签场景。
+
+- **W-20261204-09 查询失败不再把标签点染红**：诉求是标签上的小红点改成绿点。变更：`tabStatuses.error` 不再包含 `runs[tab.id]?.error`，只保留 `sessions[tab.id].status === 'error'`；查询失败仍在结果面板、状态栏、通知中提示，标签连接点恢复为「已连接」绿色；会话本身失败时仍显示红点。`Workspace` 中红点的 title 从「标签会话或查询失败」改为「标签会话失败」。涉及 `src/renderer/src/App.tsx`、`src/renderer/src/components/Workspace.tsx`、`scripts/e2e-sqlite.mjs`、`prd/PROJECT_MASTER.md`（§5.3/§5.9/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；E2E 在查询不存在表后断言活动标签状态点仍为 `is-connected` 且不是 `is-error`。遗留/风险：查询错误不再有标签级红点，需要查看结果区/状态栏；会话错误仍为红点；未做真机人工验收。
+
+- **W-20261204-10 未连接标签改为小灰点**：诉求是标签没有连接上时使用小灰点。变更：`Workspace` 标签状态点把「连接中」与「未连接」拆成 `is-opening` / `is-disconnected` 两类；`is-opening` 保持空心琥珀，`is-disconnected` 改为实心 `var(--faint)` 灰色圆点。已连接仍为绿点、运行中蓝点、会话失败红点。涉及 `src/renderer/src/components/Workspace.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`prd/PROJECT_MASTER.md`（§5.3/§5.9/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；E2E 断言启动时未连接的初始标签带 `is-disconnected` 类。遗留/风险：连接中仍显示空心琥珀点；未人工查看深色/浅色主题下的灰点对比度。
+
+- **W-20261204-11 关闭标签改为覆盖同 SQL 历史记录**：诉求是编辑并执行查询后关闭标签，同一条 SQL 会在查询历史里出现「执行成功」和「关闭保存」两条记录。原因：执行完成时主进程写一条 `status=success` 记录；关闭标签时渲染层 `rememberClosedTabSql` 经 `history:record` 再写一条 `status=saved` / `source=closed-tab`，且路由显式传 `dedupe:false`，两条永不合并。变更：`history-store.ts` 的 `HistoryOptions` 新增 `overwriteRecent`——同连接同 SQL 已存在记录时，按 `last_executed_at DESC, id DESC` 取最近一条，只更新 `source` 与 `last_executed_at`，保留原 `status` / `error_message` / `duration_ms` / `affected_rows` / `returned_rows` / `exec_count`；没有匹配记录时才新增 `saved` 行，保证未执行草稿仍会保存。`metadata.ts` 的写入队列透传该选项，`router.ts` 的 `history:record` 改为 `{ overwriteRecent: true, dedupe: false }`。涉及 `src/main/storage/history-store.ts`、`src/main/storage/metadata.ts`、`src/main/ipc/router.ts`、`scripts/test-history.mjs`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§3/§6）。验证：`npm run test:history` 通过（新增覆盖最近一条、保留执行信息、多条同 SQL 只改最新、无匹配时新增 saved 的断言）；`npm run typecheck` 通过。遗留/风险：覆盖不设时间窗口，关闭的 SQL 若与很久以前的记录相同，会刷新那条旧记录的时间与来源；只有 SQL 文本完全一致才会覆盖（按选区执行时，关闭会把整个标签的 trim 后文本作为草稿保存；多语句脚本逐条记录，关闭时整段脚本不匹配单条语句，会新增一条完整脚本草稿）；未在真实 Electron 中人工点验。
 
 ## 7. 附录：旧文档合并映射
 

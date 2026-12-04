@@ -138,6 +138,11 @@ export interface HistoryOptions {
   dedupeWindowMs?: number;
   /** false 时关闭 60 秒合并，每次执行都单独记录。 */
   dedupe?: boolean;
+  /**
+   * 关闭标签等「补记」场景：不新增行，而是覆盖最近一条同连接同 SQL 的记录。
+   * 只刷新来源与时间，保留原执行的 status / 耗时 / 行数。没有匹配行时退回新增。
+   */
+  overwriteRecent?: boolean;
   retentionLimit?: number;
 }
 
@@ -169,6 +174,25 @@ export function recordHistory(db: DB, entry: HistoryEntry, options: HistoryOptio
   const dedupeWindowMs = options.dedupeWindowMs ?? 60_000;
   const retentionLimit = options.retentionLimit ?? 10_000;
   const executedAt = entry.executedAt;
+
+  // 关闭标签补记：覆盖同连接同 SQL 的最近一条，保留原执行信息。
+  if (options.overwriteRecent) {
+    const existing = db
+      .prepare(
+        `SELECT id FROM history
+         WHERE connection_id = ? AND sql_text = ?
+         ORDER BY last_executed_at DESC, id DESC LIMIT 1`,
+      )
+      .get(entry.connectionId, entry.sqlText) as { id: number } | undefined;
+    if (existing) {
+      db.prepare('UPDATE history SET source = ?, last_executed_at = ? WHERE id = ?').run(
+        entry.source,
+        executedAt,
+        existing.id,
+      );
+      return;
+    }
+  }
 
   const cutoff = new Date(new Date(executedAt).getTime() - dedupeWindowMs).toISOString();
   let recent: { id: number; exec_count: number } | undefined;

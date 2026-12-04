@@ -102,6 +102,27 @@ try {
     { timeout: 15000 },
   );
 
+  // 标签栏用方言色条区分数据库：SQLite 标签应带 tab-dialect-sqlite。
+  assert(
+    await page
+      .locator('.tab.is-active')
+      .evaluate((element) => element.classList.contains('tab-dialect-sqlite')),
+    'SQLite tab should carry tab-dialect-sqlite class',
+  );
+  assert(
+    (await page.locator('.connection-item').first().getAttribute('data-dialect')) ===
+      'sqlite',
+    'SQLite connection item should expose its dialect',
+  );
+  // 未连接的标签（启动时的初始查询）使用小灰点。
+  assert(
+    await page
+      .locator('.tab:not(.is-active) .tab-state')
+      .first()
+      .evaluate((element) => element.classList.contains('is-disconnected')),
+    'unconnected tab should use the gray disconnected dot',
+  );
+
   const treeText = await page.locator('.object-tree-body').innerText();
   assert(treeText.includes('demo_users'), 'table demo_users missing from object tree');
   assert(treeText.includes('active_users'), 'view active_users missing from object tree');
@@ -767,6 +788,15 @@ try {
     'error metadata missing SQLite error code',
   );
   assert((await statusText(page)).includes('执行失败'), 'status bar did not show failure');
+  // 查询失败只体现在结果/状态栏，标签连接点应保持绿色（已连接），不变成红点。
+  const failedTabState = await page
+    .locator('.tab.is-active .tab-state')
+    .getAttribute('class');
+  assert(
+    Boolean(failedTabState?.includes('is-connected')) &&
+      !failedTabState?.includes('is-error'),
+    `query failure should keep the tab dot green: ${failedTabState}`,
+  );
 
   await page.locator('.cm-content').fill('SELECT 1 AS a; SELECT 2 AS b;');
   await page.getByRole('button', { name: '执行', exact: true }).click();
@@ -1020,6 +1050,11 @@ try {
     (expected) => document.querySelectorAll('.tab').length === expected,
     tabCountBeforeAdd + 1,
     { timeout: 5000 },
+  );
+  // 新建查询不再预填示例 SQL，编辑器应为空白。
+  assert(
+    (await page.locator('.cm-content').innerText()).trim() === '',
+    'new query tab should start with an empty editor',
   );
   try {
     await page.waitForFunction(

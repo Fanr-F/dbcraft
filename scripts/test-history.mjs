@@ -165,6 +165,97 @@ assert(
 );
 noDedupeDb.close();
 
+// 关闭标签补记：覆盖最近一条同 SQL 记录，保留执行状态/耗时/行数。
+const closeDb = new Database(join(dir, 'close.db'));
+closeDb.exec(HISTORY_SCHEMA);
+recordHistory(
+  closeDb,
+  entry({
+    executedAt: t0.toISOString(),
+    sqlText: 'SELECT 7;',
+    durationMs: 12,
+    returnedRows: 3,
+  }),
+);
+recordHistory(
+  closeDb,
+  entry({
+    executedAt: new Date(t0.getTime() + 5_000).toISOString(),
+    sqlText: 'SELECT 7;',
+    status: 'saved',
+    durationMs: 0,
+    returnedRows: null,
+    source: 'closed-tab',
+  }),
+  { overwriteRecent: true },
+);
+let closeRows = listHistory(closeDb);
+assert(closeRows.length === 1, `closed-tab should overwrite, got ${closeRows.length} rows`);
+assert(closeRows[0].status === 'success', 'closed-tab must keep execution status');
+assert(closeRows[0].durationMs === 12, 'closed-tab must keep duration');
+assert(closeRows[0].returnedRows === 3, 'closed-tab must keep row count');
+assert(closeRows[0].source === 'closed-tab', 'closed-tab should refresh source');
+assert(
+  closeRows[0].lastExecutedAt === new Date(t0.getTime() + 5_000).toISOString(),
+  'closed-tab should refresh last_executed_at',
+);
+assert(closeRows[0].execCount === 1, 'closing a tab is not an execution');
+
+// 多条同 SQL 记录时覆盖最近一条，而不是最早一条。
+recordHistory(
+  closeDb,
+  entry({
+    executedAt: new Date(t0.getTime() + 60_000).toISOString(),
+    sqlText: 'SELECT 8;',
+    durationMs: 20,
+  }),
+  { dedupe: false },
+);
+recordHistory(
+  closeDb,
+  entry({
+    executedAt: new Date(t0.getTime() + 120_000).toISOString(),
+    sqlText: 'SELECT 8;',
+    durationMs: 40,
+    returnedRows: 9,
+  }),
+  { dedupe: false },
+);
+recordHistory(
+  closeDb,
+  entry({
+    executedAt: new Date(t0.getTime() + 180_000).toISOString(),
+    sqlText: 'SELECT 8;',
+    status: 'saved',
+    durationMs: 0,
+    source: 'closed-tab',
+  }),
+  { overwriteRecent: true },
+);
+closeRows = listHistory(closeDb, { query: 'SELECT 8;', sortBy: 'duration', sortDir: 'desc' });
+assert(closeRows.length === 2, 'closed-tab must not add a third row');
+assert(closeRows[0].durationMs === 40, 'closed-tab should overwrite the newest matching row');
+assert(closeRows[0].returnedRows === 9, 'overwritten row should keep its own execution data');
+assert(closeRows[0].status === 'success', 'newest row should keep status');
+
+// 没有同 SQL 记录时照常新增 saved。
+recordHistory(
+  closeDb,
+  entry({
+    executedAt: new Date(t0.getTime() + 240_000).toISOString(),
+    sqlText: 'SELECT 9;',
+    status: 'saved',
+    durationMs: 0,
+    returnedRows: null,
+    source: 'closed-tab',
+  }),
+  { overwriteRecent: true },
+);
+const savedRows = listHistory(closeDb, { query: 'SELECT 9;' });
+assert(savedRows.length === 1, 'unexecuted SQL should be saved as a new row');
+assert(savedRows[0].status === 'saved', 'new row should be saved');
+closeDb.close();
+
 // 按连接清空只影响该连接。
 assert(clearConnectionHistory(db, 'conn-2') === 1, 'connection clear failed');
 assert(listHistory(db, { connectionId: 'conn-2' }).length === 0, 'connection clear left rows');

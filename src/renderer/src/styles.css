@@ -458,6 +458,40 @@ button:disabled {
   background: rgba(56, 189, 248, 0.08);
 }
 
+/* 左侧连接节点按方言显示色条，快速区分 SQLite / MySQL 系 / MSSQL。 */
+.connection-item[data-dialect] {
+  box-shadow: inset 3px 0 0 var(--conn-dialect);
+  padding-left: 11px;
+}
+
+.connection-item[data-dialect='sqlite'] {
+  --conn-dialect: #38bdf8;
+}
+
+.connection-item[data-dialect='mysql'],
+.connection-item[data-dialect='percona'],
+.connection-item[data-dialect='mariadb'] {
+  --conn-dialect: #fbbf24;
+}
+
+.connection-item[data-dialect='mssql'] {
+  --conn-dialect: #c084fc;
+}
+
+[data-theme='light'] .connection-item[data-dialect='sqlite'] {
+  --conn-dialect: #0284c7;
+}
+
+[data-theme='light'] .connection-item[data-dialect='mysql'],
+[data-theme='light'] .connection-item[data-dialect='percona'],
+[data-theme='light'] .connection-item[data-dialect='mariadb'] {
+  --conn-dialect: #b45309;
+}
+
+[data-theme='light'] .connection-item[data-dialect='mssql'] {
+  --conn-dialect: #7e22ce;
+}
+
 .connection-row {
   display: flex;
   align-items: stretch;
@@ -622,24 +656,33 @@ button:disabled {
   background: var(--faint);
 }
 
+/* 数据库方言统一配色：SQLite 蓝、MySQL 系橙、MSSQL 紫（与标签栏色条一致）。 */
 .db-sqlite {
-  background: #f59e0b;
-}
-
-.db-mysql {
   background: #38bdf8;
 }
 
-.db-percona {
-  background: #a78bfa;
-}
-
+.db-mysql,
+.db-percona,
 .db-mariadb {
-  background: #f472b6;
+  background: #fbbf24;
 }
 
 .db-mssql {
-  background: #22d3ee;
+  background: #c084fc;
+}
+
+[data-theme='light'] .db-sqlite {
+  background: #0284c7;
+}
+
+[data-theme='light'] .db-mysql,
+[data-theme='light'] .db-percona,
+[data-theme='light'] .db-mariadb {
+  background: #b45309;
+}
+
+[data-theme='light'] .db-mssql {
+  background: #7e22ce;
 }
 
 .connection-state {
@@ -975,6 +1018,51 @@ button:disabled {
   background: var(--panel-soft);
   box-shadow: inset 0 2px 0 var(--accent);
   color: var(--text);
+}
+
+/* 标签栏按数据库方言配色：SQLite 蓝色、MySQL 系橙色、MSSQL 紫色。 */
+.tab-dialect-sqlite {
+  --tab-dialect: #38bdf8;
+}
+
+.tab-dialect-mysql,
+.tab-dialect-percona,
+.tab-dialect-mariadb {
+  --tab-dialect: #fbbf24;
+}
+
+.tab-dialect-mssql {
+  --tab-dialect: #c084fc;
+}
+
+[data-theme='light'] .tab-dialect-sqlite {
+  --tab-dialect: #0284c7;
+}
+
+[data-theme='light'] .tab-dialect-mysql,
+[data-theme='light'] .tab-dialect-percona,
+[data-theme='light'] .tab-dialect-mariadb {
+  --tab-dialect: #b45309;
+}
+
+[data-theme='light'] .tab-dialect-mssql {
+  --tab-dialect: #7e22ce;
+}
+
+.tab[class*='tab-dialect-']::before {
+  content: '';
+  width: 3px;
+  height: 14px;
+  flex: 0 0 3px;
+  border-radius: 999px;
+  background: var(--tab-dialect);
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+
+.tab[class*='tab-dialect-']:hover::before,
+.tab.is-active[class*='tab-dialect-']::before {
+  opacity: 1;
 }
 
 .tab-close {
@@ -3089,14 +3177,19 @@ body.is-resizing-panes {
   background: #f87171;
 }
 
-/* 连接点常驻：已连接=实心绿；未连接/连接中=空心琥珀。未保存改在关闭按钮上显示琥珀点。 */
+/* 连接点常驻：已连接=实心绿；连接中=空心琥珀；未连接=小灰点。未保存改在关闭按钮上显示琥珀点。 */
 .tab-state.is-connected {
   background: var(--ok);
 }
 
-.tab-state.is-disconnected {
+.tab-state.is-opening {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--warn);
+}
+
+.tab-state.is-disconnected {
+  background: var(--faint);
+  box-shadow: none;
 }
 
 .db-select-inline {
