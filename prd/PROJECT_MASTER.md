@@ -1353,7 +1353,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 
 - [~] 切换连接保留现有 SQL 标签，不把当前标签改绑并清空结果（B-2；代码已改，待人工真机验收）
 - [~] 标签标题显示连接 / 当前库（W-20261109-12；E2E/构建通过，待人工验收）
-- [~] 执行按钮旁数据库下拉（W-20261109-12；SQLite 隐藏；MySQL 系待真机）
+- [~] 执行按钮旁数据库下拉（W-20261109-12；SQLite 隐藏；服务器未回报当前库时回退显示连接配置的数据库，W-20261204-12；MySQL 系待真机）
 - [~] 标签右键菜单：关闭 / 关闭其他 / 关闭右侧 / 全部关闭 / 复制 / 重命名（W-20261109-12；待人工验收）
 - [~] 标签状态点：左侧连接状态（绿=已连接 / 空心琥珀=连接中 / 小灰点=未连接）、运行中（蓝）、会话失败（红）；查询失败不再把标签点染红，只有会话本身失败才显示红点（W-20261204-09/10）；未保存/未提交在关闭按钮位置显示琥珀点（W-20261109-12 / W-20261118-04；待人工验收）
 - [~] 标签按数据库方言显示左侧色条：SQLite 蓝、MySQL 系橙、MSSQL 紫，与左侧连接节点配色一致（W-20261204-08；e2e:sqlite 覆盖 SQLite 标签类名，待人工验收）
@@ -1500,6 +1500,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 | 2026-12-04 | W-20261204-09 查询失败不染红标签点 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖失败查询后活动标签点仍为 `is-connected` 而非 `is-error` |
 | 2026-12-04 | W-20261204-10 未连接标签小灰点 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖启动时未连接标签带 `is-disconnected` 类；颜色需人工查看 |
 | 2026-12-04 | W-20261204-11 关闭标签覆盖同 SQL 历史 | 单测 + typecheck 通过，人工待验收 | `test:history` 覆盖保留执行信息、覆盖最近一条、无匹配时新增；未在 Electron 中关闭标签点验 |
+| 2026-12-04 | W-20261204-12 连接后显示配置的数据库 | typecheck/build 通过，人工待验收 | 服务器未回报当前库时回退连接配置的数据库；MySQL/MSSQL 实例未回归 |
 
 ---
 
@@ -1865,6 +1866,8 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261204-10 未连接标签改为小灰点**：诉求是标签没有连接上时使用小灰点。变更：`Workspace` 标签状态点把「连接中」与「未连接」拆成 `is-opening` / `is-disconnected` 两类；`is-opening` 保持空心琥珀，`is-disconnected` 改为实心 `var(--faint)` 灰色圆点。已连接仍为绿点、运行中蓝点、会话失败红点。涉及 `src/renderer/src/components/Workspace.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`prd/PROJECT_MASTER.md`（§5.3/§5.9/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；E2E 断言启动时未连接的初始标签带 `is-disconnected` 类。遗留/风险：连接中仍显示空心琥珀点；未人工查看深色/浅色主题下的灰点对比度。
 
 - **W-20261204-11 关闭标签改为覆盖同 SQL 历史记录**：诉求是编辑并执行查询后关闭标签，同一条 SQL 会在查询历史里出现「执行成功」和「关闭保存」两条记录。原因：执行完成时主进程写一条 `status=success` 记录；关闭标签时渲染层 `rememberClosedTabSql` 经 `history:record` 再写一条 `status=saved` / `source=closed-tab`，且路由显式传 `dedupe:false`，两条永不合并。变更：`history-store.ts` 的 `HistoryOptions` 新增 `overwriteRecent`——同连接同 SQL 已存在记录时，按 `last_executed_at DESC, id DESC` 取最近一条，只更新 `source` 与 `last_executed_at`，保留原 `status` / `error_message` / `duration_ms` / `affected_rows` / `returned_rows` / `exec_count`；没有匹配记录时才新增 `saved` 行，保证未执行草稿仍会保存。`metadata.ts` 的写入队列透传该选项，`router.ts` 的 `history:record` 改为 `{ overwriteRecent: true, dedupe: false }`。涉及 `src/main/storage/history-store.ts`、`src/main/storage/metadata.ts`、`src/main/ipc/router.ts`、`scripts/test-history.mjs`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§3/§6）。验证：`npm run test:history` 通过（新增覆盖最近一条、保留执行信息、多条同 SQL 只改最新、无匹配时新增 saved 的断言）；`npm run typecheck` 通过。遗留/风险：覆盖不设时间窗口，关闭的 SQL 若与很久以前的记录相同，会刷新那条旧记录的时间与来源；只有 SQL 文本完全一致才会覆盖（按选区执行时，关闭会把整个标签的 trim 后文本作为草稿保存；多语句脚本逐条记录，关闭时整段脚本不匹配单条语句，会新增一条完整脚本草稿）；未在真实 Electron 中人工点验。
+
+- **W-20261204-12 连接后数据库下拉显示连接配置的库**：诉求是 MySQL/MSSQL 查询连接上后，执行按钮右侧的数据库下拉不再显示「（未选择数据库）」，而是显示实际连接的数据库；连接配置里选了库且会话连的就是该库时，显示该库。原因：`loadDatabases` 只认服务器 `databases()` 返回的 `current`；MySQL 连接在没有 `USE` 过时 `DATABASE()` 为空，即使连接配置里填了默认库，下拉仍落到占位项。变更：`App.loadDatabases` 在服务器未回报当前库时，按 `tabId`（含 `browse-<connectionId>`）解析所属连接，回退使用 `connection.input.database`（SQLite 除外）作为当前库并继续加载该库对象；仍没有则保持空。`Workspace` 的数据库下拉在有当前库但列表中没有同名项时补一个 `<option>`，避免 select 回落到占位项。涉及 `src/renderer/src/App.tsx`、`src/renderer/src/components/Workspace.tsx`、`prd/PROJECT_MASTER.md`（§5.3/§6）。验证：`npm run typecheck`、`npm run build` 通过；本机 MySQL Spike 目录损坏未能启动实例，未做真实 MySQL/MSSQL 连接回归。遗留/风险：连接配置未填数据库且服务器也没有当前库时（如 MySQL 新建连接未指定库），仍显示「（未选择数据库）」，这是服务器真实状态；回退值依赖驱动确实按配置库建连，若后续新增不传 `database` 的连接路径需要同步调整；未在真实 Electron 中人工点验。
 
 ## 7. 附录：旧文档合并映射
 

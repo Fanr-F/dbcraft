@@ -1035,9 +1035,11 @@ export function Workspace({
                 onChange={(event) => void onDatabaseChange(event.target.value)}
               >
                 {!currentDatabase && <option value="">（未选择数据库）</option>}
-                {databases.length === 0 && currentDatabase && (
-                  <option value={currentDatabase}>{currentDatabase}</option>
-                )}
+                {/* 服务器/连接配置给出的当前库即使不在列表里也要能显示，避免下拉回落到占位项。 */}
+                {currentDatabase &&
+                  !databases.some((database) => database.name === currentDatabase) && (
+                    <option value={currentDatabase}>{currentDatabase}</option>
+                  )}
                 {databases.map((database) => (
                   <option key={database.name} value={database.name}>
                     {database.name}

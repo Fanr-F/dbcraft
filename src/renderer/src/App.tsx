@@ -1154,8 +1154,17 @@ export default function App() {
       setDatabasesByTab((current) => ({ ...current, [tabId]: result.databases }));
       // 不把“第一个数据库”当成当前库：MySQL 会话没有 USE 过时 DATABASE() 为空，
       // 伪造当前库会让下拉框显示已选中，但服务器端仍报 1046。
-      const current =
-        result.databases.find((database) => database.current)?.name ?? '';
+      // 但连接配置里填了数据库时，会话就是用它连上的；服务器没回报当前库时用它兜底。
+      const reported = result.databases.find((database) => database.current)?.name ?? '';
+      const connectionId = tabId.startsWith('browse-')
+        ? tabId.slice('browse-'.length)
+        : tabs.find((tab) => tab.id === tabId)?.connectionId;
+      const connection = connections.find((item) => item.id === connectionId);
+      const configured =
+        connection && connection.input.type !== 'sqlite'
+          ? connection.input.database.trim()
+          : '';
+      const current = reported || configured;
       if (!current) {
         setCurrentDatabaseByTab((currentDb) => ({ ...currentDb, [tabId]: '' }));
         setSchemas((currentSchemas) => ({ ...currentSchemas, [tabId]: [] }));
