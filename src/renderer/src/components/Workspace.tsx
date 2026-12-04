@@ -11,6 +11,7 @@ import type {
 import type {
   QueryTab,
   RunState,
+  RunStatement,
   SessionRuntime,
   SessionStatus,
   TransactionRuntime,
@@ -42,6 +43,8 @@ const EDITOR_RATIO_KEY = 'dbcraft.editorRatio';
 const DEFAULT_EDITOR_RATIO = 0.38;
 /** 拖动时两侧至少保留的像素高度，避免把某一侧拖没。 */
 const MIN_PANE_HEIGHT = 120;
+/** 编辑器面板在 CSS 里的 min-height；比例下限必须按它计算，否则实际高度会被 CSS 兜底。 */
+const MIN_EDITOR_PANE_HEIGHT = 170;
 
 function readEditorRatio(): number {
   try {
@@ -55,10 +58,35 @@ function readEditorRatio(): number {
   return DEFAULT_EDITOR_RATIO;
 }
 
+/**
+ * 多语句结果的每个网格高度：按行数自适应，超过上限后由网格内部滚动，
+ * 避免几十个结果叠在一起时整页被单个大结果集撑爆。
+ */
+function scriptGridHeight(rowCount: number): number {
+  return Math.min(460, Math.max(180, rowCount * 28 + 56));
+}
+
+/** 拖动结果框时的最小/最大高度。 */
+const MIN_SCRIPT_RESULT_HEIGHT = 120;
+const MAX_SCRIPT_RESULT_HEIGHT = 1600;
+
+function clampScriptResultHeight(height: number): number {
+  return Math.max(
+    MIN_SCRIPT_RESULT_HEIGHT,
+    Math.min(MAX_SCRIPT_RESULT_HEIGHT, height),
+  );
+}
+
 /** 按容器高度把拖动位置限制在上下两侧最小高度之间。 */
 function clampEditorRatio(ratio: number, containerHeight: number): number {
   if (containerHeight <= 0) return DEFAULT_EDITOR_RATIO;
-  const minRatio = Math.min(0.8, Math.max(0.1, MIN_PANE_HEIGHT / containerHeight));
+  const minRatio = Math.min(
+    0.8,
+    Math.max(
+      0.1,
+      Math.max(MIN_PANE_HEIGHT, MIN_EDITOR_PANE_HEIGHT) / containerHeight,
+    ),
+  );
   const maxRatio = Math.max(0.2, Math.min(0.9, 1 - MIN_PANE_HEIGHT / containerHeight));
   if (minRatio >= maxRatio) return 0.5;
   return Math.min(maxRatio, Math.max(minRatio, ratio));
@@ -191,10 +219,6 @@ interface WorkspaceProps {
   onAddTab: () => void;
   onSqlChange: (value: string) => void;
   onRun: (sql?: string) => void;
-  /** 多语句执行：点击结果页签。 */
-  onSelectResult: (index: number) => void;
-  /** 多语句执行：切换到消息面板。 */
-  onShowMessages: () => void;
   onOpenSqlFile: () => void;
   onSaveSqlFile: () => void;
   onNewSqlFile: () => void;
@@ -226,6 +250,8 @@ interface WorkspaceProps {
   onExportRange: (columns: import('@shared/ipc-contract').QueryColumn[], rows: QueryCell[][]) => void;
   onCellFocus: (rowIndex: number, columnIndex: number) => void;
   onViewCell: (rowIndex: number, columnIndex: number) => void;
+  /** 多语句结果：每个网格用自己的结果集查看单元格。 */
+  onViewScriptCell: (statement: RunStatement, rowIndex: number, columnIndex: number) => void;
   onTablePageChange: (page: number) => void;
   onTablePageSizeChange: (pageSize: number) => void;
   /** 表数据页不再显示 SQL 编辑器，用这个按钮重新执行当前表查询。 */
@@ -314,8 +340,6 @@ export function Workspace({
   onAddTab,
   onSqlChange,
   onRun,
-  onSelectResult,
-  onShowMessages,
   onOpenSqlFile,
   onSaveSqlFile,
   onNewSqlFile,
@@ -342,6 +366,7 @@ export function Workspace({
   onExportRange,
   onCellFocus,
   onViewCell,
+  onViewScriptCell,
   onTablePageChange,
   onTablePageSizeChange,
   onRefreshTable,
@@ -384,14 +409,8 @@ export function Workspace({
       : '正在读取表结构…'
     : null;
   const lockedByEdits = pendingEdits > 0;
-  const scriptStatements = run.statements ?? null;
-  const activeResultIndex = run.activeResult ?? null;
-  const messagesView = scriptStatements !== null && activeResultIndex === -1;
-  const resultTabs = scriptStatements
-    ? scriptStatements
-        .map((statement, index) => ({ statement, index }))
-        .filter(({ statement }) => statement.statementType === 'select' && !statement.error)
-    : [];
+  const scriptStatements =
+    run.statements && run.statements.length > 0 ? run.statements : null;
   const scriptErrorCount =
     scriptStatements?.filter((statement) => Boolean(statement.error)).length ?? 0;
   const scriptSuccessCount = scriptStatements
@@ -413,8 +432,28 @@ export function Workspace({
   const [editorRatio, setEditorRatio] = useState(readEditorRatio);
   /** 按标签记录结果面板是否被 Ctrl+R 关闭。 */
   const [closedResults, setClosedResults] = useState<Record<string, boolean>>({});
+  /** 多语句结果：按「标签 id + 语句序号」记录拖动后的网格高度。 */
+  const [scriptResultHeights, setScriptResultHeights] = useState<Record<string, number>>(
+    {},
+  );
   const splitAreaRef = useRef<HTMLDivElement | null>(null);
   const resizingRef = useRef(false);
+  const scriptResizingRef = useRef<{
+    mode: 'top' | 'bottom';
+    /** 结果序号；第一条结果的上沿通过调整编辑器/结果分栏实现。 */
+    index: number;
+    key: string;
+    /** 拖动上沿时同时调整的上一结果键；下沿或第一条结果上沿时为 null。 */
+    prevKey: string | null;
+    startY: number;
+    startHeight: number;
+    startPrevHeight?: number;
+    /** 第一条结果上沿拖动时，起始的编辑器比例与分栏容器高度。 */
+    startRatio?: number;
+    areaHeight?: number;
+  } | null>(null);
+  /** 第一条结果上沿拖动前的分栏比例，双击复位时恢复；按标签记录。 */
+  const scriptTopBaselineRef = useRef<Record<string, number>>({});
   /** 记录上次执行的 executedAt，用于执行新查询时自动重新展开结果。 */
   const lastExecutionRef = useRef<{ tabId: string; executedAt: number | null }>({
     tabId: '',
@@ -477,11 +516,23 @@ export function Workspace({
     setClosedResults((current) =>
       current[activeTab.id] ? { ...current, [activeTab.id]: false } : current,
     );
+    // 重新执行后结果集可能变化，清掉该标签拖过的网格高度，回到按行数自适应。
+    setScriptResultHeights((current) => {
+      const prefix = `${activeTab.id}:`;
+      const keys = Object.keys(current).filter((key) => key.startsWith(prefix));
+      if (keys.length === 0) return current;
+      const next = { ...current };
+      for (const key of keys) delete next[key];
+      return next;
+    });
+    delete scriptTopBaselineRef.current[`${activeTab.id}:0`];
   }, [activeTab.id, run.executedAt]);
 
   const beginResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
+    // 用户手动调过分栏后，第一条结果上沿拖动前记住的旧比例不再有意义。
+    scriptTopBaselineRef.current = {};
     event.currentTarget.setPointerCapture(event.pointerId);
     resizingRef.current = true;
     document.body.classList.add('is-resizing-panes');
@@ -506,6 +557,172 @@ export function Workspace({
   };
 
   const resetResize = () => setEditorRatio(DEFAULT_EDITOR_RATIO);
+
+  /** 多语句结果的网格高度：用户拖动过就用记住的值，否则按行数自适应。 */
+  const scriptResultHeight = (statement: RunStatement, index: number) =>
+    scriptResultHeights[`${activeTab.id}:${index}`] ??
+    scriptGridHeight(statement.rows.length);
+
+  /** 有结果网格的语句才能拖动改高（错误/非查询块按内容高度）。 */
+  const isResizableScriptResult = (index: number) => {
+    const statement = index >= 0 ? scriptStatements?.[index] : undefined;
+    return Boolean(
+      statement &&
+        !statement.error &&
+        statement.statementType === 'select' &&
+        statement.columns.length > 0,
+    );
+  };
+
+  const beginScriptResultResize = (
+    index: number,
+    mode: 'top' | 'bottom',
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (event.button !== 0) return;
+    const statement = index >= 0 ? scriptStatements?.[index] : undefined;
+    if (!statement) return;
+    const prevStatement =
+      mode === 'top' && index > 0 ? scriptStatements?.[index - 1] : undefined;
+    if (
+      mode === 'top' &&
+      index > 0 &&
+      (!prevStatement || !isResizableScriptResult(index - 1))
+    ) {
+      return;
+    }
+    let startRatio: number | undefined;
+    let areaHeight: number | undefined;
+    if (mode === 'top' && index === 0) {
+      // 第一条结果上方没有其他结果：上沿向上拖动时压缩编辑器、放大结果区，
+      // 下方的结果区内容整体上移，因此这条边界也能跟随鼠标。
+      areaHeight = splitAreaRef.current?.getBoundingClientRect().height ?? 0;
+      if (areaHeight <= 0) return;
+      startRatio = editorRatio;
+      const baselineKey = `${activeTab.id}:0`;
+      if (!(baselineKey in scriptTopBaselineRef.current)) {
+        scriptTopBaselineRef.current[baselineKey] = editorRatio;
+      }
+    }
+    event.preventDefault();
+    scriptResizingRef.current = {
+      mode,
+      index,
+      key: `${activeTab.id}:${index}`,
+      prevKey:
+        mode === 'top' && index > 0 ? `${activeTab.id}:${index - 1}` : null,
+      startY: event.clientY,
+      startHeight: scriptResultHeight(statement, index),
+      startPrevHeight:
+        mode === 'top' && prevStatement
+          ? scriptResultHeight(prevStatement, index - 1)
+          : undefined,
+      startRatio,
+      areaHeight,
+    };
+    document.body.classList.add('is-resizing-rows');
+  };
+
+  // 拖动结果框手柄：用 window 级指针监听，不依赖 pointer capture。
+  // 网格内部/卡片重渲染都不会中断拖动；未按下手柄时这两个监听不做任何事。
+  useEffect(() => {
+    const onMove = (event: PointerEvent) => {
+      const drag = scriptResizingRef.current;
+      if (!drag) return;
+      const delta = event.clientY - drag.startY;
+      let height: number;
+      let prevHeight: number | undefined;
+      if (drag.mode === 'top' && drag.index === 0) {
+        const area = drag.areaHeight ?? 0;
+        if (area <= 0 || drag.startRatio === undefined) return;
+        // 上沿向上拖（d > 0）= 结果变高、编辑器比例变小；两条边界都做钳制。
+        const minRatio = clampEditorRatio(0, area);
+        const maxRatio = clampEditorRatio(1, area);
+        const minD = Math.max(
+          MIN_SCRIPT_RESULT_HEIGHT - drag.startHeight,
+          (drag.startRatio - maxRatio) * area,
+        );
+        const maxD = Math.min(
+          MAX_SCRIPT_RESULT_HEIGHT - drag.startHeight,
+          (drag.startRatio - minRatio) * area,
+        );
+        if (minD > maxD) return;
+        const d = Math.max(minD, Math.min(maxD, drag.startY - event.clientY));
+        height = clampScriptResultHeight(drag.startHeight + d);
+        const ratio = clampEditorRatio(drag.startRatio - d / area, area);
+        setEditorRatio(ratio);
+        setScriptResultHeights((current) =>
+          current[drag.key] === height ? current : { ...current, [drag.key]: height },
+        );
+        return;
+      }
+      if (
+        drag.mode === 'top' &&
+        drag.prevKey !== null &&
+        drag.startPrevHeight !== undefined
+      ) {
+        // 拖动上沿：鼠标上移（delta < 0）时当前结果变高、上方结果变矮，
+        // 两者高度互补，当前结果的下沿保持不动。
+        height = clampScriptResultHeight(drag.startHeight - delta);
+        let applied = drag.startHeight - height;
+        prevHeight = clampScriptResultHeight(drag.startPrevHeight + applied);
+        applied = prevHeight - drag.startPrevHeight;
+        height = clampScriptResultHeight(drag.startHeight - applied);
+      } else {
+        height = clampScriptResultHeight(drag.startHeight + delta);
+      }
+      setScriptResultHeights((current) => {
+        if (
+          current[drag.key] === height &&
+          (drag.prevKey === null || current[drag.prevKey] === prevHeight)
+        ) {
+          return current;
+        }
+        const next = { ...current };
+        next[drag.key] = height;
+        if (drag.prevKey !== null && prevHeight !== undefined) {
+          next[drag.prevKey] = prevHeight;
+        }
+        return next;
+      });
+    };
+    const onEnd = () => {
+      if (!scriptResizingRef.current) return;
+      scriptResizingRef.current = null;
+      document.body.classList.remove('is-resizing-rows');
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      document.body.classList.remove('is-resizing-rows');
+    };
+  }, []);
+
+  /** 双击恢复这些结果集按行数计算的自适应高度。 */
+  const resetScriptResultHeights = (...indexes: number[]) => {
+    setScriptResultHeights((current) => {
+      const keys = indexes.map((index) => `${activeTab.id}:${index}`);
+      if (!keys.some((key) => key in current)) return current;
+      const next = { ...current };
+      for (const key of keys) delete next[key];
+      return next;
+    });
+  };
+
+  /** 双击上沿：恢复当前/上方结果的高度；第一条结果同时恢复拖动前的分栏比例。 */
+  const resetScriptResultTop = (index: number) => {
+    resetScriptResultHeights(...(index > 0 ? [index, index - 1] : [index]));
+    if (index !== 0) return;
+    const baselineKey = `${activeTab.id}:0`;
+    const baseline = scriptTopBaselineRef.current[baselineKey];
+    if (baseline === undefined) return;
+    delete scriptTopBaselineRef.current[baselineKey];
+    setEditorRatio(baseline);
+  };
 
   const addFilter = () => {
     if (!filterDraft.column) return;
@@ -1000,36 +1217,6 @@ export function Workspace({
           )}
         </div>
 
-        {scriptStatements && scriptStatements.length > 0 && (
-          <div className="result-tabs" role="tablist" aria-label="结果集">
-            {resultTabs.map(({ statement, index }) => (
-              <button
-                key={`result-${index}`}
-                type="button"
-                role="tab"
-                aria-selected={activeResultIndex === index}
-                className={`result-tab ${activeResultIndex === index ? 'is-active' : ''}`}
-                onClick={() => onSelectResult(index)}
-              >
-                结果 {index + 1}
-                <span className="result-tab-meta">{statement.rowCount} 行</span>
-              </button>
-            ))}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={messagesView}
-              className={`result-tab ${messagesView ? 'is-active' : ''}`}
-              onClick={onShowMessages}
-            >
-              消息
-              {scriptErrorCount > 0 && (
-                <span className="result-tab-error">{scriptErrorCount}</span>
-              )}
-            </button>
-          </div>
-        )}
-
         {activeTab.table && (
           <div className="table-pager" data-table-sql={activeTab.sql}>
             <span className="pane-hint">表 {activeTab.table.name}</span>
@@ -1415,10 +1602,14 @@ export function Workspace({
           </div>
         )}
 
-        {messagesView && scriptStatements ? (
-          <div className="result-messages" role="list" aria-label="执行消息">
+        {scriptStatements ? (
+          <div className="script-results" role="region" aria-label="执行结果">
             {scriptStatements.map((statement, index) => {
               const failed = Boolean(statement.error);
+              const resizable =
+                !failed &&
+                statement.statementType === 'select' &&
+                statement.columns.length > 0;
               const status = statement.timedOut
                 ? '超时'
                 : statement.canceled
@@ -1438,23 +1629,37 @@ export function Workspace({
                     ? `${statement.rowCount} 行 · ${statement.elapsedMs} ms`
                     : `${statement.elapsedMs} ms`;
               return (
-                <div
-                  key={`message-${index}`}
-                  role="listitem"
-                  className={`result-message ${
-                    failed ? 'is-error' : statement.timedOut || statement.canceled ? 'is-warn' : ''
-                  }`}
+                <section
+                  key={`script-result-${index}`}
+                  className={`script-result ${failed ? 'is-error' : ''}`}
                 >
-                  <div className="result-message-head">
-                    <span className="result-message-index">#{index + 1}</span>
+                  {resizable && (index === 0 || isResizableScriptResult(index - 1)) && (
+                    <div
+                      className="script-result-resizer is-top"
+                      role="separator"
+                      aria-orientation="horizontal"
+                      aria-label={`调整结果 ${index + 1} 的上沿`}
+                      title={
+                        index === 0
+                          ? '拖动调整上沿：向上拖动会压缩上方编辑器并让本结果长高；双击恢复自适应'
+                          : '拖动调整上沿：本结果向下/向上伸缩，上方结果相应变矮/变高；双击恢复自适应'
+                      }
+                      onPointerDown={(event) =>
+                        beginScriptResultResize(index, 'top', event)
+                      }
+                      onDoubleClick={() => resetScriptResultTop(index)}
+                    />
+                  )}
+                  <div className="script-result-head">
+                    <span className="script-result-index">结果 {index + 1}</span>
                     <span className={`badge ${tone}`}>{status}</span>
-                    <span className="result-message-meta">{meta}</span>
+                    <span className="script-result-meta">{meta}</span>
+                    <code className="script-result-sql" title={statement.sql}>
+                      {statement.sql.replace(/\s+/g, ' ').trim().slice(0, 180)}
+                    </code>
                   </div>
-                  <code className="result-message-sql">
-                    {statement.sql.replace(/\s+/g, ' ').slice(0, 180)}
-                  </code>
-                  {statement.error && (
-                    <div className="result-message-error">
+                  {failed && (
+                    <div className="result-error script-result-error" role="alert">
                       <span>{statement.error}</span>
                       {statement.errorMeta && (
                         <span className="result-error-meta">{statement.errorMeta}</span>
@@ -1466,7 +1671,32 @@ export function Workspace({
                       )}
                     </div>
                   )}
-                </div>
+                  {resizable && (
+                    <>
+                      <ResultGrid
+                        columns={statement.columns}
+                        rows={statement.rows}
+                        height={scriptResultHeight(statement, index)}
+                        theme={theme}
+                        onExportRange={onExportRange}
+                        onViewCell={(rowIndex, columnIndex) =>
+                          onViewScriptCell(statement, rowIndex, columnIndex)
+                        }
+                      />
+                      <div
+                        className="script-result-resizer"
+                        role="separator"
+                        aria-orientation="horizontal"
+                        aria-label={`调整结果 ${index + 1} 的高度`}
+                        title="拖动调整结果高度；双击恢复自适应"
+                        onPointerDown={(event) =>
+                          beginScriptResultResize(index, 'bottom', event)
+                        }
+                        onDoubleClick={() => resetScriptResultHeights(index)}
+                      />
+                    </>
+                  )}
+                </section>
               );
             })}
             {run.scriptTotal !== undefined &&
@@ -1477,8 +1707,7 @@ export function Workspace({
                 </div>
               )}
           </div>
-        ) : !scriptStatements &&
-          !run.error &&
+        ) : !run.error &&
           run.executedAt !== null &&
           run.statementType === 'change' &&
           run.columns.length === 0 ? (

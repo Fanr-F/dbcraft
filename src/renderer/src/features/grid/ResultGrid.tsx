@@ -40,6 +40,11 @@ interface ResultGridProps {
   onViewCell?: (rowIndex: number, columnIndex: number) => void;
   /** 表数据页的布局记忆键；为空时不做持久化（普通查询结果）。 */
   layoutKey?: string;
+  /**
+   * 固定网格高度（像素）。多语句结果纵向堆叠时每个网格单独限高，
+   * 超出后由网格内部滚动；不传时沿用 `.grid-host { flex: 1 }` 填满结果面板。
+   */
+  height?: number;
   /** Excel / TSV 粘贴：行号 + 每个矩阵列对应的实际列下标。 */
   onPasteCells?: (paste: GridPastePayload) => void;
   /** 按 `${rowIndex}:${columnIndex}` 索引的粘贴校验错误，用于把单元格标红。 */
@@ -168,6 +173,7 @@ export function ResultGrid({
   onExportRange,
   onViewCell,
   layoutKey,
+  height,
   onPasteCells,
   invalidCells,
 }: ResultGridProps) {
@@ -203,9 +209,54 @@ export function ResultGrid({
   } | null>(null);
   const selectedRangeRef = useRef(selectedRange);
   selectedRangeRef.current = selectedRange;
+  /** 全选时忽略 RevoGrid 按单个视口回传的 setrange，避免覆盖整表逻辑选区。 */
+  const selectingAllRef = useRef(false);
   const [copyNotice, setCopyNotice] = useState<string | null>(null);
   /** 当前按下的是右键：RevoGrid 的右键 mousedown 会把选区收缩成单元格，需要保留原选区。 */
   const rightClickRef = useRef(false);
+  /** 点击左上角行号表头空白角落 = 全选整表（Excel 习惯）。 */
+  const selectAllCells = useCallback(() => {
+    const element = gridRef.current;
+    if (!element || rows.length === 0 || visibleIndexes.length === 0) return;
+    const api = element as unknown as {
+      setCellsFocus?: (
+        start: { x: number; y: number },
+        end: { x: number; y: number },
+        colType?: string,
+      ) => Promise<void>;
+    };
+    const lastRow = rows.length - 1;
+    const calls: Array<Promise<void> | undefined> = [];
+    selectingAllRef.current = true;
+    // 固定列是独立视口，需要分别设置选区，否则只会选中其中一侧。
+    if (pinnedVisibleCount > 0) {
+      calls.push(
+        api.setCellsFocus?.(
+          { x: 0, y: 0 },
+          { x: pinnedVisibleCount - 1, y: lastRow },
+          'colPinStart',
+        ),
+      );
+    }
+    const mainCount = visibleIndexes.length - pinnedVisibleCount;
+    if (mainCount > 0) {
+      calls.push(
+        api.setCellsFocus?.({ x: 0, y: 0 }, { x: mainCount - 1, y: lastRow }, 'rgCol'),
+      );
+    }
+    // setrange 只带单个视口的坐标；等各视口设置完成后再同步整表的逻辑选区，
+    // 供右键复制/导出使用。忽略期间单个视口回传的 setrange。
+    const first = visibleIndexes[0]!;
+    const last = visibleIndexes[visibleIndexes.length - 1]!;
+    void Promise.allSettled(calls).then(() => {
+      setSelectedRange({ x: first, y: 0, x1: last, y1: lastRow });
+      onRowRangeChange?.(0, lastRow);
+      window.setTimeout(() => {
+        selectingAllRef.current = false;
+      }, 0);
+    });
+  }, [rows.length, visibleIndexes, pinnedVisibleCount, onRowRangeChange]);
+
   /** 点击列头选中整列（普通查询结果；表数据页列头仍用于排序）。 */
   const selectColumn = useCallback(
     (columnIndex: number) => {
@@ -352,6 +403,15 @@ export function ResultGrid({
     const onPointerUp = () => {
       rightClickRef.current = false;
     };
+    // 左上角行号表头（第一行上方、第一列左侧的空白单元格）：点击整表全选，
+    // 与 Excel 的习惯一致；只响应这一个表头单元格，不影响行号单元格和列头。
+    const onCornerClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest?.('.rowHeaders .rgHeaderCell')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      selectAllCells();
+    };
     // 右键只用于打开菜单：拦掉网格自己的 mousedown，避免把它当成一次选区，
     // 把拖选/整列高亮收缩成单个单元格。目标单元格由 contextmenu 落点计算。
     const onMouseDown = (event: MouseEvent) => {
@@ -360,17 +420,19 @@ export function ResultGrid({
     element.addEventListener('pointerdown', clear, true);
     element.addEventListener('pointerdown', onPointerDown, true);
     element.addEventListener('mousedown', onMouseDown, true);
+    element.addEventListener('click', onCornerClick, true);
     element.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('pointerup', onPointerUp, true);
     return () => {
       element.removeEventListener('pointerdown', clear, true);
       element.removeEventListener('pointerdown', onPointerDown, true);
       element.removeEventListener('mousedown', onMouseDown, true);
+      element.removeEventListener('click', onCornerClick, true);
       element.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('pointerup', onPointerUp, true);
     };
     // 空结果时组件只渲染占位、没有 revo-grid；等列出现后要重新绑定。
-  }, [columns]);
+  }, [columns, selectAllCells]);
 
   // 表数据页的粘贴统一在 workspace 捕获阶段处理。RevoGrid 的 clipboard 组件只在
   // overlay 挂载时存在（空表、翻页/排序后没有内部焦点时会卸载），不能依赖它；
@@ -834,6 +896,9 @@ export function ResultGrid({
     if (!element) return;
 
     const handler = (event: Event) => {
+      // 全选期间 RevoGrid 会按固定列/主区分别回传 setrange，
+      // 这里跳过，避免把整表逻辑选区覆盖成单个视口。
+      if (selectingAllRef.current) return;
       const target = event.target as HTMLElement | null;
       const viewport = target?.closest?.('revogr-viewport-scroll');
       const colType = viewport
@@ -948,9 +1013,13 @@ export function ResultGrid({
     return () => element.removeEventListener('aftercolumnresize', handler);
   }, [layoutKey, layout, columns]);
 
+  // 多语句结果的网格各自限高，避免多个结果互相挤压；普通查询/表数据页仍填满面板。
+  const hostStyle =
+    height !== undefined ? { height, flex: '0 0 auto' as const } : undefined;
+
   if (columns.length === 0) {
     return (
-      <div className="grid-host">
+      <div className="grid-host" style={hostStyle}>
         <div className="grid-empty">
           <Icon name="table" size={26} />
           <strong>还没有结果</strong>
@@ -961,7 +1030,7 @@ export function ResultGrid({
   }
 
   return (
-    <div className="grid-host">
+    <div className="grid-host" style={hostStyle}>
       {copyNotice && <div className="grid-copy-toast">{copyNotice}</div>}
       {cellMenu && (
         <ContextMenu

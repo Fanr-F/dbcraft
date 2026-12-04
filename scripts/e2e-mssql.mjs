@@ -160,46 +160,42 @@ try {
   );
   assert((await statusText(page)).includes('2 行'), 'status bar should show 2 rows');
 
-  // MSSQL GO：两条语句应生成两个结果页签，GO 不进入消息面板。
+  // MSSQL GO：两条批次按语句顺序纵向堆叠为两张网格，GO 不进入结果。
   await page.locator('.cm-content').fill('SELECT 1 AS a\nGO\nSELECT 2 AS b');
   await page.getByRole('button', { name: '执行', exact: true }).click();
-  await page.waitForSelector('.result-tabs', { timeout: 15000 });
+  await page.waitForSelector('.script-results', { timeout: 15000 });
   await page.waitForFunction(
-    () => document.querySelectorAll('.result-tab').length >= 3,
-    null,
-    { timeout: 5000 },
-  );
-  await page.locator('.result-tab', { hasText: '结果 2' }).click();
-  await page.waitForFunction(
-    () => document.querySelector('revo-grid')?.textContent?.includes('2') ?? false,
+    () => {
+      const grids = Array.from(
+        document.querySelectorAll('.script-result revo-grid'),
+        (element) => element.textContent ?? '',
+      );
+      return grids.length >= 2 && grids[0].includes('1') && grids[1].includes('2');
+    },
     null,
     { timeout: 15000 },
   );
-  await page.locator('.result-tab', { hasText: '消息' }).click();
-  await page.waitForSelector('.result-messages', { timeout: 5000 });
-  const messages = await page.locator('.result-messages').innerText();
-  assert(messages.includes('SELECT 1 AS a'), 'message panel missing first GO batch');
-  assert(messages.includes('SELECT 2 AS b'), 'message panel missing second GO batch');
-  assert(!/\bGO\b/.test(messages), 'GO should not be sent as SQL');
+  const goText = await page.locator('.script-results').innerText();
+  assert(goText.includes('SELECT 1 AS a'), 'script results missing first GO batch');
+  assert(goText.includes('SELECT 2 AS b'), 'script results missing second GO batch');
+  assert(!/\bGO\b/.test(goText), 'GO should not be sent as SQL');
 
-  // MSSQL GO n：整个批次重复执行。
+  // MSSQL GO n：整个批次重复执行，结果网格按批次顺序堆叠。
   await page.locator('.cm-content').fill('SELECT 1 AS a\nGO 2\nSELECT 2 AS b');
   await page.getByRole('button', { name: '执行', exact: true }).click();
-  await page.waitForSelector('.result-tabs', { timeout: 15000 });
   await page.waitForFunction(
-    () => document.querySelectorAll('.result-tab').length >= 4,
-    null,
-    { timeout: 10000 },
-  );
-  await page.locator('.result-tab', { hasText: '结果 3' }).click();
-  await page.waitForFunction(
-    () => document.querySelector('revo-grid')?.textContent?.includes('2') ?? false,
-    null,
-    { timeout: 15000 },
-  );
-  await page.locator('.result-tab', { hasText: '结果 1' }).click();
-  await page.waitForFunction(
-    () => document.querySelector('revo-grid')?.textContent?.includes('1') ?? false,
+    () => {
+      const grids = Array.from(
+        document.querySelectorAll('.script-result revo-grid'),
+        (element) => element.textContent ?? '',
+      );
+      return (
+        grids.length >= 3 &&
+        grids[0].includes('1') &&
+        grids[1].includes('1') &&
+        grids[2].includes('2')
+      );
+    },
     null,
     { timeout: 15000 },
   );

@@ -252,7 +252,7 @@ const EMPTY_RUN: RunState = {
   errorHint: null,
 };
 
-/** 把主进程的脚本语句结果转成结果页签/消息面板共用的视图模型。 */
+/** 把主进程的脚本语句结果转成多结果堆叠/单结果视图共用的视图模型。 */
 function toRunStatement(statement: QueryScriptStatement): RunStatement {
   if (statement.ok && statement.result) {
     return {
@@ -1836,7 +1836,6 @@ export default function App() {
               errorHint: explainQueryError(response.error),
               statements: undefined,
               scriptTotal: undefined,
-              activeResult: undefined,
             },
           }));
           if (response.error.connectionClosed) {
@@ -1853,9 +1852,9 @@ export default function App() {
         const firstSelect = outcomes.findIndex(
           (outcome) => outcome.statementType === 'select' && !outcome.error,
         );
-        const hasError = outcomes.some((outcome) => outcome.error);
-        const activeResult = hasError || firstSelect < 0 ? -1 : firstSelect;
-        const activeOutcome = activeResult >= 0 ? outcomes[activeResult] : null;
+        // 多语句结果改为按语句顺序纵向堆叠，不再用结果页签选择单条；
+        // 顶层字段只保留第一条可用的 SELECT 供状态栏等旧入口读取。
+        const activeOutcome = firstSelect >= 0 ? outcomes[firstSelect] : null;
         const firstFailure = response.result.statements.find((statement) => !statement.ok);
 
         setRuns((current) => ({
@@ -1868,7 +1867,6 @@ export default function App() {
             errorHint: firstFailure?.error ? explainQueryError(firstFailure.error) : null,
             statements: outcomes,
             scriptTotal: response.result.total,
-            activeResult,
           },
         }));
         clearEditHistory(tab.id);
@@ -1950,7 +1948,6 @@ export default function App() {
               errorHint: null,
               statements: outcomes,
               scriptTotal: outcomes.length,
-              activeResult: firstSelect >= 0 ? firstSelect : -1,
             },
           }));
           clearEditHistory(tab.id);
@@ -1967,7 +1964,6 @@ export default function App() {
             errorHint: null,
             statements: undefined,
             scriptTotal: undefined,
-            activeResult: undefined,
           },
         }));
         if (isDdlSql(executableSql)) {
@@ -2010,7 +2006,6 @@ export default function App() {
             errorHint: explainQueryError(response.error),
             statements: undefined,
             scriptTotal: undefined,
-            activeResult: undefined,
           },
         }));
         if (response.error.connectionClosed) {
@@ -2034,7 +2029,6 @@ export default function App() {
           errorHint: explainErrorText(message),
           statements: undefined,
           scriptTotal: undefined,
-          activeResult: undefined,
         },
       }));
       showNotice('error', message);
@@ -2148,34 +2142,6 @@ export default function App() {
   };
 
   const cancelQuery = () => cancelQueryForTab(activeTab.id);
-
-  /** 多语句执行：切换结果页签时把该条结果提升为当前 run 视图。 */
-  const selectRunResult = (tabId: string, index: number) => {
-    setRuns((current) => {
-      const run = current[tabId];
-      if (!run?.statements) return current;
-      const statement = run.statements[index];
-      if (!statement) return current;
-      return {
-        ...current,
-        [tabId]: {
-          ...run,
-          ...statement,
-          statements: run.statements,
-          activeResult: index,
-        },
-      };
-    });
-  };
-
-  /** 多语句执行：切换到消息面板。 */
-  const showRunMessages = (tabId: string) => {
-    setRuns((current) => {
-      const run = current[tabId];
-      if (!run?.statements) return current;
-      return { ...current, [tabId]: { ...run, activeResult: -1 } };
-    });
-  };
 
   const beginTransaction = () => {
     if (!activeConnection) return;
@@ -4556,6 +4522,25 @@ export default function App() {
     });
   };
 
+  /**
+   * 多语句结果是纵向堆叠的多个网格，每个网格有自己的 columns/rows，
+   * 「查看单元格」不能再去读顶层 run（那里只保留第一条 SELECT）。
+   */
+  const viewScriptCell = (
+    statement: RunStatement,
+    rowIndex: number,
+    columnIndex: number,
+  ) => {
+    const column = statement.columns[columnIndex];
+    const row = statement.rows[rowIndex];
+    if (!column || !row) return;
+    setCellViewer({
+      column,
+      value: row[columnIndex] ?? null,
+      rowIndex,
+    });
+  };
+
   const saveExportXlsx = async (
     columns: QueryColumn[],
     rows: QueryCell[][],
@@ -4901,8 +4886,6 @@ export default function App() {
           tabStatuses={tabStatuses}
           run={activeRun}
           running={running}
-          onSelectResult={(index) => selectRunResult(activeTab.id, index)}
-          onShowMessages={() => showRunMessages(activeTab.id)}
           connectionType={activeConnection?.input.type ?? null}
           snippets={settings.snippets}
           sessionRuntime={activeRuntime}
@@ -4997,6 +4980,7 @@ export default function App() {
             }))
           }
           onViewCell={viewCell}
+          onViewScriptCell={viewScriptCell}
           onTablePageChange={(page) => void changeTablePage(page)}
           onTablePageSizeChange={(size) => void changeTablePageSize(size)}
           onRefreshTable={() =>

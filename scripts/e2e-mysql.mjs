@@ -110,26 +110,30 @@ try {
   );
   assert((await statusText(page)).includes('2 行'), 'status bar should show 2 rows');
 
-  // 多语句：结果页签 + 消息面板。
+  // 多语句：结果按语句顺序纵向堆叠，每条 SELECT 一张网格。
   await page.locator('.cm-content').fill('SELECT 1 AS a; SELECT 2 AS b;');
   await page.getByRole('button', { name: '执行', exact: true }).click();
-  await page.waitForSelector('.result-tabs', { timeout: 15000 });
+  await page.waitForSelector('.script-results', { timeout: 15000 });
   await page.waitForFunction(
-    () => document.querySelectorAll('.result-tab').length >= 3,
-    null,
-    { timeout: 5000 },
-  );
-  await page.locator('.result-tab', { hasText: '结果 2' }).click();
-  await page.waitForFunction(
-    () => document.querySelector('revo-grid')?.textContent?.includes('2') ?? false,
+    () => {
+      const grids = Array.from(
+        document.querySelectorAll('.script-result revo-grid'),
+        (element) => element.textContent ?? '',
+      );
+      return (
+        document.querySelectorAll('.script-result').length >= 2 &&
+        grids.length >= 2 &&
+        grids.some((text) => text.includes('1')) &&
+        grids.some((text) => text.includes('2'))
+      );
+    },
     null,
     { timeout: 15000 },
   );
-  await page.locator('.result-tab', { hasText: '消息' }).click();
-  await page.waitForSelector('.result-messages', { timeout: 5000 });
-  const messages = await page.locator('.result-messages').innerText();
-  assert(messages.includes('SELECT 1 AS a;'), 'message panel missing first statement');
-  assert(messages.includes('SELECT 2 AS b;'), 'message panel missing second statement');
+  const multiText = await page.locator('.script-results').innerText();
+  assert(multiText.includes('SELECT 1 AS a;'), 'script results missing first statement');
+  assert(multiText.includes('SELECT 2 AS b;'), 'script results missing second statement');
+  assert(multiText.includes('结果 1') && multiText.includes('结果 2'), 'script result order missing');
 
   await page.screenshot({ path: screenshotPath });
   console.log('[e2e:mysql] passed');

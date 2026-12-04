@@ -150,6 +150,23 @@ try {
   );
   assert((await page.locator('revo-grid').innerText()).includes('User 1'), 'result grid missing User 1');
 
+  // 左上角行号表头（第一行上方、第一列左侧）点击 = 全选整表。
+  const gridBox = await page.locator('revo-grid').boundingBox();
+  assert(gridBox, 'result grid bounding box missing');
+  await page.mouse.click(gridBox.x + 12, gridBox.y + 12);
+  await page.waitForTimeout(300);
+  const cornerRange = await page.evaluate(() =>
+    document.querySelector('revo-grid').getSelectedRange(),
+  );
+  assert(
+    cornerRange &&
+      cornerRange.x === 0 &&
+      cornerRange.y === 0 &&
+      cornerRange.x1 === 6 &&
+      cornerRange.y1 === 99,
+    `corner click should select all: ${JSON.stringify(cornerRange)}`,
+  );
+
   // 编辑器与结果之间的分隔条：拖动改变高度，双击恢复默认。
   const editorBoxBefore = await page.locator('.editor-pane').boundingBox();
   const splitterBox = await page.locator('.pane-splitter').boundingBox();
@@ -238,6 +255,8 @@ try {
   };
   await selectFirstThreeColumns();
   await ensureRangeSelected();
+  // 等 ResultGrid 把 setrange 事件同步到 React 选区，否则右键可能读到拖选中的旧范围。
+  await page.waitForTimeout(150);
   await resultCell(2).click({ button: 'right' });
   // 右键只打开菜单，不应把已有选区收缩成单个单元格。
   const keptRange = await page.evaluate(() =>
@@ -751,51 +770,169 @@ try {
 
   await page.locator('.cm-content').fill('SELECT 1 AS a; SELECT 2 AS b;');
   await page.getByRole('button', { name: '执行', exact: true }).click();
-  await page.waitForSelector('.result-tabs', { timeout: 15000 });
+  await page.waitForSelector('.script-results', { timeout: 15000 });
   await page.waitForFunction(
-    () => document.querySelectorAll('.result-tab').length >= 3,
-    null,
-    { timeout: 5000 },
-  );
-  assert(
-    (await page.locator('.result-tabs').innerText()).includes('结果 1') &&
-      (await page.locator('.result-tabs').innerText()).includes('结果 2'),
-    'multi-statement result tabs missing',
-  );
-  await page.waitForFunction(
-    () => document.querySelector('revo-grid')?.textContent?.includes('1') ?? false,
-    null,
-    { timeout: 15000 },
-  );
-  await page.locator('.result-tab', { hasText: '结果 2' }).click();
-  await page.waitForFunction(
-    () => document.querySelector('revo-grid')?.textContent?.includes('2') ?? false,
+    () => {
+      const grids = Array.from(
+        document.querySelectorAll('.script-result revo-grid'),
+        (element) => element.textContent ?? '',
+      );
+      return (
+        document.querySelectorAll('.script-result').length >= 2 &&
+        grids.length >= 2 &&
+        grids.some((text) => text.includes('1')) &&
+        grids.some((text) => text.includes('2'))
+      );
+    },
     null,
     { timeout: 15000 },
   );
-  await page.locator('.result-tab', { hasText: '消息' }).click();
-  await page.waitForSelector('.result-messages', { timeout: 5000 });
+  const multiText = await page.locator('.script-results').innerText();
   assert(
-    (await page.locator('.result-messages').innerText()).includes('SELECT 1 AS a;'),
-    'message panel missing statement text',
+    multiText.includes('结果 1') &&
+      multiText.includes('结果 2') &&
+      multiText.includes('SELECT 1 AS a') &&
+      multiText.includes('SELECT 2 AS b'),
+    'multi-statement results should stack in statement order',
   );
 
-  // 多语句遇错停止：第一条结果保留，失败原因进入消息面板，后续语句不执行。
+  // 每个结果框的底部手柄可拖动改变高度，双击恢复按行数计算的自适应高度。
+  const readFirstGridHeight = () =>
+    page.evaluate(
+      () =>
+        document.querySelector('.script-result .grid-host')?.getBoundingClientRect()
+          .height ?? 0,
+    );
+  const defaultGridHeight = await readFirstGridHeight();
+  const resizerBox = await page
+    .locator('.script-result-resizer:not(.is-top)')
+    .first()
+    .boundingBox();
+  assert(resizerBox, 'script result resizer missing');
+  const resizerCenter = {
+    x: resizerBox.x + resizerBox.width / 2,
+    y: resizerBox.y + resizerBox.height / 2,
+  };
+  await page.mouse.move(resizerCenter.x, resizerCenter.y);
+  await page.mouse.down();
+  await page.mouse.move(resizerCenter.x, resizerCenter.y + 80, { steps: 8 });
+  await page.mouse.up();
+  const grownGridHeight = await readFirstGridHeight();
+  assert(
+    grownGridHeight > defaultGridHeight + 40,
+    `dragging resizer should grow grid: ${defaultGridHeight} -> ${grownGridHeight}`,
+  );
+  await page.locator('.script-result-resizer:not(.is-top)').first().dblclick();
+  const resetGridHeight = await readFirstGridHeight();
+  assert(
+    Math.abs(resetGridHeight - defaultGridHeight) < 2,
+    `double click should reset grid height: ${defaultGridHeight} -> ${resetGridHeight}`,
+  );
+
+  // 上沿：拖动第二个结果的上沿向上，第二个结果变高、第一个结果变矮。
+  const readScriptGridHeights = () =>
+    page.evaluate(() =>
+      Array.from(document.querySelectorAll('.script-result .grid-host'), (element) =>
+        element.getBoundingClientRect().height,
+      ),
+    );
+  const heightsBeforeTopDrag = await readScriptGridHeights();
+  const topResizerBox = await page
+    .locator('.script-result-resizer.is-top')
+    .nth(1)
+    .boundingBox();
+  assert(topResizerBox, 'script result top resizer missing');
+  const topResizerCenter = {
+    x: topResizerBox.x + topResizerBox.width / 2,
+    y: topResizerBox.y + topResizerBox.height / 2,
+  };
+  await page.mouse.move(topResizerCenter.x, topResizerCenter.y);
+  await page.mouse.down();
+  await page.mouse.move(topResizerCenter.x, topResizerCenter.y - 80, { steps: 8 });
+  await page.mouse.up();
+  const heightsAfterTopDrag = await readScriptGridHeights();
+  assert(
+    heightsAfterTopDrag[1] > heightsBeforeTopDrag[1] + 40 &&
+      heightsAfterTopDrag[0] < heightsBeforeTopDrag[0] - 40,
+    `dragging top edge should grow current and shrink previous: ${JSON.stringify(
+      heightsBeforeTopDrag,
+    )} -> ${JSON.stringify(heightsAfterTopDrag)}`,
+  );
+  await page.locator('.script-result-resizer.is-top').nth(1).dblclick();
+  const heightsAfterTopReset = await readScriptGridHeights();
+  assert(
+    Math.abs(heightsAfterTopReset[0] - heightsBeforeTopDrag[0]) < 2 &&
+      Math.abs(heightsAfterTopReset[1] - heightsBeforeTopDrag[1]) < 2,
+    `double click top edge should reset both grids: ${JSON.stringify(
+      heightsAfterTopReset,
+    )}`,
+  );
+
+  // 第一条结果的上沿：向上拖动压缩上方编辑器、第一条结果长高，卡片下沿不动。
+  const firstTopHeightBefore = await readFirstGridHeight();
+  const editorBoxBeforeTop = await page.locator('.editor-pane').boundingBox();
+  const firstCardBottomBefore = await page.evaluate(
+    () => document.querySelector('.script-result')?.getBoundingClientRect().bottom ?? 0,
+  );
+  const firstTopResizerBox = await page
+    .locator('.script-result-resizer.is-top')
+    .first()
+    .boundingBox();
+  assert(firstTopResizerBox, 'first script result top resizer missing');
+  const firstTopCenter = {
+    x: firstTopResizerBox.x + firstTopResizerBox.width / 2,
+    y: firstTopResizerBox.y + firstTopResizerBox.height / 2,
+  };
+  await page.mouse.move(firstTopCenter.x, firstTopCenter.y);
+  await page.mouse.down();
+  await page.mouse.move(firstTopCenter.x, firstTopCenter.y - 60, { steps: 8 });
+  await page.mouse.up();
+  const firstTopHeightAfter = await readFirstGridHeight();
+  const editorBoxAfterTop = await page.locator('.editor-pane').boundingBox();
+  const firstCardBottomAfter = await page.evaluate(
+    () => document.querySelector('.script-result')?.getBoundingClientRect().bottom ?? 0,
+  );
+  assert(
+    firstTopHeightAfter > firstTopHeightBefore + 30,
+    `first result top drag should grow its grid: ${firstTopHeightBefore} -> ${firstTopHeightAfter}`,
+  );
+  assert(
+    editorBoxBeforeTop &&
+      editorBoxAfterTop &&
+      editorBoxAfterTop.height < editorBoxBeforeTop.height - 30,
+    `first result top drag should shrink editor: ${editorBoxBeforeTop?.height} -> ${editorBoxAfterTop?.height}`,
+  );
+  assert(
+    Math.abs(firstCardBottomAfter - firstCardBottomBefore) < 2,
+    `first result bottom should stay fixed: ${firstCardBottomBefore} -> ${firstCardBottomAfter}`,
+  );
+  await page.locator('.script-result-resizer.is-top').first().dblclick();
+  const firstTopHeightReset = await readFirstGridHeight();
+  const editorBoxResetTop = await page.locator('.editor-pane').boundingBox();
+  assert(
+    Math.abs(firstTopHeightReset - firstTopHeightBefore) < 2 &&
+      editorBoxBeforeTop &&
+      editorBoxResetTop &&
+      Math.abs(editorBoxResetTop.height - editorBoxBeforeTop.height) < 8,
+    `double click first top edge should restore grid and editor: ${firstTopHeightReset}, ${editorBoxResetTop?.height}`,
+  );
+
+  // 多语句遇错停止：第一条结果保留，失败与停止说明按语句顺序显示，后续语句不执行。
   await page.locator('.cm-content').fill(
     'SELECT 10 AS ok; SELECT * FROM missing_multi; SELECT 20 AS never;',
   );
   await page.getByRole('button', { name: '执行', exact: true }).click();
   await page.waitForFunction(
-    () => document.querySelector('.result-messages')?.textContent?.includes('no such table') ?? false,
+    () =>
+      document.querySelector('.script-results')?.textContent?.includes('no such table') ??
+      false,
     null,
     { timeout: 15000 },
   );
+  const failedScriptText = await page.locator('.script-results').innerText();
+  assert(failedScriptText.includes('后续 1 条未执行'), 'script results missing stop note');
   assert(
-    (await page.locator('.result-messages').innerText()).includes('后续 1 条未执行'),
-    'message panel missing stop note',
-  );
-  assert(
-    (await page.locator('.result-tabs').innerText()).includes('结果 1'),
+    failedScriptText.includes('结果 1') && failedScriptText.includes('SELECT 10 AS ok'),
     'first result should remain after later failure',
   );
 

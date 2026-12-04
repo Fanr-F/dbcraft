@@ -3149,51 +3149,112 @@ body.is-resizing-panes {
 }
 
 /* �����ִ�У����ҳǩ����Ϣ��� */
-.result-tabs {
+/* 多语句结果：按语句顺序纵向堆叠，每个结果集一张网格 */
+.script-results {
   display: flex;
-  gap: 4px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  overflow: auto;
 }
 
-.result-tab {
-  display: inline-flex;
+.script-result {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+
+.script-result.is-error {
+  border-color: var(--danger);
+}
+
+.script-result-head {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.45);
+  font-size: 12px;
+}
+
+[data-theme='light'] .script-result-head {
+  background: rgba(248, 250, 252, 0.9);
+}
+
+.script-result-index {
+  color: var(--text-soft);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.script-result-meta {
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
-  cursor: pointer;
 }
 
-.result-tab:hover {
-  color: var(--text-soft);
-}
-
-.result-tab.is-active {
-  border-bottom-color: var(--accent);
-  color: var(--text);
-}
-
-.result-tab-meta {
+.script-result-sql {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--faint);
+  font-family:
+    "Cascadia Code",
+    "JetBrains Mono",
+    Consolas,
+    "Microsoft YaHei",
+    monospace;
   font-size: 11px;
-  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.result-tab-error {
-  min-width: 16px;
-  padding: 0 5px;
+/* 卡片已有边框，内嵌错误块不再重复边框与外边距。 */
+.script-result .script-result-error {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* 每个结果框底部的拖动手柄：上下拖动改变该结果网格高度。 */
+.script-result-resizer {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 9px;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.script-result-resizer::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 42px;
+  height: 3px;
   border-radius: 999px;
-  background: var(--danger);
-  color: #fff;
-  font-size: 10px;
-  line-height: 16px;
-  text-align: center;
+  background: var(--border-strong);
+  transform: translateX(-50%);
+  transition: background-color 120ms ease;
+}
+
+.script-result-resizer:hover::after {
+  background: var(--accent);
+}
+
+body.is-resizing-rows {
+  cursor: row-resize;
+  user-select: none;
 }
 
 .result-messages {
@@ -3204,57 +3265,6 @@ body.is-resizing-panes {
   gap: 8px;
   padding: 10px 12px;
   overflow: auto;
-}
-
-.result-message {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-elevated);
-}
-
-.result-message.is-error {
-  border-color: var(--danger);
-}
-
-.result-message.is-warn {
-  border-color: var(--warn);
-}
-
-.result-message-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.result-message-index {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.result-message-meta {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.result-message-sql {
-  display: block;
-  margin-top: 6px;
-  color: var(--text-soft);
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.result-message-error {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 6px;
-  color: var(--danger);
-  font-size: 12px;
 }
 
 .result-message-note {

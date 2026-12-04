@@ -168,7 +168,8 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   表格数据页仍有 50/200/500 行分页，那是浏览分页，不是查询结果截断。
   `query:execute` 仍是单语句路径，SQLite 直接多语句会被明确拒绝；
   编辑器多语句走 `query:execute-script`：渲染层按方言分句（`;` / MSSQL `GO` / MySQL `DELIMITER`），
-  主进程逐条执行、遇错停止，每条语句一个结果或进入消息面板，不要用简单 split 绕过。
+  主进程逐条执行、遇错停止，每条语句一个结果区块（SELECT 一张网格，非查询/错误显示执行状态），
+  结果按语句顺序纵向堆叠；不要用简单 split 绕过。
 - 查询默认 30 秒超时，设置面板可调（0/10/30/60/120 秒，通过 `QueryRequest.timeoutMs` 下发并覆盖
   `DBCRAFT_QUERY_TIMEOUT_MS`，0 关闭）；连接/测试超时优先读
   `DBCRAFT_CONNECT_TIMEOUT_MS`，未设置时用设置面板的 `connectTimeoutMs`（默认 8000）。超时复用 cancel，
