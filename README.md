@@ -100,6 +100,7 @@ resources/                  # 应用图标与构建资源
 - `prd/FEATURE_MATRIX.md`：功能清单与实现状态
 - `prd/PROJECT_MASTER.md`：项目主文档（模型、现状、验收与变更记录）
 - `prd/PRD.md`：需求基线
+- `prd/OBJECT_SEARCH_DESIGN.md`：数据库对象搜索设计（MOD-09，设计稿）
 - `prd/TECH_DESIGN.md`：技术设计
 
 ## 许可证

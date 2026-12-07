@@ -1260,14 +1260,13 @@ try {
   await page.locator('.modal').getByRole('button', { name: '执行', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 10000 });
 
-  // MOD-04：删除列也走「编辑表结构…」，在 DDL 预览里输入表名确认。
+  // MOD-04：删除列也走「编辑表结构…」，在 DDL 预览页确认后执行（不再要求输入表名）。
   await page.locator('.tree-item', { hasText: 'e2e_created' }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: '编辑表结构…' }).click();
   await page.waitForSelector('.table-design-tab', { timeout: 15000 });
   await page.locator('.table-design-tab').getByRole('button', { name: '删除第 3 列' }).click();
   await page.getByRole('button', { name: '保存并生成 DDL' }).click();
   await page.waitForSelector('.ddl-preview', { timeout: 5000 });
-  await page.getByLabel('输入表名确认删除列').fill('e2e_created');
   await page.locator('.table-design-tab').getByRole('button', { name: '执行 DDL' }).click();
   await page.waitForFunction(() => !document.querySelector('.table-design-tab'), null, {
     timeout: 15000,
@@ -1284,7 +1283,7 @@ try {
     { timeout: 15000 },
   );
 
-  // MOD-04：重命名表与删除表（输入名称确认）。
+  // MOD-04：重命名表与删除表（删除弹窗直接确认，不再输入名称）。
   await page.locator('.tree-item', { hasText: 'e2e_created' }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: '重命名表…' }).click();
   await page.getByPlaceholder('例如：orders_new').fill('e2e_renamed');
@@ -1297,8 +1296,7 @@ try {
 
   await page.locator('.tree-item', { hasText: 'e2e_renamed' }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: '删除表…' }).click();
-  await page.getByPlaceholder('e2e_renamed').fill('e2e_renamed');
-  await page.locator('.modal').getByRole('button', { name: '执行', exact: true }).click();
+  await page.locator('.modal').getByRole('button', { name: '确认删除', exact: true }).click();
   await page.waitForFunction(
     () => !(document.querySelector('.object-tree-body')?.textContent?.includes('e2e_renamed') ?? false),
     null,

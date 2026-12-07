@@ -343,6 +343,11 @@ function beginTransactionSql(dialect: DatabaseType): string {
   return 'START TRANSACTION;';
 }
 
+/** 主进程会话丢失时返回的提示；渲染层据此重连并重试一次。 */
+function isSessionMissingMessage(message: string): boolean {
+  return /会话未打开|会话已失效/.test(message);
+}
+
 const EMPTY_INVALID_CELLS: Record<string, string> = {};
 
 const IDLE_TRANSACTION: TransactionRuntime = {
@@ -544,6 +549,8 @@ export default function App() {
   );
   const noticeTimer = useRef<number | null>(null);
   const runningRequests = useRef<Record<string, string>>({});
+  /** 正在打开中的会话：并发按需建连时复用同一个 Promise，避免同一 id 重复建连。 */
+  const openingSessions = useRef<Record<string, Promise<boolean>>>({});
   const metadataStores = useRef<Record<string, MetadataStore>>({});
   const completionServices = useRef<
     Record<string, { dialect: DatabaseType; service: CompletionService }>
@@ -653,6 +660,8 @@ export default function App() {
   };
   const tabsRef = useRef(tabs);
   const activeTabIdRef = useRef(activeTabId);
+  /** 供异步流程读取最新会话状态（避免闭包里的旧快照）。 */
+  const sessionsRef = useRef(sessions);
 
   useEffect(() => {
     tabsRef.current = tabs;
@@ -661,6 +670,10 @@ export default function App() {
   useEffect(() => {
     activeTabIdRef.current = activeTabId;
   }, [activeTabId]);
+
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
 
   // 每 30 秒把标签 SQL 写入 localStorage；退出前再保存一次，作为崩溃恢复草稿。
   useEffect(() => {
@@ -1138,10 +1151,32 @@ export default function App() {
     }
   };
 
+  /**
+   * 刷新会话已经加载过的所有库对象，而不只刷新“当前库”。
+   * 对象树可以同时展开多个库，可会话只有一个当前库；DDL（例如在非当前库新建视图）
+   * 后如果只刷新当前库，其他展开的库会一直停在旧缓存，只能断开重连才显示新对象。
+   */
+  const reloadLoadedDatabases = async (
+    tabId: string,
+    databases: string[],
+    includeSystemObjects: boolean,
+  ) => {
+    await Promise.all(
+      databases.map((database) =>
+        loadDatabaseObjects(tabId, database, {
+          force: true,
+          includeSystemObjects,
+        }),
+      ),
+    );
+  };
+
   const loadDatabases = async (tabId: string, includeSystemObjects?: boolean) => {
     const api = window.dbcraft;
     if (!api) return;
     const include = includeSystemObjects ?? (showSystemObjects[tabId] ?? false);
+    // 刷新前记下已加载的库：刷新按钮/DDL 后自动刷新时要一并重载。
+    const loadedDatabases = Object.keys(dbObjectsByTab[tabId] ?? {});
     setSchemaLoadingId(tabId);
     try {
       const result = await api.schema.databases(tabId);
@@ -1152,6 +1187,16 @@ export default function App() {
         return;
       }
       setDatabasesByTab((current) => ({ ...current, [tabId]: result.databases }));
+      // 只刷新仍存在的库，避免已删除的库在刷新时反复报错。
+      const existing = new Set(result.databases.map((database) => database.name));
+      const reloadOthers = (current: string) =>
+        reloadLoadedDatabases(
+          tabId,
+          loadedDatabases.filter(
+            (name) => name !== current && existing.has(name),
+          ),
+          include,
+        );
       // 不把“第一个数据库”当成当前库：MySQL 会话没有 USE 过时 DATABASE() 为空，
       // 伪造当前库会让下拉框显示已选中，但服务器端仍报 1046。
       // 但连接配置里填了数据库时，会话就是用它连上的；服务器没回报当前库时用它兜底。
@@ -1168,6 +1213,7 @@ export default function App() {
       if (!current) {
         setCurrentDatabaseByTab((currentDb) => ({ ...currentDb, [tabId]: '' }));
         setSchemas((currentSchemas) => ({ ...currentSchemas, [tabId]: [] }));
+        await reloadOthers('');
         return;
       }
       setCurrentDatabaseByTab((currentDb) => ({ ...currentDb, [tabId]: current }));
@@ -1176,6 +1222,7 @@ export default function App() {
         force: true,
         includeSystemObjects: include,
       });
+      await reloadOthers(current);
     } catch (error) {
       setSchemas((current) => ({ ...current, [tabId]: [] }));
       showNotice('error', error instanceof Error ? error.message : '加载对象树失败。');
@@ -1200,8 +1247,34 @@ export default function App() {
     const connection = connections.find((item) => item.id === connectionId);
     if (connection?.input.type === 'sqlite') return true;
     invalidateUserMetadata(tabId);
+    // 启动恢复/手动断开后的标签可能还没有会话；直接 USE 会让主进程返回
+    // 「会话未打开，请重新连接」，从左侧树删除视图等操作会因此失败。
+    const sessionTab: QueryTab | null =
+      tab ??
+      (connection
+        ? { id: tabId, title: '', sql: '', connectionId: connection.id }
+        : null);
+    const useDatabase = () => api.schema.useDatabase(tabId, database);
+    const sessionConnectionId = sessionTab?.connectionId;
     try {
-      const result = await api.schema.useDatabase(tabId, database);
+      if (!sessionTab || !sessionConnectionId) {
+        showNotice('error', '当前标签没有可用连接，请先连接。');
+        return false;
+      }
+      // 建连失败时 openTabSession 已展示具体原因，这里不再覆盖成通用提示。
+      if (!(await ensureTabSession(sessionTab, sessionConnectionId))) return false;
+      let result = await useDatabase();
+      if (!result.ok && isSessionMissingMessage(result.message)) {
+        // 渲染层状态可能滞后（主进程会话已失效）：强制重连后重试一次。
+        const reopened = await ensureTabSession(sessionTab, sessionConnectionId, {
+          force: true,
+        });
+        if (!reopened) {
+          showNotice('error', result.message);
+          return false;
+        }
+        result = await useDatabase();
+      }
       if (!result.ok) {
         showNotice('error', result.message);
         return false;
@@ -1426,6 +1499,36 @@ export default function App() {
     }
   };
 
+  /**
+   * 确保标签会话可用；没建连时按需建立，正在打开时等它结束。
+   * `force` 用于主进程已丢失会话、但渲染层状态仍是 ready 的情况（强制重连）。
+   */
+  const ensureTabSession = async (
+    tab: QueryTab,
+    connectionId: string,
+    options: { force?: boolean } = {},
+  ): Promise<boolean> => {
+    if (!options.force && sessionsRef.current[tab.id]?.status === 'ready') return true;
+    const pending = openingSessions.current[tab.id];
+    if (pending) return pending;
+    if (!options.force && sessionsRef.current[tab.id]?.status === 'opening') {
+      // 打开由别处发起（例如连接右键「查询」），等状态落定后再继续，避免重复建连。
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        const status = sessionsRef.current[tab.id]?.status;
+        if (status === 'ready') return true;
+        if (status !== 'opening') return false;
+        await new Promise((resolve) => window.setTimeout(resolve, 100));
+      }
+      return false;
+    }
+    const promise = openTabSession(tab, connectionId).finally(() => {
+      delete openingSessions.current[tab.id];
+    });
+    openingSessions.current[tab.id] = promise;
+    return promise;
+  };
+
   const openBrowseConnection = async (connectionId: string) => {
     const connection = connections.find((item) => item.id === connectionId);
     if (!connection) return;
@@ -1468,6 +1571,13 @@ export default function App() {
     const id = browseSessionId(connectionId);
     if (sessions[id]?.status !== 'ready') return;
     setTableExtrasByTab((current) => ({ ...current, [id]: {} }));
+    void loadDatabaseObjects(id, database, { force: true });
+  };
+
+  /** 展开已加载过的库时强制重载该库对象；不清表子对象缓存，避免展开中的文件夹变空。 */
+  const reloadBrowseDatabase = (connectionId: string, database: string) => {
+    const id = browseSessionId(connectionId);
+    if (sessions[id]?.status !== 'ready') return;
     void loadDatabaseObjects(id, database, { force: true });
   };
 
@@ -4286,20 +4396,25 @@ export default function App() {
     const connection = connections.find((item) => item.id === tab.connectionId);
     if (!connection) return { ok: false, message: '当前标签没有绑定连接，请先选择连接。' };
 
-    let ready = sessions[tab.id]?.status === 'ready';
-    if (!ready) {
-      ready = await openTabSession(tab, connection.id);
+    if (!(await ensureTabSession(tab, connection.id))) {
+      return { ok: false, message: '会话未就绪，请检查连接。' };
     }
-    if (!ready) return { ok: false, message: '会话未就绪，请检查连接。' };
 
-    const result = await api.ddl.execute(tab.id, [sql], {
+    const ddlOptions = {
       connectionId: connection.id,
       connectionName: connection.input.name,
       database:
         target?.database ??
         currentDatabaseByTab[tab.id] ??
         (connection.input.type === 'sqlite' ? '' : connection.input.database),
-    });
+    };
+    let result = await api.ddl.execute(tab.id, [sql], ddlOptions);
+    if (!result.ok && isSessionMissingMessage(result.message)) {
+      // 渲染层状态滞后（主进程会话已失效）时重连并重试一次。
+      if (await ensureTabSession(tab, connection.id, { force: true })) {
+        result = await api.ddl.execute(tab.id, [sql], ddlOptions);
+      }
+    }
     if (!result.ok) {
       return { ok: false, message: result.message };
     }
@@ -4341,11 +4456,9 @@ export default function App() {
     const connection = connections.find((item) => item.id === activeTab.connectionId);
     if (!connection) return { ok: false, message: '当前标签没有绑定连接，请先选择连接。' };
 
-    let ready = sessions[activeTab.id]?.status === 'ready';
-    if (!ready) {
-      ready = await openTabSession(activeTab, connection.id);
+    if (!(await ensureTabSession(activeTab, connection.id))) {
+      return { ok: false, message: '会话未就绪，请检查连接。' };
     }
-    if (!ready) return { ok: false, message: '会话未就绪，请检查连接。' };
 
     const showMaintenance = connection.input.type === 'sqlite';
     if (showMaintenance) {
@@ -4355,16 +4468,23 @@ export default function App() {
         message: '正在执行 SQLite DDL；重建表期间请勿关闭应用或执行其他写入。',
       });
     }
+    const ddlOptions = {
+      ...options,
+      connectionId: connection.id,
+      connectionName: connection.input.name,
+      database:
+        currentDatabaseByTab[activeTab.id] ??
+        (connection.input.type === 'sqlite' ? '' : connection.input.database),
+    };
     let result;
     try {
-      result = await api.ddl.execute(activeTab.id, statements, {
-        ...options,
-        connectionId: connection.id,
-        connectionName: connection.input.name,
-        database:
-          currentDatabaseByTab[activeTab.id] ??
-          (connection.input.type === 'sqlite' ? '' : connection.input.database),
-      });
+      result = await api.ddl.execute(activeTab.id, statements, ddlOptions);
+      if (!result.ok && isSessionMissingMessage(result.message)) {
+        // 渲染层状态滞后（主进程会话已失效）时重连并重试一次。
+        if (await ensureTabSession(activeTab, connection.id, { force: true })) {
+          result = await api.ddl.execute(activeTab.id, statements, ddlOptions);
+        }
+      }
     } finally {
       if (showMaintenance) setMaintenance(null);
     }
@@ -4782,6 +4902,7 @@ export default function App() {
           onLoadBrowseDatabase={(id, database) => {
             void loadDatabaseObjects(browseSessionId(id), database);
           }}
+          onReloadBrowseDatabase={(id, database) => reloadBrowseDatabase(id, database)}
           onLoadBrowseTableExtras={(id, database, table) =>
             loadBrowseTableExtras(id, database, table)
           }

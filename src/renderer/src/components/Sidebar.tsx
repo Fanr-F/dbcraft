@@ -58,6 +58,8 @@ interface SidebarProps {
   onToggleBrowseSystemObjects: (connectionId: string, next: boolean) => void;
   onSelectBrowseDatabase: (connectionId: string, database: string) => void;
   onLoadBrowseDatabase: (connectionId: string, database: string) => void;
+  /** 展开已加载过的库时强制重载该库对象。 */
+  onReloadBrowseDatabase: (connectionId: string, database: string) => void;
   onLoadBrowseTableExtras: (connectionId: string, database: string, table: string) => void;
   /** 强制重载某张表的约束/触发器/索引。 */
   onReloadTableExtras: (connectionId: string, database: string, table: string) => void;
@@ -184,6 +186,7 @@ export function Sidebar({
   onToggleBrowseSystemObjects,
   onSelectBrowseDatabase,
   onLoadBrowseDatabase,
+  onReloadBrowseDatabase,
   onLoadBrowseTableExtras,
   onReloadTableExtras,
   onOpenTableInBrowse,
@@ -361,6 +364,19 @@ export function Sidebar({
     void navigator.clipboard.writeText(text).catch(() => undefined);
   };
 
+  /** 对象右键「刷新对象」：重载该对象所在库的对象列表与表子对象。 */
+  const refreshObjectNode = () => {
+    const connectionId = objectMenu?.connectionId;
+    if (!connectionId) return;
+    const database =
+      objectMenu?.database ??
+      browseViews[connectionId]?.currentDatabase ??
+      '';
+    if (!database) return;
+    collapseExtrasFor(connectionId);
+    onRefreshBrowseDatabase(connectionId, database);
+  };
+
   const normalizedQuery = treeQuery.trim().toLowerCase();
   const matchesName = (name: string) => name.toLowerCase().includes(normalizedQuery);
   const activeObjectMatches =
@@ -430,6 +446,11 @@ export function Sidebar({
     }
     setExpandedConnections((current) => ({ ...current, [connection.id]: true }));
     onOpenBrowseConnection(connection.id);
+    // 重新展开已建立的树时刷新一次：展开动作本身就是刷新，不再要求点刷新按钮。
+    if (browseViews[connection.id]?.status === 'ready') {
+      collapseExtrasFor(connection.id);
+      onRefreshBrowse(connection.id);
+    }
   };
 
   const renderAgentSection = () => (
@@ -739,6 +760,9 @@ export function Sidebar({
               }
               onLoadDatabase={(database) =>
                 onLoadBrowseDatabase(connection.id, database)
+              }
+              onReloadDatabase={(database) =>
+                onReloadBrowseDatabase(connection.id, database)
               }
               onLoadTableExtras={(database, table) =>
                 onLoadBrowseTableExtras(connection.id, database, table)
@@ -1340,6 +1364,10 @@ export function Sidebar({
                       onEditProcedureDefinition(objectMenu.name, objectMenu.database),
                   },
                   {
+                    label: '刷新对象',
+                    onSelect: refreshObjectNode,
+                  },
+                  {
                     label: objectMenu.extended
                       ? '复制 DDL（扩展存储过程无定义）'
                       : '复制 DDL',
@@ -1389,6 +1417,10 @@ export function Sidebar({
                         },
                       ]
                     : []),
+                  {
+                    label: '刷新对象',
+                    onSelect: refreshObjectNode,
+                  },
                   {
                     label: '复制 DDL',
                     onSelect: () =>

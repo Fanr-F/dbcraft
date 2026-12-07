@@ -143,7 +143,6 @@ export function TableDesignTab({
   const [error, setError] = useState<string | null>(null);
   const [executing, setExecuting] = useState(false);
   const [switchingDatabase, setSwitchingDatabase] = useState(false);
-  const [confirmName, setConfirmName] = useState('');
 
   const suggestions = useMemo(() => TYPE_SUGGESTIONS[dialect] ?? [], [dialect]);
   const editing = mode === 'edit';
@@ -168,8 +167,6 @@ export function TableDesignTab({
     return detail.columns.filter((column) => !kept.has(column.name));
   }, [columns, detail, editing]);
   const needsDeleteConfirm = removedColumns.length > 0;
-  const deleteConfirmed =
-    !needsDeleteConfirm || confirmName.trim() === initialTarget.object;
 
   const updateColumn = <K extends keyof TableDesignColumn>(
     index: number,
@@ -787,17 +784,6 @@ export function TableDesignTab({
                 </div>
               </div>
             )}
-            {needsDeleteConfirm && (
-              <label className="field">
-                <span>输入表名确认删除列：{initialTarget.object}</span>
-                <input
-                  value={confirmName}
-                  aria-label="输入表名确认删除列"
-                  placeholder={initialTarget.object}
-                  onChange={(event) => setConfirmName(event.target.value)}
-                />
-              </label>
-            )}
             {preview && preview.warnings.length > 0 && (
               <div className="ddl-warnings">
                 {preview.warnings.map((warning) => (
@@ -817,7 +803,6 @@ export function TableDesignTab({
               onClick={() => {
                 setPhase('edit');
                 setError(null);
-                setConfirmName('');
               }}
             >
               返回修改
@@ -856,13 +841,7 @@ export function TableDesignTab({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={
-                executing ||
-                switchingDatabase ||
-                !sessionReady ||
-                !preview ||
-                !deleteConfirmed
-              }
+              disabled={executing || switchingDatabase || !sessionReady || !preview}
               onClick={() => void execute()}
             >
               {executing ? '执行中…' : '执行 DDL'}

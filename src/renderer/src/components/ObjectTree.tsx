@@ -56,6 +56,8 @@ interface ObjectTreeProps {
   onSelectDatabase: (database: string) => void;
   /** 搜索时按需加载其他数据库的对象。 */
   onLoadDatabase?: (database: string) => void;
+  /** 展开已加载过的库时强制重载该库对象（展开即刷新）。 */
+  onReloadDatabase?: (database: string) => void;
   onLoadTableExtras: (database: string, table: string) => void;
   onOpenTable: (name: string, database?: string) => void;
   onOpenTableData: (name: string, kind: 'table' | 'view', database?: string) => void;
@@ -102,6 +104,7 @@ export function ObjectTree({
   onToggleExpanded,
   onSelectDatabase,
   onLoadDatabase,
+  onReloadDatabase,
   onLoadTableExtras,
   onOpenTable,
   onOpenTableData,
@@ -615,7 +618,16 @@ export function ObjectTree({
             data-depth={1}
             tabIndex={-1}
             aria-expanded={openFolder}
-            onClick={() => toggle(folderKey, true)}
+            onClick={() => {
+              const willOpen = !openFolder;
+              toggle(folderKey, true);
+              // 展开「表 / 视图 / 存储过程」时也重新拉取，避免外部新建对象后
+              // 收起再展开仍是旧列表。
+              if (willOpen) {
+                if (onReloadDatabase) onReloadDatabase(database);
+                else onLoadDatabase?.(database);
+              }
+            }}
             onContextMenu={(event) =>
               nodeContextMenu(event, { type: 'folder', database, folder: key })
             }
@@ -722,6 +734,15 @@ export function ObjectTree({
             if (loadingDatabase === database.name) return;
             onLoadDatabase?.(database.name);
           };
+          /** 用户主动展开：没有缓存就加载，有缓存则强制重载（展开即刷新）。 */
+          const expandDatabaseObjects = () => {
+            if (loadingDatabase === database.name) return;
+            if (objectsByDatabase[database.name] && onReloadDatabase) {
+              onReloadDatabase(database.name);
+              return;
+            }
+            ensureDatabaseObjects();
+          };
           return (
             <div className="tree-branch" key={database.name}>
               <div
@@ -738,7 +759,7 @@ export function ObjectTree({
                   aria-expanded={dbOpen}
                   onClick={() => {
                     toggle(dbKey, defaultOpen);
-                    if (!dbOpen) ensureDatabaseObjects();
+                    if (!dbOpen) expandDatabaseObjects();
                   }}
                 >
                   <Icon
@@ -760,9 +781,16 @@ export function ObjectTree({
                       : database.name
                   }
                   onClick={() => {
+                    const wasOpen = dbOpen;
                     if (!dbOpen) toggle(dbKey, defaultOpen);
                     if (!database.current) {
                       onSelectDatabase(database.name);
+                      // 点库名也会展开；已有缓存时顺带强制刷新，没缓存时由切库加载。
+                      if (!wasOpen && objectsByDatabase[database.name]) {
+                        expandDatabaseObjects();
+                      }
+                    } else if (!wasOpen) {
+                      expandDatabaseObjects();
                     } else {
                       // 当前库也可能因为连接时还没加载到对象而缺缓存。
                       ensureDatabaseObjects();

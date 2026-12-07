@@ -40,6 +40,7 @@
 | `FEATURE_MATRIX.md` | **功能总表**：按模块列出需要做的功能，标 `✅/🟡/❌/⏸` | 功能完成或新增需求时更新 | 所有人 |
 | `COMPLETION_ROADMAP.md` | SQL 补全竞品参考（SQL Prompt）与分阶段计划；只参考行为，不复制闭源代码 | 补全路线变化时更新 | 产品、研发 |
 | `SNIPPET_DESIGN.md` | SQL 片段（Snippet）设计稿：补全候选、插入行为、数据模型、设置管理与验收；未实现 | 片段需求/方案变化时更新 | 产品、研发 |
+| `OBJECT_SEARCH_DESIGN.md` | 数据库对象搜索（MOD-09）设计稿：搜索页签、名称/定义搜索、方言矩阵、IPC 与 AC；未实现 | 方案变化时更新 | 产品、研发、测试 |
 | `TECH_DESIGN.md` | 技术设计：进程模型、IPC、驱动、存储、安全 | 架构变化时更新；可能滞后于代码 | 研发 |
 | `PROJECT_MASTER.md`（本文） | 连接/标签/会话模型、实现现状、缺陷、测试与验收、未完成项、UI 验收、变更流水 | 每次改动/验收后更新 | 所有人 |
 
@@ -52,6 +53,7 @@
 | 还差什么、怎么修 | 本文 §4 | 含证据、影响、建议与验收点 |
 | 做到什么程度、验收过没有 | 本文 §3.6 / §5 | 自动化、真机、人工验收分开看 |
 | 连接/标签/会话怎么设计 | 本文 §2 + `PRD.md` §0.5 | v0.20 目标模型 |
+| 对象搜索怎么设计 | `OBJECT_SEARCH_DESIGN.md` | 独立设计稿；评审通过后再并入 PRD |
 | 技术怎么实现 | `TECH_DESIGN.md` + 源码 | 文档滞后时以源码/测试脚本为准 |
 | 某次改了什么 | 本文 §6 | 追加式记录，不改历史 |
 
@@ -315,11 +317,12 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 | MOD-01 连接管理 | 🟡 | 91% | 五类连接表单、测试连接、元数据库持久化（safeStorage）、编辑/复制/删除/断开、多级分组、搜索、最近使用、系统对象开关、生产危险语句拦截、SQLite 只读降级、库级 DDL、连接导入/导出、字符集、证书错误解释、超时、MSSQL 连接、多数据库对象树（库/schema/表/视图/存储过程/表子对象）、服务器实体与分组、独立 browse session | **v1.0 P0**：SQLite 文件拖入、认证插件字段、全量错误码、真实 Percona 与 MySQL 多库回归；H-02/H-03/H-04/H-08/H-09 |
 | MOD-02 SQL 编辑器 | 🟡 | 97% | 多标签、选区执行、取消、语法高亮、行号、括号匹配、格式化、关键字+函数+对象名补全、列/别名/限定名补全（W-20261109-19）、函数签名（W-20261109-20）、库/Schema/多段限定名/大小写跟随（W-20261109-21）、编辑器内多语句/多结果纵向堆叠与 `GO`/`DELIMITER` 分句（W-20261109-22、W-20261204-02）、草稿自动保存/恢复、关闭标签时写入查询历史（W-20261111-128）、SQL 文件打开/保存、多语句脚本窗口、整条语句表解析、`*` 展开、类型提示、版本感知、ATTACH/跨库列、排序/高亮、标识符引号、弹层定位/加载态/自动配对（W-20261113-02）、CTE/派生表列、引号标识符补全、`lower_case_table_names`（W-20261113-03）、编辑器内核 CodeMirror 6 + 第三方 `sql-formatter`（W-20261116-09）、INSERT 列清单/WHERE/ORDER BY 等列上下文补全与补全噪音过滤（W-20261116-11）、Tab 缩进/接受补全（W-20261116-12）、F5 执行/取消（W-20261116-13）、MSSQL `sys.`/`dbo.` 与 T-SQL 关键字补全（W-20261116-15）、补全候选去系统对象噪音与常用关键字优先（W-20261117-01）、WHERE/select list 列补全与 MSSQL 元数据串行（W-20261117-02）、SQL 片段（默认 70 条 Redgate 转换集、方言过滤、直接 Tab、设置内管理，W-20261127-07） | **v1.0 P0**：人工真机逐项验收；**v1.x**：错误波浪线、参数化执行 |
 | MOD-03 查询历史 | 🟢 | 99% | history 表、成功/失败/取消记录、可关闭的 60s 去重、关闭标签时覆盖同 SQL 最近一条（保留执行状态/耗时/行数，W-20261204-11）、保留条数（含不限制）、FTS5 trigram 搜索（短查询回退 LIKE）、命中片段高亮、组合过滤（今天/自定义时间）、时间/耗时排序、左右分栏（右侧完整 SQL 语法高亮预览，单击选中、双击/按钮插入，W-20261127-01）、再次执行回到原连接/原库、复制/仅看此连接、连接已删除标记、JSON 导出、删除/清空、默认脱敏、写入队列与退出前 flush | 更完整的敏感内容识别、历史列表分页/加载更多 |
-| MOD-04 UI DDL | 🟢 | 97% | 查看/复制 DDL、新建表/编辑表结构页签（列差异生成 ALTER、SQLite 整表重建、删除列输入表名确认）、MSSQL schema + IDENTITY、新建视图、加/删/重命名/修改列、重命名/删除表、删除视图、索引管理、表结构（列/索引/外键/CHECK/注释）、表注释编辑、多语句脚本逐条结果、库级 DDL | CHECK 约束编辑、列序调整、编辑页签内唯一约束/索引变更、SQLite 重建保留外键/触发器、MSSQL 默认值/computed/rowversion 编辑 |
+| MOD-04 UI DDL | 🟢 | 97% | 查看/复制 DDL、新建表/编辑表结构页签（列差异生成 ALTER、SQLite 整表重建、删除列确认弹窗）、MSSQL schema + IDENTITY、新建视图、加/删/重命名/修改列、重命名/删除表、删除视图、索引管理、表结构（列/索引/外键/CHECK/注释）、表注释编辑、多语句脚本逐条结果、库级 DDL | CHECK 约束编辑、列序调整、编辑页签内唯一约束/索引变更、SQLite 重建保留外键/触发器、MSSQL 默认值/computed/rowversion 编辑 |
 | MOD-05 表数据编辑 | 🟢 | 97% | 数据页、50/200/500/1000 分页、多列排序、类型化多条件过滤、单元格编辑、Excel/TSV 多行多列粘贴（超出末行自动生成待提交新增行、类型校验标红）、增删行/批量删行、单事务提交/回滚、乐观锁与 rowversion、本地撤销栈、主键修改确认、自增列写入、NULL/默认值、类型化编辑器、列布局记忆、必填标记、自动提交/确认、冲突预检/跳过、退出三选一、rowid 表、TSV 区域复制、网格右键菜单 | BLOB/大文本 hex 查看器仍只保留前 32 字节；粘贴校验只做明显类型错误，不做数据库级校验 |
 | MOD-06 结果与导出 | 🟡 | 96% | 结果网格、NULL 灰斜体、数字/日期右对齐、长文本悬停、列头选中整列、右键复制区域/单元格、单元格查看器、多结果纵向堆叠（W-20261204-02）、CSV/JSON/SQL/Excel 导出、选中区域/多结果集导出、表数据流式 CSV（进度/取消/100MB 提示）、结果集全部加载（无行数上限，W-20261116-14） | 任意 SQL 的流式分页尚未实现（v1.x）；BLOB hex 查看；执行计划（v1.x） |
 | MOD-07 设置与偏好 | 🟢 | 94% | settings 表与面板、深浅/跟随系统主题、编辑器字号/字体/Tab 宽度、关键字大小写、补全开关/自动触发开关/延迟、历史配置、查询/连接超时、数据目录迁移、本地统计、诊断日志、元数据库备份/恢复、快捷键自定义与冲突检测、网格自动提交/确认、设置弹窗左分类 + 右侧内容、SQL 片段管理（W-20261127-07） | 逐版本 migration/升级备份（R-04）、浅色主题个别强调色、i18n（v1.x）；结果行数上限设置已移除（W-20261116-14） |
 | MOD-08 MSSQL Agent | 🟡 | 80% | 对象树 `SQL Server Agent → 作业 → 作业项`、树内搜索/状态、详情页签（步骤/计划/最近 100/500 条历史）、启动/停止/启用/禁用、`sp_update_job*` 脚本生成、共享计划警告、多服务器只读、步骤命令在编辑器打开、`agent-control` 历史 | 30s 自动刷新、运行中/空闲状态、Agent XPs 禁用/权限失败真机回归、>1000 作业分页、右键菜单完整化 |
+| MOD-09 数据库对象搜索 | ❌ | 0% | 仅完成设计稿：当前连接内按名称/定义搜索存储过程、函数、视图、触发器、表；跨库范围、定义预览、打开/复制/调用；见 `OBJECT_SEARCH_DESIGN.md` | 全部实现（契约/会话/IPC/UI/E2E） |
 
 > PRD v0.17 的 v1.0 P0 中，完整补全、编辑器内多语句/多结果、`GO`/`DELIMITER` 已落地；PRD v0.21 起结果集改为全部加载、不设行数上限；版本感知、补全类型提示仍是缺口。
 
@@ -435,7 +438,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 
 - 新建表与编辑表结构为独立页签（`table-design`），使用自己的会话；保存时由 `shared/dialect/table-diff.ts` 生成：新建走 `CREATE TABLE`；编辑按差异生成 `RENAME TABLE` / `ADD/DROP/RENAME/MODIFY COLUMN`。
 - SQLite 修改列类型/可空/默认值时走整表重建；重建保留主键、自增与显式索引，外键/CHECK/触发器/表注释不保留并在预览中警告。
-- 删除列必须在预览页输入原表名确认；主键/自增列不能删除或在编辑页签改属性。
+- 删除列在预览页显示删除警告，确认后执行（不再要求输入表名）；主键/自增列不能删除或在编辑页签改属性。
 - 非 SQLite 连接在「执行 DDL」前可选择目标数据库；SQLite 只有 main，不显示下拉；编辑表结构时数据库固定为表所在库。
 - MSSQL 支持 schema 与 IDENTITY：`CREATE TABLE [schema].[table]`、`IDENTITY(1,1)`、`ALTER COLUMN`、`sp_rename`、索引与 DROP；表设计页签提供 schema 输入和 Identity 勾选。
 - MSSQL 对象树在「表 / 视图 / 存储过程」下按 schema 分组；新建表从 schema 分支进入时继承该 schema。
@@ -516,7 +519,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 | 项 | 状态 | 说明 |
 |---|---|---|
 | 深浅主题 | ✅ | 设置持久化，RevoGrid 同步 |
-| 危险操作二次确认 | ✅ | 删除列/表/视图输入对象名；生产语句弹确认 |
+| 危险操作二次确认 | ✅ | 删除列/表/视图等对象使用危险确认弹窗（不再输入对象名，W-20261207-06）；生产语句弹确认 |
 | 错误文案中文映射 | 🟡 | 常见认证/库表/锁/语法/约束/网络/TLS 已覆盖，非全量 |
 | 快捷键全集 | 🟡 | 缺 `Shift+Alt+F`、`Ctrl+E`、`F2`、`Delete` 等，且不可自定义 |
 | 单实例 / CSP / IPC 校验 | ✅ | `contextIsolation`、`sandbox`、来源与参数校验 |
@@ -748,8 +751,8 @@ npm run e2e:mssql    # 需 .env.local 与可连的 SQL Server
 
 1. 表/视图/存储过程右键 → 复制 DDL：剪贴板得到对应 `CREATE TABLE` / `CREATE VIEW` / `CREATE PROCEDURE`；存储过程不再有单独“查看 DDL”。
 2. 新建表：填写表名与列 → 预览 → 执行 → 对象树出现新表。
-3. 添加列/删除列：表右键「编辑表结构…」页签内操作；创建/删除索引走「管理索引…」；均需预览；删除列需要输入表名确认。
-4. 重命名表、删除表、删除视图、删除存储过程、删除触发器：删除类需要输入对象名确认。
+3. 添加列/删除列：表右键「编辑表结构…」页签内操作；创建/删除索引走「管理索引…」；均需预览；删除列在预览页确认警告后执行。
+4. 重命名表、删除表、删除视图、删除存储过程、删除触发器：删除类显示危险确认弹窗，点击「确认删除」执行（不再输入对象名）。
 5. 表结构：列类型/可空/默认值/主键正确；索引、外键、CHECK、表注释可见；MySQL 系可编辑注释；SQLite 不显示该按钮。
 6. 重命名列/修改列：在「编辑表结构…」页签内改列名/类型 → 预览 → 执行后查询新列。
 7. 新建视图：名称与 SELECT → 预览 → 执行；对象树出现视图，双击可查数据。
@@ -758,8 +761,8 @@ npm run e2e:mssql    # 需 .env.local 与可连的 SQL Server
 10. 执行后对象树刷新。
 11. 多语句脚本：粘贴两条 `ALTER TABLE ...` 或 `CREATE INDEX` → 显示「识别到 N 条」→ 逐条结果与对象树刷新；字符串中的 `';'` 仍只识别为对应语句。
 12. 表结构弹窗能看到 CHECK 表达式；SQLite 表注释为空。
-13. 存储过程右键 → 编辑定义…：新标签出现定义文本，不自动执行；复制 DDL 进入剪贴板；删除存储过程…需输入过程名确认。
-14. 触发器右键（MSSQL）：禁用/启用触发器会展示 `DISABLE/ENABLE TRIGGER ... ON ...` 并执行；树内触发器出现/去掉「禁用」标记；删除触发器…需输入触发器名确认。MySQL/MariaDB/SQLite 只提供删除，不显示启用/禁用。
+13. 存储过程右键 → 编辑定义…：新标签出现定义文本，不自动执行；复制 DDL 进入剪贴板；删除存储过程…显示确认弹窗，点「确认删除」执行。
+14. 触发器右键（MSSQL）：禁用/启用触发器会展示 `DISABLE/ENABLE TRIGGER ... ON ...` 并执行；树内触发器出现/去掉「禁用」标记；删除触发器…显示确认弹窗，点「确认删除」执行。MySQL/MariaDB/SQLite 只提供删除，不显示启用/禁用。
 
 **表数据页**：
 
@@ -874,7 +877,7 @@ npm run e2e:mssql    # 需 .env.local 与可连的 SQL Server
 
 #### 3.7.6 DDL 验收要点
 
-- 所有生成 SQL 先预览；删除类必须输入对象名确认；
+- 所有生成 SQL 先预览；删除类必须显示危险确认弹窗（按 W-20261207-06 不再要求输入对象名）；
 - SQLite 重建后数据、显式索引、类型、复合主键保留；外键冲突整体回滚；
 - MySQL 系修改列生成单条 `ALTER`；SQLite 修改列生成多语句预览；
 - MSSQL 的 UI 建表/改表已支持 schema + IDENTITY 主路径；默认值/computed/rowversion 等列属性仍只读，复杂变更用 SQL 编辑器。
@@ -1319,13 +1322,18 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] MSSQL 的「表 / 视图 / 存储过程」下按 schema 分组（待人工真机验收）
 - [~] 数据库 / 表 / 视图 / 存储过程 / schema / 约束-触发器-索引节点右键菜单：设为当前库、新建查询、新建表、新建视图、刷新、复制名称、表结构详情、管理索引、生成调用 SQL、复制 DDL、删除索引等（W-20261118-06/09；SQLite + 真实 MSSQL 存储过程验证，MySQL/MariaDB 待真机）
 - [~] 存储过程右键：生成调用 SQL / 编辑定义…（打开到编辑器，不自动执行）/ 复制 DDL / 复制名称 / 删除存储过程…；扩展存储过程禁用定义/DDL/删除（W-20261118-10；真实 MSSQL `sp_aaa` 验证）
-- [~] 触发器右键：复制名称 / 删除触发器… / 启用/禁用触发器（仅 MSSQL）/ 表结构详情…；删除/启停前显示生成 SQL，删除需输入触发器名确认（W-20261118-10；真实 MSSQL 临时触发器验证）
+- [~] 触发器右键：复制名称 / 删除触发器… / 启用/禁用触发器（仅 MSSQL）/ 表结构详情…；删除/启停前显示生成 SQL，删除点「确认删除」执行（W-20261118-10、W-20261207-06；真实 MSSQL 临时触发器验证）
 - [~] MySQL 8.0.44 / MariaDB 11.4.13 便携实例验证存储过程 `SHOW CREATE PROCEDURE` 复制 DDL（W-20261118-10；后端 `getDdl`，UI 复用同一路径）
 - [~] 真实 MySQL 实例回归（8.0.44 / 8.4 已跑会话、对象树、补全、存储过程 DDL）；MariaDB 便携实例仅部分验证，当前环境未安装；Percona 仍缺真机
 - [~] 跨库搜索（搜索时按需加载所有数据库对象；待真机验收）
 - [~] 系统数据库默认收起并标记：MSSQL `master`/`model`/`msdb`/`tempdb`，MySQL 系 `information_schema`/`mysql`/`performance_schema`/`sys`（W-20261118-06/07；多库实例待真机）
 - [~] 只默认展开当前库；展开数据库（含默认展开、从上次会话恢复为展开）时自动按需加载对象，避免展开后显示「表 0」（W-20261118-07；Playwright 真实 Electron + 真实 MSSQL `fanr` 验证）
 - [~] 表子对象缓存失效：顶部刷新、单库刷新、DDL 后都会清空并重载约束/触发器/索引（W-20261118-06；DDL 时若表子对象正展开会先变空，需收起再展开）
+- [~] 顶部「刷新对象」和 DDL 后自动刷新会重载会话已加载的**所有**库，而不只当前库；在非当前库新建的视图/表无需断开重连即可出现（W-20261207-02；真实 MSSQL 双库 + SQLite E2E 验证，MySQL 系待真机）
+- [~] 重新展开连接节点或展开已加载过的数据库节点也会刷新对象（展开即刷新）：收起再展开连接刷新全部已加载库，收起再展开某个库只强制重载该库（W-20261207-03；真实 MSSQL 双库 + SQLite E2E 验证，MySQL 系待真机）
+- [~] 展开「表 / 视图 / 存储过程」文件夹也会强制重载该库对象，收起再展开即可看到外部新建的对象（W-20261207-04；真实 MSSQL + SQLite E2E 验证，MySQL 系待真机）
+- [~] 树上的 DDL / 表结构 / 复制 DDL 动作在活动标签未连接时先按需建连再切库，不再误报「会话未打开，请重新连接」；会话被主进程丢失时强制重连并重试一次（W-20261207-05；真实 MSSQL 双启动恢复验证，MySQL 系待真机）
+- [~] 表 / 视图 / 存储过程节点右键菜单新增「刷新对象」：清空并收起表子对象后强制重载该对象所在库，外部新建对象无需先折叠节点（W-20261207-07；真实 MSSQL + SQLite E2E 验证）
 - [ ] 右键 DDL 弹窗打开后若切换库，执行目标库的锁定/提示
 
 #### 5.1.3 作业详情页签
@@ -1442,7 +1450,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 
 - [~] 右击表「编辑表结构…」、右击连接/表「新建表…」在独立页签打开（待人工真机验收）
 - [~] 保存后按新建/编辑生成 DDL；SQLite 修改列走整表重建（E2E 已覆盖）
-- [~] 删除列在预览页输入表名确认
+- [~] 删除列在预览页显示删除警告，确认后执行（W-20261207-06；不再输入表名）
 - [~] 编辑表结构页签的列定义改为表格 grid：列头（`# / 列名 / 类型 / 主键 / 自增 / 非空 / 唯一 / 默认值 / 操作`）、行号、单元格内编辑、新增行高亮、行内上移/下移/删除；新建表与编辑表共用（W-20261118-11；Playwright 真实 Electron 验证）
 - [~] MSSQL 编辑 dbo 表结构不改表名时不再误报「新旧表名相同」：同表只生成列变更，真正改名才生成 `sp_rename`（W-20261118-12；test:ddl + 真实 MSSQL 验证）
 - [~] 表右键菜单精简为「打开表数据 / 编辑表结构… / 表结构详情… / 管理索引… / 复制 DDL / 重命名表… / 删除表…」；列操作统一到编辑表结构页签，创建/删除索引合并到「管理索引…」，移除表菜单里的「新建表…」与「查看 DDL」（W-20261118-08/09；Playwright 真实 Electron 验证）
@@ -1871,6 +1879,20 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261204-12 连接后数据库下拉显示连接配置的库**：诉求是 MySQL/MSSQL 查询连接上后，执行按钮右侧的数据库下拉不再显示「（未选择数据库）」，而是显示实际连接的数据库；连接配置里选了库且会话连的就是该库时，显示该库。原因：`loadDatabases` 只认服务器 `databases()` 返回的 `current`；MySQL 连接在没有 `USE` 过时 `DATABASE()` 为空，即使连接配置里填了默认库，下拉仍落到占位项。变更：`App.loadDatabases` 在服务器未回报当前库时，按 `tabId`（含 `browse-<connectionId>`）解析所属连接，回退使用 `connection.input.database`（SQLite 除外）作为当前库并继续加载该库对象；仍没有则保持空。`Workspace` 的数据库下拉在有当前库但列表中没有同名项时补一个 `<option>`，避免 select 回落到占位项。涉及 `src/renderer/src/App.tsx`、`src/renderer/src/components/Workspace.tsx`、`prd/PROJECT_MASTER.md`（§5.3/§6）。验证：`npm run typecheck`、`npm run build` 通过；本机 MySQL Spike 目录损坏未能启动实例，未做真实 MySQL/MSSQL 连接回归。遗留/风险：连接配置未填数据库且服务器也没有当前库时（如 MySQL 新建连接未指定库），仍显示「（未选择数据库）」，这是服务器真实状态；回退值依赖驱动确实按配置库建连，若后续新增不传 `database` 的连接路径需要同步调整；未在真实 Electron 中人工点验。
 
 - **W-20261204-13 未连接标签改为空心绿圈**：诉求是标签未连接时不再显示灰色小点，改为绿色小圈。变更：`styles.css` 的 `.tab-state.is-disconnected` 从实心 `var(--faint)` 灰点改为透明背景 + `inset 0 0 0 1.5px var(--ok)` 空心绿圈，与已连接的实心绿点、连接中的空心琥珀圈区分；运行中/会话失败的覆盖逻辑不变。涉及 `src/renderer/src/styles.css`、`prd/PROJECT_MASTER.md`（§5.3/§5.9/§6）。验证：`npm run typecheck`、`npm run build` 通过；E2E 只断言 `is-disconnected` 类，不断言颜色，需人工查看深色/浅色主题。遗留/风险：未连接与已连接都为绿色，仅靠实心/空心区分，小尺寸下辨识度需人工确认；未在真实 Electron 中人工点验。
+
+- **W-20261207-01 新增数据库对象搜索设计稿（MOD-09）**：诉求是为「对数据库中的自定义存储过程、自定义函数、视图等对象进行搜索」设计独立方案，放到 `prd/` 单独文件。变更：新增 `prd/OBJECT_SEARCH_DESIGN.md`，按 P0 设计——当前连接内独立「对象搜索」页签；按对象名称或定义文本搜索存储过程/函数/视图/触发器/表；默认当前库、代码对象、不含系统对象，可切换所有可见库（上限 100）；结果分组、名称/定义命中片段、定义预览、在编辑器中打开/复制 DDL/生成调用 SQL/查看数据；复用 `browse-<connectionId>` 会话，不额外建物理连接、不阻塞 SQL 标签；搜索只读元数据、不写查询历史、日志不记录关键字/SQL/定义。文档同时给出 `DatabaseSession.searchObjects`、ConnectionManager 编排、`search:objects/cancel/progress` IPC 契约、`DdlObjectKind` 扩展至 function/trigger、`getDdl(database)`、MSSQL/MySQL/SQLite 查询草案、方言支持矩阵、性能/权限/错误边界、18 条 AC、测试与实施顺序。同步更新 `README.md` 文档索引、`prd/PROJECT_MASTER.md` §1.1/§1.2/§3.2/§6、`prd/FEATURE_MATRIX.md` §0（标注规划中、暂不计入统计）；未改 `prd/PRD.md`（按维护规则评审后再并入），未改代码。涉及 `prd/OBJECT_SEARCH_DESIGN.md`（新增）、`README.md`、`prd/PROJECT_MASTER.md`（§1.1/§1.2/§3.2/§6）、`prd/FEATURE_MATRIX.md`（§0）。验证：纯文档改动；对照当前 `DatabaseSession`、四个 session 的 `schema()`/`getDdl()`、`ipc-contract.ts`、`ObjectTree.tsx`/`Sidebar.tsx` 的 browse 会话与对象树搜索实现核对落点；未运行 build/测试。遗留/风险：功能未实现，`FEATURE_MATRIX.md` 待实现后补 MOD-09 行与统计；设计里有 5 个待评审项（是否入 PRD P0、`Ctrl+Shift+F` 与格式化快捷键迁移、表类型是否默认勾选、是否展示修改时间、跨库上限 100）；实现时需补 `test:object-search`、MSSQL/MySQL/MariaDB/SQLite 真机联调与 SQLite E2E。
+
+- **W-20261207-02 修复非当前库新建对象后刷新不出来的问题**：诉求是创建完视图后点「刷新对象」没反应，必须断开重连才能看到。原因：对象树可以同时展开多个库，但 `App.loadDatabases` 只重载会话的「当前库」；视图建在通过展开箭头打开的非当前库时，该库的 `dbObjectsByTab` 缓存不会被刷新，DDL 成功后的自动刷新（`refreshBrowseSchema`）和顶部刷新按钮（`refreshBrowse`）都走同一条路径，因此只能等断开连接清空缓存后重新展开。变更：`loadDatabases` 在刷新数据库列表后，除当前库外，再按本次刷新前记录的已加载库列表（`dbObjectsByTab[tabId]`）并行 `loadDatabaseObjects(..., { force: true })` 重载，且只重载刷新后仍存在于数据库列表里的库，避免已删除库反复报错；新增 `reloadLoadedDatabases` 辅助函数，连接时缓存为空所以行为不变。涉及 `src/renderer/src/App.tsx`、`prd/PROJECT_MASTER.md`（§5.1.2/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；真实 MSSQL 2016（`master` 为当前库、箭头展开 `fanr`）用外部连接在 `fanr` 建视图，修复前树内 `fanr` 一直是「视图 0」、刷新无变化、断开重连后才出现，修复后 DDL 自动刷新与「刷新对象」按钮都能立即显示；临时视图已清理。遗留/风险：刷新会按已展开库数量增加 IPC 查询（展开越多请求越多）；多个库并行重载共用 `schemaLoading`/`loadingDatabase` 单值状态，加载提示可能显示最后一个库；MySQL/MariaDB/Percona 刷新路径代码相同但未在真实实例复验；未做人工真机点验（脚本驱动真实 Electron）。
+
+- **W-20261207-03 展开左侧对象树也触发刷新**：诉求是展开左侧树状结构时也要刷新，不必再点「刷新对象」。变更：`Sidebar.expandConnection` 在重新展开一个已有 ready browse 会话的连接时，先收起表子对象展开状态并调用 `onRefreshBrowse`（复用刷新按钮路径：重取数据库列表并重载已加载的所有库）；`ObjectTree` 新增 `onReloadDatabase`，数据库节点从收起变为展开（箭头或点击库名）时，已有缓存则强制重载该库对象，没有缓存则按需加载；点非当前库名仍先切库，未缓存时由切库加载以避免重复请求。`Sidebar` 新增 `onReloadBrowseDatabase`，`App` 新增 `reloadBrowseDatabase`（只强制重载该库，不清空表子对象缓存）。涉及 `src/renderer/src/App.tsx`、`src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/components/ObjectTree.tsx`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§5.1.2/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；真实 MSSQL 2016 双库（`master` 为当前库、`fanr` 通过箭头展开）——外部在 `fanr` 建视图 A 后收起再展开连接，视图 A 出现；再建视图 B 后收起再展开 `fanr` 节点，视图 B 出现；临时视图已清理。遗留/风险：重新展开会增加一次（连接级则为每个已加载库各一次）元数据查询，频繁折叠/展开会重复请求；重新展开连接会清空并收起表子对象（与刷新按钮一致）；展开数据库只重载对象列表、不清表子对象缓存，约束/触发器/索引仍走「刷新此项」；MySQL/MariaDB/Percona 未在真实实例复验；未人工真机点验（脚本驱动真实 Electron）。
+
+- **W-20261207-04 展开「表 / 视图 / 存储过程」文件夹也重新加载**：诉求是展开左侧树里的表、视图、存储过程文件夹也需要刷新加载。变更：`ObjectTree` 的文件夹按钮在从收起变为展开时调用 `onReloadDatabase(database)` 强制重载该库对象（没有该回调时回退 `onLoadDatabase` 按需加载），不再只渲染旧缓存；复用 W-20261207-03 在 `Sidebar`/`App` 接好的 `onReloadBrowseDatabase` → `reloadBrowseDatabase`（只强刷对象列表、不清表子对象缓存）。涉及 `src/renderer/src/components/ObjectTree.tsx`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§5.1.2/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；真实 MSSQL 2016（当前库 `master`、展开 `fanr`）收起「视图」文件夹后由外部连接在 `fanr` 建视图，再展开「视图」文件夹即可看到新视图与数量变化；临时视图已清理。遗留/风险：表/视图/存储过程三个文件夹各自展开都会触发一次整库 `schema.get`，连续展开会重复请求；表子对象缓存不受影响；MySQL/MariaDB/Percona 未在真实实例复验；未人工真机点验（脚本驱动真实 Electron）。
+
+- **W-20261207-05 修复左侧树已连接但删除视图提示会话未连接**：诉求是左侧对象树显示已连接，删除视图却提示「会话未打开，请重新连接」。原因：左侧树用的是 `browse-<connectionId>` 独立 browse 会话，树上的删除/重命名/表结构/复制 DDL 等动作通过 `withDatabase` 作用在**活动查询标签**上；启动恢复或手动断开后的标签按 W-20261118-05 不自动建连，而 `switchDatabase`/`ensureDatabase` 直接对未打开的会话调用 `schema.useDatabase`，主进程返回「会话未打开，请重新连接」并中止动作。变更：新增 `sessionsRef`（异步流程读取最新会话状态）、`openingSessions`（同一 id 的在途建连复用 Promise）与 `ensureTabSession`（未连接则按需建连、`opening` 时等待落定、`force` 强制重连，最长等待 15 秒）；`switchDatabase` 在 `USE` 前先确保会话，若主进程仍返回会话丢失则强制重连后重试一次；`executeDdlSql` / `executeDdlScript` 改用 `ensureTabSession`，并在 `ddl.execute` 返回会话丢失时重连重试一次；新增 `isSessionMissingMessage` 只匹配「会话未打开 / 会话已失效」。涉及 `src/renderer/src/App.tsx`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§5.1.2/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；真实 MSSQL 2016 双启动复现——第一次启动创建连接并打开查询标签（已连接）后保存草稿退出，第二次启动该标签恢复为未连接，展开左侧树后右键视图「删除视图…」：修复后无「会话未打开」提示，删除确认弹窗正常打开并执行成功，视图从库中删除；临时视图已清理。遗留/风险：按需建连会新建物理连接（仍保持一标签一物理连接，不复用 browse 会话）；`opening` 等待最多 15 秒；强制重连重试只在错误文本命中会话丢失时触发，其他错误仍原样展示；MySQL/MariaDB/Percona 未在真实实例复验；未人工真机点验（脚本驱动真实 Electron）。
+
+- **W-20261207-06 删除对象不再要求输入对象名**：诉求是删除 object（表/视图/存储过程/触发器/列）不需要输入对象名，只要弹出提示并再次确认即可删除。变更：`TableActionDialog` 移除 `confirmName` 输入与名称匹配校验，`drop-*` 模式保留危险弹窗、生成 SQL 预览和「删除操作不可撤销」提示，主按钮文案改为「确认删除」；`TableDesignTab` 删除列的预览页移除「输入表名确认删除列」，保留删除列警告，点「执行 DDL」即可执行。同步更新 `scripts/e2e-sqlite.mjs` 的删列/删表用例（不再填名称，删表点「确认删除」）。涉及 `src/renderer/src/components/TableActionDialog.tsx`、`src/renderer/src/components/TableDesignTab.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§3.7/§5/§6）、`prd/FEATURE_MATRIX.md`、`prd/SELF_TEST.md`。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过（E2E 覆盖删列与删表的新确认流程）。遗留/风险：按维护规则未改 `prd/PRD.md`（其 §“安全优先”仍写输入对象名确认，属文档偏差，待评审后同步）；删除仍通过菜单项 + 弹窗「确认删除」两次点击，但没有名称级别的防误删；未人工真机点验弹窗样式。
+
+- **W-20261207-07 表/视图/存储过程右键增加刷新**：诉求是左侧树的表、视图、存储过程节点右键也要能刷新。变更：`Sidebar` 的对象右键菜单（表/视图分支与存储过程分支）新增「刷新对象」，调用新增的 `refreshObjectNode`——取对象所在连接与库（缺库时回退 browse 会话当前库），先 `collapseExtrasFor` 收起表子对象，再走 `onRefreshBrowseDatabase` 强制重载该库对象并清空表子对象缓存。涉及 `src/renderer/src/components/Sidebar.tsx`、`prd/PROJECT_MASTER.md`（§5.1.2/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；真实 MSSQL 2016（当前库 `fanr`）外部新建视图后，直接右键存储过程「刷新对象」，树内立即出现新视图；表节点与视图节点的右键菜单均包含「刷新对象」；临时视图已清理。遗留/风险：刷新粒度为整库对象列表，不是只刷新单个对象；会清空该会话的表子对象缓存（展开中的约束/触发器/索引会被收起）；MySQL/MariaDB/Percona 未在真实实例复验；未人工真机点验（脚本驱动真实 Electron）。
 
 ## 7. 附录：旧文档合并映射
 

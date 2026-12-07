@@ -38,7 +38,6 @@ export function TableActionDialog({
   onExecute,
 }: TableActionDialogProps) {
   const [newName, setNewName] = useState('');
-  const [confirmName, setConfirmName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -60,12 +59,11 @@ export function TableActionDialog({
             : buildDropObject(dialect, name, kind);
 
   const sql = generated.ok ? generated.sql : '';
-  const requiresConfirmName = mode.startsWith('drop-');
-  const destructive = requiresConfirmName || mode === 'disable-trigger';
-  const confirmed = !requiresConfirmName || confirmName.trim() === name;
+  const isDrop = mode.startsWith('drop-');
+  const destructive = isDrop || mode === 'disable-trigger';
 
   const run = async () => {
-    if (!generated.ok || !sql || !confirmed || busy) return;
+    if (!generated.ok || !sql || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -137,16 +135,6 @@ export function TableActionDialog({
                 onChange={(event) => setNewName(event.target.value)}
               />
             </label>
-          ) : requiresConfirmName ? (
-            <label className="field">
-              <span>输入对象名确认</span>
-              <input
-                autoFocus
-                value={confirmName}
-                placeholder={name}
-                onChange={(event) => setConfirmName(event.target.value)}
-              />
-            </label>
           ) : null}
 
           {generated.ok ? (
@@ -166,9 +154,9 @@ export function TableActionDialog({
           )}
           <p className="form-note">{ddlTransactionHint(dialect)}</p>
 
-          {requiresConfirmName && (
+          {isDrop && (
             <p className="form-note">
-              确认名称匹配后才能执行；删除操作不可撤销，建议先备份。
+              删除操作不可撤销，建议先备份；确认无误后点击「确认删除」。
             </p>
           )}
 
@@ -183,10 +171,10 @@ export function TableActionDialog({
           <button
             type="button"
             className={`btn ${destructive ? 'btn-danger' : 'btn-primary'}`}
-            disabled={busy || !generated.ok || !confirmed}
+            disabled={busy || !generated.ok}
             onClick={() => void run()}
           >
-            {busy ? '执行中…' : '执行'}
+            {busy ? '执行中…' : isDrop ? '确认删除' : '执行'}
           </button>
         </footer>
       </div>

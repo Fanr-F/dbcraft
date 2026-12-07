@@ -71,6 +71,9 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   关闭左侧树，双击连接重连；双击连接只打开左侧树，右击 →「查询」才创建 tab + session；删除连接不强制关闭已有 session。
   启动恢复标签时不再静默建连（W-20261118-05）：标签保持「未连接」，由标签右键「连接 / 重连」或首次执行按需建立 session；
   新增启动/恢复逻辑时不要重新引入自动批量建连。
+  左侧树显示的是 browse 会话，树上的删除/重命名/表结构/复制 DDL 等动作作用在活动标签上，活动标签可能未连接：
+  `switchDatabase` 必须先 `ensureTabSession` 再 `USE`，主进程返回「会话未打开/会话已失效」时要强制重连并重试一次
+  （W-20261207-05）；不要再新增直接调用 `schema.useDatabase` / `ddl.execute` 而不确保会话的树操作路径。
 - `src/shared/ipc-contract.ts` 是 IPC 唯一契约；新增/修改通道时同步更新
   `src/main/ipc/schemas.ts`、`src/main/ipc/router.ts`、`src/preload/index.ts`。
 - `src/main/services/ConnectionManager.ts` 持有 sessions；`DatabaseSession` 是驱动接口；
@@ -154,6 +157,12 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   `SchemaObject.type` 含 `procedure`。UI 入口是 `components/ObjectTree.tsx`，数据库/表子对象按需加载；
   展开状态由 `Sidebar` 受控并按连接存 `localStorage`（表子对象展开键不跨重启），不要在 `ObjectTree` 内改回组件局部状态；
   表数据页把所属库写入 `QueryTab.table.database`，查询/元数据/DML 前用 `ensureDatabase` 切回该库。
+  对象树刷新（顶部「刷新对象」、DDL 成功后的自动刷新、重新展开连接/库节点）必须重载会话**已加载的所有库**，
+  不能只刷当前库：树可以同时展开多个库，只刷 `currentDatabase` 会让非当前库里新建的视图/表一直停在旧缓存，
+  只能断开重连才出现（`loadDatabases` 里的 `reloadLoadedDatabases`，W-20261207-02/03）。
+  展开即刷新：重新展开连接走 `Sidebar.expandConnection` → `onRefreshBrowse`；展开已加载过的数据库节点、
+  以及展开「表 / 视图 / 存储过程」文件夹都走 `ObjectTree.onReloadDatabase` → `reloadBrowseDatabase`
+  （只强刷该库对象、不清表子对象缓存），不要改回只渲染缓存或只按需加载。
   MySQL 补全的系统库/列路径已在 MySQL 8.4 真实实例回归；MySQL / MariaDB 多库对象树其余路径仍需真实实例回归。
   表子对象的「新建」模板在 `shared/dialect/table-extra-templates.ts`，只打开查询、不自动执行；
   具体项「查看 SQL」走 `schema:table-extra-ddl` → `DatabaseSession.tableExtraDdl(database, table, kind, name)`，
@@ -235,8 +244,10 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - SQLite 打开遇到锁/权限错误会回退 `readonly`，会话标记 `isReadOnly`；UI 只把它当提示并禁用建表，
   不要宣称这是写保护（数据库仍会拒绝写入并返回原生错误）。
 - 开发/测试启动（`e2e:sqlite`、`smoke`）通过 `--user-data-dir` 指向临时目录，不要污染真实 `%APPDATA%`。
-- UI DDL 的删除列/表/视图必须让用户输入对象名确认；重命名/加列/删列/索引先生成 SQL 预览，再走 `ddl:execute`，
-  不要直接执行未经预览的语句。
+- UI DDL 的删除列/表/视图/存储过程/触发器不再要求输入对象名（W-20261207-06），但必须保留危险确认弹窗、
+  生成 SQL 预览和不可撤销提示（`TableActionDialog` 主按钮「确认删除」、`TableDesignTab` 删除列警告）；
+  重命名/加列/删列/索引先生成 SQL 预览，再走 `ddl:execute`，不要直接执行未经预览的语句。
+  `prd/PRD.md` 仍写着「输入对象名确认」，属文档偏差，不要据此把输入框加回来。
 - 查询历史由主进程在 `executeQuery` 内写入元数据库（内存队列 + 定时落库，关闭元数据库前 flush；
   SQL 文本本地明文保存，符合 PRD；但日志仍不得记录 SQL 文本）。关闭标签经 `history:record`
   以 `status=saved` / `source=closed-tab` 写入：同连接同 SQL 已有记录时覆盖最近一条（只刷新来源与时间，
