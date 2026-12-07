@@ -129,6 +129,29 @@ try {
   // 保存连接只写配置；点击连接打开对象树，右击「查询」创建 tab + session。
   await page.locator('.connection-item').first().click();
   await page.waitForSelector('.object-tree-body', { timeout: 20000 });
+  // 回归（W-20261207-10）：未打开查询标签时，展开连接也应显示 SQL Server Agent，
+  // 作业列表通过该连接的 browse 会话加载。
+  await page.waitForSelector('.agent-tree', { timeout: 10000 });
+  assert(
+    await page
+      .locator('.agent-tree .tree-item', { hasText: 'SQL Server Agent' })
+      .first()
+      .isVisible(),
+    'SQL Server Agent should be visible without a query tab',
+  );
+  await page.locator('.agent-tree .tree-item', { hasText: '作业' }).first().click();
+  await page.waitForFunction(
+    () => {
+      const tree = document.querySelector('.agent-tree');
+      return Boolean(tree) && !tree.textContent?.includes('正在加载作业');
+    },
+    null,
+    { timeout: 20000 },
+  );
+  assert(
+    !(await page.locator('.agent-tree .tree-error-text').count()),
+    'SQL Server Agent jobs should load through the browse session',
+  );
   await page.locator('.connection-item').first().click({ button: 'right' });
   await page.getByRole('menuitem', { name: '查询', exact: true }).click();
   await page.waitForFunction(

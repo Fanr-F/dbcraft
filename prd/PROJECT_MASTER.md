@@ -505,7 +505,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 
 已实现（左侧对象树展开 + 作业详情页签）：
 
-- 对象树：MSSQL 连接下 `SQL Server Agent → 作业` 可逐级展开，作业直接列在树中（启用状态点、禁用/MSX 标记、上次结果 tooltip），受对象搜索框过滤；单击选中，双击打开详情页签，同一作业重复打开聚焦已有详情页签。Agent 节点固定在该连接对象树最后；空作业列表不再显示“没有作业”。不再单独打开作业列表页签（与 PRD 4.8.2 的列表页签不同）。
+- 对象树：MSSQL 连接下 `SQL Server Agent → 作业` 可逐级展开，作业直接列在树中（启用状态点、禁用/MSX 标记、上次结果 tooltip），受对象搜索框过滤；单击选中，双击打开详情页签，同一作业重复打开聚焦已有详情页签。Agent 节点固定在该连接对象树最后；空作业列表不再显示“没有作业”。不再单独打开作业列表页签（与 PRD 4.8.2 的列表页签不同）。展开 MSSQL 连接（browse 会话就绪）即显示 Agent，不再要求先打开查询标签；作业列表与树内启停走该连接的 browse 会话，缓存按保存连接 id 区分（W-20261207-10）。
 - 作业详情页签：基本信息、步骤（序号/名称/子系统/成功失败动作/命令摘要，T-SQL 步骤可在编辑器打开命令/复制）、计划（频率描述/下次运行/共享标记）、运行历史（最近 100/500 条，失败消息红色）。
 - 生命周期：启动/停止/启用/禁用，操作期间按钮置灰；停止/禁用二次确认；禁用作业启动被拒绝；失败原样展示 SQL Server 原生错误；操作成功后详情页与左侧作业树刷新。
 - 脚本化编辑：生成 `USE msdb` + `GO` + `sp_update_job` / `sp_update_jobstep` / `sp_update_schedule`，在编辑器打开；共享计划警告；步骤/计划用生成时 id 快照。
@@ -579,6 +579,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 | E2E 取消断言过弱 | 增加同标签重连、失败提示等断言 |
 | RevoGrid 开发模式结果空白 | Vite 预打包会拆坏 RevoGrid/Stencil 懒加载入口，`optimizeDeps.exclude` 排除两包后，`npm run dev` 下 SQLite/MSSQL 结果正常渲染 |
 | MSSQL 跨库表双击退回默认库 | `runQuery` 在 `sessions` 快照过期重新 `openTabSession` 时必须带上 `tab.table.database`，否则会话被重开到连接默认库，跨库表数据页报 `Invalid object name`；`e2e:mssql` 在 tempdb 建临时表回归 |
+| MSSQL 跨库表页不执行查询 | 双击表打开表数据页时，`switchDatabase` 从旧的 `tabs` / `connections` 闭包查找刚创建的新标签失败，`ensureDatabase` 返回 false，`runQuery` 静默退出（结果区停在「尚未执行」）；改为读取 `tabsRef` / `connectionsRef` 的最新值，`e2e:mssql` 跨库用例恢复通过（W-20261207-11） |
 | 表数据页 Ctrl+V 静默失效 | 双击表后 DOM 焦点仍在对象树上，浏览器不会向网格派发 paste；打开后延迟聚焦网格宿主，未点选单元格按行尾追加，点选后按单元格改写；workspace 内非编辑器焦点也接管粘贴 |
 | MSSQL 表格提交「无法开启事务」 | `applyTableEdits` 曾用 execSql 单独发 `BEGIN TRANSACTION`，批处理结束时事务仍打开，SQL Server 报错误 266；改为 tedious 原生 `beginTransaction/commitTransaction/rollbackTransaction`，查询/脚本路径的事务控制语句也统一路由 |
 
@@ -1357,7 +1358,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 
 - [~] 作业树增加显式刷新入口（对象树顶部刷新已联动作业；详情页有刷新按钮，待真机验收）
 - [~] 作业树右键：启动/停止/启用/禁用、复制作业名已实现；「在编辑器中打开」仍缺（W-20261109-100）
-- [~] SQL Server Agent 节点在非 MSSQL 时隐藏、未连接时显示连接状态；禁用态由连接/权限错误覆盖
+- [~] SQL Server Agent 节点在非 MSSQL 时隐藏；MSSQL 连接展开树（browse 会话就绪）即显示，不再要求先打开查询标签；作业列表与树内启停走该连接的 browse 会话，多个展开的 MSSQL 连接各自维护折叠/缓存状态（W-20261207-10；typecheck/test:mssql/build/e2e:sqlite/e2e:mssql 通过，真实 SQL Server 2016 验证节点与作业列表，树内启停待人工验收）
 - [ ] 表/视图/作业的空态文案统一（“无表/无视图/没有作业”）
 - [ ] 作业树「在编辑器中打开」
 - [~] 树节点键盘操作：上下移动、左右展开/收起、Home/End、Enter 打开（W-20261118-06；Playwright 真实 Electron 验证）
@@ -1522,6 +1523,8 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 | 2026-12-04 | W-20261204-13 未连接标签空心绿圈 | build 通过，人工待验收 | 只改 `.tab-state.is-disconnected` 配色；E2E 不断言颜色 |
 | 2026-12-07 | W-20261207-08 MOD-09 对象搜索 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖 Ctrl+Shift+F 打开、名称搜索、类型切换、预览、双击打开定义；MySQL/MSSQL 未在 UI 中人工点验 |
 | 2026-12-07 | W-20261207-09 执行中状态与取消语句上限 | typecheck/test:sql-script/build/e2e:sqlite 通过，人工待验收 | 首次 e2e 在既有分隔条拖动断言上偶发失败，重跑通过；执行中占位需人工查看深色/浅色主题 |
+| 2026-12-07 | W-20261207-10 无查询标签也可查看 Agent | typecheck/test:mssql/build/e2e:sqlite/e2e:mssql 通过，人工待验收 | 真实 SQL Server 2016 + Electron 验证「无查询标签 → 展开连接 → 显示 Agent → 展开作业」；树内启停未在 UI 中点击 |
+| 2026-12-07 | W-20261207-11 跨库表页恢复正常执行 | typecheck/build/e2e:mssql 通过 | `switchDatabase` 改用 `tabsRef`/`connectionsRef`；`e2e:mssql` 从失败恢复到通过 |
 
 ### 5.10 对象搜索（MOD-09）
 
@@ -1920,6 +1923,10 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261207-08 实现 MOD-09 数据库对象搜索**：诉求是按 `prd/OBJECT_SEARCH_DESIGN.md` 开发数据库对象搜索。变更：新增 `ObjectSearchTab` 搜索页签（工具栏按钮 / `Ctrl+Shift+F` / 对象树搜索框 Enter / 数据库与文件夹右键），当前连接内按名称或定义搜索存储过程、函数、视图、触发器、表；默认当前库、代码对象、不含系统对象，可切所有可见库（上限 100）；结果按类型分组、名称/定义标记、片段高亮、定义预览、打开编辑器/复制 DDL/生成调用 SQL/查看数据；搜索复用 `browse-<connectionId>` 会话，不额外建物理连接、不阻塞 SQL 标签；`ConnectionManager.searchObjects` 负责逐库查询、进度、取消、单库失败降级、全局排序与截断，不写查询历史，日志不记录关键字/SQL/定义。新增 `DatabaseSession.searchObjects` 与 MSSQL/MySQL/SQLite 纯 SQL 构造器（MariaDB 复用 MySQL），扩展 `DdlObjectKind` 为 function/trigger、`getDdl(sessionId,name,kind,{database})` 与跨库 DDL 读取；新增 `search:objects/cancel/progress` IPC、zod、preload；新增 `test:object-search`（类型/排序/片段/三个方言 SQL 与映射）；`format` 默认改为 `Shift+Alt+F`、对象搜索默认 `Ctrl+Shift+F`，旧设置自动迁移。涉及 `src/shared/ipc-contract.ts`、`src/shared/object-search.ts`（新增）、`src/shared/dialect/system-databases.ts`（新增）、`src/shared/settings.ts`、`src/main/services/DatabaseSession.ts`、`ConnectionManager.ts`、`services/{mssql,mysql,sqlite}/object-search.ts`（新增）、四个 session、`src/main/ipc/{schemas,router}.ts`、`src/preload/index.ts`、`src/renderer/src/components/{ObjectSearchTab,Workspace,Toolbar,Sidebar,ObjectTree,SettingsDialog}.tsx`、`src/renderer/src/{App.tsx,types.ts,styles.css}`、`scripts/test-object-search.mjs`（新增）、`scripts/test-settings.mjs`、`scripts/e2e-sqlite.mjs`、`scripts/self-test.mjs`、`package.json`、`AGENTS.md`、`README.md`、`prd/PROJECT_MASTER.md`（§3/§5/§6）、`prd/FEATURE_MATRIX.md`、`prd/SELF_TEST.md`、`prd/OBJECT_SEARCH_DESIGN.md`。验证：`npm run typecheck`、`npm run test:object-search`、`npm run test:settings`、`npm run build`、`npm run test:a11y`、`npm run e2e:sqlite`（新增搜索页签/预览/打开定义用例）、`npm run self-test` 通过（self-test 首次运行遇到既有网格右键选区偶发失败，重跑通过）；MySQL 8.0.44 临时库验证名称/定义搜索与视图/例程/触发器 SQL，`npm run check:mysql` 通过；MSSQL 2016 SP2 临时库验证 `sys.all_objects`/`sys.sql_modules` 搜索与跨库 DDL 读取；MariaDB/Percona 未启动真实实例。遗留/风险：MariaDB/Percona 真实实例回归、MySQL/MSSQL UI 人工验收、大实例性能/取消体验仍待补；搜索结果导出、正则、跨连接搜索属 v1.x；SQLite 附加库的「查看数据」改为带库名前缀的查询标签（表数据页仍只支持 main）；`prd/PRD.md` 未改，MOD-09 是否入 v1.0 P0 仍待评审；未人工真机点验（E2E 驱动真实 Electron）。
 
 - **W-20261207-09 执行中状态占位并取消编辑器语句上限**：诉求是查询执行时「结果」标题栏与结果网格都显示执行中，不要继续显示上一次执行的结果；同时取消单次最多执行 50 条语句的限制。变更：`Workspace` 在 `running` 时把结果面板标题栏右侧摘要替换为旋转指示 + 「执行中…」，结果区改为 `.result-running` 占位（不再渲染上一次的错误、驱动消息、多语句结果块或 `ResultGrid`）；新增 `.result-running` / `.result-running-spinner` / `.result-running-hint` 样式（深色/浅色主题）。`splitSqlStatements` 签名改为 `(sql, dialect?, limit = Infinity)`，默认不限制语句条数；`App` 编辑器多语句调用不再传 50；`statementAtCursor` 不再传 1000；`TableDesignTab`、`SqlScriptDialog` 保留各自显式上限；`query:execute-script` 的 zod schema 移除 `.max(50)`。涉及 `src/renderer/src/components/Workspace.tsx`、`src/renderer/src/utils/sql-script.ts`、`src/renderer/src/App.tsx`、`src/renderer/src/components/TableDesignTab.tsx`、`src/renderer/src/components/SqlScriptDialog.tsx`、`src/main/ipc/schemas.ts`、`src/renderer/src/styles.css`、`scripts/test-sql-script.mjs`、`prd/PROJECT_MASTER.md`（§3.4.2/§5.4/§5.6/§5.9/§6）。验证：`npm run typecheck`、`npm run test:sql-script`（默认 120 条不再报错、显式 limit 仍生效、`GO n` 超限仍拒绝）、`npm run build`、`npm run e2e:sqlite` 通过（首次运行在既有「分隔条拖动」断言上偶发失败，重跑通过）。遗留/风险：执行中会卸载旧网格，结果返回后重新挂载，滚动位置与网格内部焦点不保留；结果区占位未覆盖取消后到响应返回之间的短暂窗口；DDL 脚本弹窗与 `ddl:execute` 仍保留 ≤50 条、单条 ≤100 KB 的事务性限制；未在真实 Electron 中人工查看深色/浅色主题，也未专门用慢查询录制执行中态。
+
+- **W-20261207-10 无查询标签也可查看 SQL Server Agent**：诉求是 MSSQL 连接后，在没有创建查询标签的情况下左侧对象树看不到 `SQL Server Agent`。原因：`Sidebar` 只在 `browseCanManage`（展开且该连接是当前活动标签的连接）时渲染 Agent 节点，`agentAvailable` 又依赖 `activeConnection`；没有查询标签时 `activeTab` 为空，节点整段消失。作业列表与动作也只使用 `activeTab.id` 的会话，无法脱离查询标签工作。变更：对象树里的 Agent 改为按连接渲染——`canShowAgent(connection)` 判断连接已展开、MSSQL 且 browse 会话就绪，不再要求活动标签；作业缓存 `agentJobsByConnection`、加载态 `agentJobsLoadingByConnection` 按保存连接 id 区分，Agent 折叠/作业展开状态也按连接 key 保存；`loadAgentJobs(connectionId)`、`runAgentJobActionFromTree(connectionId, ...)` 走 `browse-<connectionId>` 会话（未就绪时 `ensureBrowseSession`），`openAgentJobDetail(connectionId, jobName)` 仍打开独立详情页签；对象树刷新按钮联动该连接的 Agent 刷新；关闭 browse 会话时清理对应缓存。涉及 `src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/App.tsx`、`scripts/e2e-mssql.mjs`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§3.4.8/§5.2/§5.9/§6）。验证：`npm run typecheck`、`npm run test:mssql`、`npm run build`、`npm run e2e:sqlite`、`npm run e2e:mssql` 通过；`e2e:mssql` 在真实 SQL Server 2016 上新增断言——保存连接并展开对象树、尚未创建查询标签时 `SQL Server Agent` 节点可见，点击「作业」后通过 browse 会话完成加载。遗留/风险：树内「启动/停止/启用/禁用」尚未在 UI E2E 中点击（避免在用户实例上创建测试作业），仍待人工验收；树内 Agent 动作现在写 browse 会话的 agent-control 历史，与详情页签（独立会话）来源一致但会话 id 不同；多连接同时展开时每个 Agent 节点独立请求作业列表，暂无跨连接分页/合并优化。
+
+- **W-20261207-11 修复 MSSQL 跨库表数据页不执行查询**：在跑 `e2e:mssql` 验证 Agent 时发现，双击 tempdb 里的表后表数据页停在「尚未执行」，网格不出现数据（HEAD 同样可复现，与本轮 Agent 改动无关）。原因：`openTableDataFromBrowse` 创建新标签后立即调用 `loadTableMeta` / `runQuery`，二者最终进入 `switchDatabase(tabId, database)`；`switchDatabase` 从当前异步流程的旧闭包里查 `tabs.find(...)` 和 `connections.find(...)`，看不到刚 `setTabs` 的新标签，`sessionTab` 为 null，直接返回 false，`runQuery` 在 `ensureDatabase` 处静默退出。变更：`switchDatabase` 改用 `tabsRef.current` / `connectionsRef.current` 读取最新标签与连接（与 W-20261207-05 的 `sessionsRef` 同一思路）。涉及 `src/renderer/src/App.tsx`、`prd/PROJECT_MASTER.md`（§3.5.2/§5.9/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite`、`npm run e2e:mssql` 通过；修复前 `e2e:mssql` 稳定卡在跨库表 `cross-alpha` 断言，修复后完整通过（含 Agent 新断言）。遗留/风险：`ensureDatabase` 仍读渲染闭包里的 `currentDatabaseByTab`，会多执行一次 `USE`/库对象加载（幂等，不影响结果）；未做人工真机点验。
 
 ## 7. 附录：旧文档合并映射
 

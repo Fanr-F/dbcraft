@@ -629,10 +629,15 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scriptOpen, setScriptOpen] = useState(false);
   const [agentRefreshKey, setAgentRefreshKey] = useState(0);
-  const [agentJobsByTab, setAgentJobsByTab] = useState<
+  /** 对象树里的 Agent 作业缓存，按保存连接 id 区分（走该连接的 browse 会话）。 */
+  const [agentJobsByConnection, setAgentJobsByConnection] = useState<
     Record<string, { jobs: AgentJobSummary[]; error: string | null }>
   >({});
-  const [agentJobsLoadingTab, setAgentJobsLoadingTab] = useState<string | null>(null);
+  const [agentJobsLoadingByConnection, setAgentJobsLoadingByConnection] = useState<
+    Record<string, boolean>
+  >({});
+  /** 并发保护：状态更新前避免同一连接重复发起作业列表请求。 */
+  const agentJobsLoadingRef = useRef<Record<string, boolean>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const tabCounter = useRef(
@@ -976,7 +981,6 @@ export default function App() {
       !connections.some((connection) => connection.id === activeTab.connectionId),
   );
   const activeSchema = schemas[activeTab.id] ?? [];
-  const activeAgentJobs = agentJobsByTab[activeTab.id] ?? null;
   const activeAgentJob =
     activeTab.kind === 'agent-detail' ? (activeTab.agentJob ?? null) : null;
   const activeRun = runs[activeTab.id] ?? EMPTY_RUN;
@@ -1378,11 +1382,13 @@ export default function App() {
     const api = window.dbcraft;
     if (!api) return false;
     // SQLite 是单库（main/main 之外的 ATTACH 也不通过 USE 切换），直接当作已切换。
-    const tab = tabs.find((item) => item.id === tabId);
+    // 用 ref 读取最新标签/连接：双击表打开表数据页时，新标签刚 setTabs，
+    // 当前异步流程的闭包里还看不到它，否则跨库表页会被误判成“没有可用连接”。
+    const tab = tabsRef.current.find((item) => item.id === tabId);
     const connectionId = tabId.startsWith('browse-')
       ? tabId.slice('browse-'.length)
       : tab?.connectionId;
-    const connection = connections.find((item) => item.id === connectionId);
+    const connection = connectionsRef.current.find((item) => item.id === connectionId);
     if (connection?.input.type === 'sqlite') return true;
     invalidateUserMetadata(tabId);
     // 启动恢复/手动断开后的标签可能还没有会话；直接 USE 会让主进程返回
@@ -1552,11 +1558,16 @@ export default function App() {
       delete next[tabId];
       return next;
     });
-    setAgentJobsByTab((current) => {
-      const next = { ...current };
-      delete next[tabId];
-      return next;
-    });
+    if (tabId.startsWith('browse-')) {
+      // browse 会话关闭后，该连接的 Agent 作业缓存也会过期。
+      const connectionId = tabId.slice('browse-'.length);
+      setAgentJobsByConnection((current) => {
+        if (!(connectionId in current)) return current;
+        const next = { ...current };
+        delete next[connectionId];
+        return next;
+      });
+    }
     setTransactions((current) => {
       const next = { ...current };
       delete next[tabId];
@@ -1702,8 +1713,8 @@ export default function App() {
     }
     // 对象树顶部的刷新按钮同时刷新对应 MSSQL 连接的 Agent 作业。
     const connection = connections.find((item) => item.id === connectionId);
-    if (connection?.input.type === 'mssql' && connectionId === activeTab.connectionId) {
-      void loadAgentJobs();
+    if (connection?.input.type === 'mssql') {
+      void loadAgentJobs(connectionId);
     }
   };
 
@@ -4796,22 +4807,27 @@ export default function App() {
     );
   };
 
-  const loadAgentJobs = async () => {
-    const connection = activeConnection;
+  /**
+   * 对象树里的 Agent 作业列表使用该连接的 browse 会话，
+   * 因此没有打开查询标签也能列出作业。
+   */
+  const loadAgentJobs = async (connectionId: string) => {
+    const connection = connectionsRef.current.find((item) => item.id === connectionId);
     if (!connection || connection.input.type !== 'mssql') return;
-    const sessionId = activeTab.id;
-    if (agentJobsLoadingTab === sessionId) return;
+    if (agentJobsLoadingRef.current[connectionId]) return;
 
-    setAgentJobsLoadingTab(sessionId);
+    agentJobsLoadingRef.current[connectionId] = true;
+    setAgentJobsLoadingByConnection((current) => ({ ...current, [connectionId]: true }));
     try {
-      let ready = sessions[sessionId]?.status === 'ready';
+      const sessionId = browseSessionId(connectionId);
+      let ready = sessionsRef.current[sessionId]?.status === 'ready';
       if (!ready) {
-        ready = await openTabSession(activeTab, connection.id);
+        ready = await ensureBrowseSession(connectionId);
       }
       if (!ready) {
-        setAgentJobsByTab((current) => ({
+        setAgentJobsByConnection((current) => ({
           ...current,
-          [sessionId]: { jobs: [], error: '会话未就绪，请先重连。' },
+          [connectionId]: { jobs: [], error: '会话未就绪，请先展开并连接左侧树。' },
         }));
         return;
       }
@@ -4819,53 +4835,80 @@ export default function App() {
       const api = window.dbcraft;
       if (!api) throw new Error('未检测到 Electron IPC 桥接。');
       const result = await api.agent.list(sessionId, '', 0, 1000);
-      setAgentJobsByTab((current) => ({
+      setAgentJobsByConnection((current) => ({
         ...current,
-        [sessionId]: result.ok
+        [connectionId]: result.ok
           ? { jobs: result.jobs, error: null }
           : { jobs: [], error: result.message },
       }));
     } catch (cause) {
-      setAgentJobsByTab((current) => ({
+      setAgentJobsByConnection((current) => ({
         ...current,
-        [sessionId]: {
+        [connectionId]: {
           jobs: [],
           error: cause instanceof Error ? cause.message : String(cause),
         },
       }));
     } finally {
-      setAgentJobsLoadingTab((current) => (current === sessionId ? null : current));
+      delete agentJobsLoadingRef.current[connectionId];
+      setAgentJobsLoadingByConnection((current) => {
+        if (!current[connectionId]) return current;
+        const next = { ...current };
+        delete next[connectionId];
+        return next;
+      });
     }
   };
 
-  const onAgentChanged = () => {
+  const onAgentChanged = (connectionId?: string) => {
     setAgentRefreshKey((value) => value + 1);
-    setAgentJobsByTab({});
-    void loadAgentJobs();
+    const target = connectionId ?? activeConnection?.id;
+    if (!target) return;
+    setAgentJobsByConnection((current) => {
+      if (!(target in current)) return current;
+      const next = { ...current };
+      delete next[target];
+      return next;
+    });
+    void loadAgentJobs(target);
   };
 
   const runAgentJobActionFromTree = async (
+    connectionId: string,
     jobName: string,
     action: 'start' | 'stop' | 'enable' | 'disable',
   ) => {
-    const connection = activeConnection;
+    const connection = connectionsRef.current.find((item) => item.id === connectionId);
     const api = window.dbcraft;
     if (!connection || connection.input.type !== 'mssql' || !api) return;
     if (action === 'stop' && !window.confirm('停止会中断当前运行，确定继续吗？')) return;
     if (action === 'disable' && !window.confirm('禁用后该作业的后续计划不再运行，确定继续吗？')) {
       return;
     }
-    const result = await api.agent.action(activeTab.id, jobName, action, {
+
+    const sessionId = browseSessionId(connectionId);
+    let ready = sessionsRef.current[sessionId]?.status === 'ready';
+    if (!ready) {
+      ready = await ensureBrowseSession(connectionId);
+    }
+    if (!ready) {
+      showNotice('error', '会话未就绪，请先展开并连接左侧树。');
+      return;
+    }
+
+    const result = await api.agent.action(sessionId, jobName, action, {
       connectionId: connection.id,
       connectionName: connection.input.name,
       database: connection.input.database,
     });
     showNotice(result.ok ? 'info' : 'error', result.message);
-    if (result.ok) onAgentChanged();
+    if (result.ok) onAgentChanged(connectionId);
   };
 
-  const openAgentJobDetail = (jobName: string) => {
-    const connection = activeConnection;
+  const openAgentJobDetail = (connectionId: string | null, jobName: string) => {
+    const connection = connectionId
+      ? connectionsRef.current.find((item) => item.id === connectionId)
+      : activeConnection;
     if (!connection || connection.input.type !== 'mssql') return;
 
     const existing = tabs.find(
@@ -5598,15 +5641,15 @@ export default function App() {
           onExportConnection={(id) => void exportConnectionConfig(id)}
           onExportAllConnections={() => void exportConnectionConfig()}
           onImportConnections={() => void importConnectionConfig()}
-          agentAvailable={activeConnection?.input.type === 'mssql'}
-          agentJobs={activeAgentJobs?.jobs ?? null}
-          agentJobsLoading={agentJobsLoadingTab === activeTab.id}
-          agentJobsError={activeAgentJobs?.error ?? null}
+          agentJobsByConnection={agentJobsByConnection}
+          agentJobsLoadingByConnection={agentJobsLoadingByConnection}
           activeAgentJob={activeAgentJob}
-          onLoadAgentJobs={() => void loadAgentJobs()}
-          onOpenAgentJob={openAgentJobDetail}
-          onAgentJobAction={(jobName, action) =>
-            void runAgentJobActionFromTree(jobName, action)
+          onLoadAgentJobs={(connectionId) => void loadAgentJobs(connectionId)}
+          onOpenAgentJob={(connectionId, jobName) =>
+            openAgentJobDetail(connectionId, jobName)
+          }
+          onAgentJobAction={(connectionId, jobName, action) =>
+            void runAgentJobActionFromTree(connectionId, jobName, action)
           }
         />
 
@@ -5765,9 +5808,11 @@ export default function App() {
                 }
                 ready={activeRuntime?.status === 'ready'}
                 refreshKey={agentRefreshKey}
-                onOpenJob={openAgentJobDetail}
+                onOpenJob={(jobName) =>
+                  openAgentJobDetail(activeTab.connectionId ?? null, jobName)
+                }
                 onOpenScript={openAgentScript}
-                onChanged={onAgentChanged}
+                onChanged={() => onAgentChanged(activeConnection?.id)}
               />
             ) : null
           }

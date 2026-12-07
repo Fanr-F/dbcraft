@@ -153,6 +153,9 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   历史记录与 IPC 包装在 `services/mssql/agent.ts`；生命周期操作写 `source=agent-control` 历史，
   作业配置只生成 `sp_update_job*` 脚本、不直接改。UI 入口是对象树的 `SQL Server Agent → 作业`，
   展开后在树中直接列出作业（单击选中、双击打开详情页签）；不再单独开作业列表页签。
+  树内 Agent 使用该连接的 browse 会话（`browse-<connectionId>`），展开已连接的 MSSQL 连接即可查看，
+  不要求先打开查询标签；作业缓存/折叠状态按保存连接 id 区分，不要改回依赖 `activeTab.id`，
+  也不要为了显示 Agent 自动创建查询标签。
 - 多数据库对象树：MSSQL / MySQL 系由 `DatabaseSession.databases()` 列出可见库、`useDatabase()` 切库、
   `schema({ database })` 跨库取表/视图/存储过程、`tableExtras(database, table)` 取约束/触发器/索引；
   `SchemaObject.type` 含 `procedure`。UI 入口是 `components/ObjectTree.tsx`，数据库/表子对象按需加载；

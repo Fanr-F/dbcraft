@@ -134,17 +134,18 @@ interface SidebarProps {
   onExportConnection: (connectionId: string) => void;
   onExportAllConnections: () => void;
   onImportConnections: () => void;
-  /** MSSQL 连接下显示 SQL Server Agent 入口。 */
-  agentAvailable: boolean;
-  /** 当前活动会话的作业缓存；null 表示还没展开加载过。 */
-  agentJobs: AgentJobSummary[] | null;
-  agentJobsLoading: boolean;
-  agentJobsError: string | null;
+  /** 每个 MSSQL 连接的 Agent 作业缓存；缺省表示还没展开加载过。 */
+  agentJobsByConnection: Record<
+    string,
+    { jobs: AgentJobSummary[]; error: string | null } | undefined
+  >;
+  agentJobsLoadingByConnection: Record<string, boolean>;
   /** 当前详情页签对应的作业名，用于树中高亮。 */
   activeAgentJob: string | null;
-  onLoadAgentJobs: () => void;
-  onOpenAgentJob: (jobName: string) => void;
+  onLoadAgentJobs: (connectionId: string) => void;
+  onOpenAgentJob: (connectionId: string, jobName: string) => void;
   onAgentJobAction: (
+    connectionId: string,
     jobName: string,
     action: 'start' | 'stop' | 'enable' | 'disable',
   ) => void;
@@ -230,10 +231,8 @@ export function Sidebar({
   onExportConnection,
   onExportAllConnections,
   onImportConnections,
-  agentAvailable,
-  agentJobs,
-  agentJobsLoading,
-  agentJobsError,
+  agentJobsByConnection,
+  agentJobsLoadingByConnection,
   activeAgentJob,
   onLoadAgentJobs,
   onOpenAgentJob,
@@ -248,39 +247,66 @@ export function Sidebar({
       current[browseConnectionId] ? current : { ...current, [browseConnectionId]: true },
     );
   }, [browseConnectionId]);
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    tables: true,
-    views: true,
-    agent: true,
-    jobs: false,
-  });
+  /** Agent 折叠状态按连接区分；默认展开 SQL Server Agent，作业列表收起。 */
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [selectedAgentJob, setSelectedAgentJob] = useState<string | null>(null);
-  const toggleSection = (key: string) => {
-    const willExpand = !expandedSections[key];
-    setExpandedSections((current) => ({ ...current, [key]: willExpand }));
-    if (key === 'jobs' && willExpand) onLoadAgentJobs();
+  const agentSectionKey = (connectionId: string, section: 'agent' | 'jobs') =>
+    `${connectionId}:${section}`;
+  const isAgentSectionExpanded = (connectionId: string, section: 'agent' | 'jobs') =>
+    expandedSections[agentSectionKey(connectionId, section)] ?? section === 'agent';
+  const toggleAgentSection = (connectionId: string, section: 'agent' | 'jobs') => {
+    const willExpand = !isAgentSectionExpanded(connectionId, section);
+    setExpandedSections((current) => ({
+      ...current,
+      [agentSectionKey(connectionId, section)]: willExpand,
+    }));
+    if (section === 'jobs' && willExpand) onLoadAgentJobs(connectionId);
   };
 
-  // 切换标签/连接后，若作业树仍处于展开状态，自动加载新会话的作业。
-  useEffect(() => {
-    if (agentAvailable && expandedSections.jobs && agentJobs === null && !agentJobsLoading) {
-      onLoadAgentJobs();
-    }
-    // onLoadAgentJobs 每次渲染都是新函数；仅依赖影响加载条件的状态。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentAvailable, expandedSections.jobs, agentJobs, agentJobsLoading, activeConnectionId]);
+  /** 某个连接是否在树中显示 Agent：连接已展开、MSSQL 且 browse 会话已就绪。 */
+  const canShowAgent = (connection: SavedConnection) =>
+    Boolean(expandedConnections[connection.id]) &&
+    connection.input.type === 'mssql' &&
+    browseViews[connection.id]?.status === 'ready';
 
   const loadAgentJobsRef = useRef(onLoadAgentJobs);
   useEffect(() => {
     loadAgentJobsRef.current = onLoadAgentJobs;
   }, [onLoadAgentJobs]);
 
-  // 作业树展开时每 30 秒刷新一次，避免作业状态长期停留在旧值。
+  // 作业列表展开且当前还没有缓存时自动加载（按连接分别判断）。
   useEffect(() => {
-    if (!agentAvailable || !expandedSections.jobs) return;
-    const timer = window.setInterval(() => loadAgentJobsRef.current(), 30_000);
+    for (const connection of connections) {
+      if (!canShowAgent(connection)) continue;
+      if (!isAgentSectionExpanded(connection.id, 'jobs')) continue;
+      if (agentJobsByConnection[connection.id] !== undefined) continue;
+      if (agentJobsLoadingByConnection[connection.id]) continue;
+      loadAgentJobsRef.current(connection.id);
+    }
+    // canShowAgent / isAgentSectionExpanded 由下面这些状态派生。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    connections,
+    browseViews,
+    expandedConnections,
+    expandedSections,
+    agentJobsByConnection,
+    agentJobsLoadingByConnection,
+  ]);
+
+  // 作业列表展开时每 30 秒刷新一次，避免作业状态长期停留在旧值。
+  useEffect(() => {
+    const targets = connections.filter(
+      (connection) =>
+        canShowAgent(connection) && isAgentSectionExpanded(connection.id, 'jobs'),
+    );
+    if (targets.length === 0) return;
+    const timer = window.setInterval(() => {
+      for (const connection of targets) loadAgentJobsRef.current(connection.id);
+    }, 30_000);
     return () => window.clearInterval(timer);
-  }, [agentAvailable, expandedSections.jobs, activeConnectionId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connections, browseViews, expandedConnections, expandedSections]);
 
   const [treeQuery, setTreeQuery] = useState('');
   const [renaming, setRenaming] = useState<{ path: string; value: string } | null>(null);
@@ -298,6 +324,7 @@ export function Sidebar({
   const [jobMenu, setJobMenu] = useState<{
     x: number;
     y: number;
+    connectionId: string;
     job: AgentJobSummary;
   } | null>(null);
   const [objectMenu, setObjectMenu] = useState<{
@@ -391,7 +418,9 @@ export function Sidebar({
       [...Object.values(objectsByDatabase).flat(), ...schemaObjects].some((object) =>
         matchesName(object.name),
       ) ||
-      (agentJobs ?? []).some((job) => matchesName(job.name)));
+      (agentJobsByConnection[activeConnectionId ?? browseConnectionId ?? '']?.jobs ?? []).some(
+        (job) => matchesName(job.name),
+      ));
   const viewMatches = (connectionId: string) => {
     if (normalizedQuery.length === 0) return false;
     const view = browseViews[connectionId];
@@ -412,10 +441,6 @@ export function Sidebar({
           viewMatches(connection.id),
       )
     : connections;
-
-  const filteredJobs = (agentJobs ?? []).filter(
-    (job) => normalizedQuery.length === 0 || matchesName(job.name),
-  );
 
   const tree = useMemo(() => buildGroupTree(filteredConnections), [filteredConnections]);
   const hasGroups = filteredConnections.some(
@@ -459,94 +484,106 @@ export function Sidebar({
     }
   };
 
-  const renderAgentSection = () => (
-    <div className="agent-tree">
-      <button
-        type="button"
-        className="tree-row tree-item"
-        aria-expanded={expandedSections.agent}
-        title="SQL Server Agent 作业（监控 + 启停/启用/禁用）"
-        onClick={() => toggleSection('agent')}
-      >
-        <Icon
-          name="chevron"
-          size={12}
-          className={expandedSections.agent ? 'chevron' : 'chevron collapsed'}
-        />
-        <Icon name="play" size={14} />
-        <span>SQL Server Agent</span>
-      </button>
+  const renderAgentSection = (connectionId: string) => {
+    const jobsState = agentJobsByConnection[connectionId];
+    const agentJobs = jobsState?.jobs ?? null;
+    const agentJobsLoading = agentJobsLoadingByConnection[connectionId] === true;
+    const agentJobsError = jobsState?.error ?? null;
+    const filteredJobs = (agentJobs ?? []).filter(
+      (job) => normalizedQuery.length === 0 || matchesName(job.name),
+    );
+    const agentExpanded = isAgentSectionExpanded(connectionId, 'agent');
+    const jobsExpanded = isAgentSectionExpanded(connectionId, 'jobs');
 
-      {expandedSections.agent && (
-        <>
-          <button
-            type="button"
-            className="tree-row tree-item tree-child"
-            aria-expanded={expandedSections.jobs}
-            title="展开/收起作业列表"
-            onClick={() => toggleSection('jobs')}
-          >
-            <Icon
-              name="chevron"
-              size={12}
-              className={expandedSections.jobs ? 'chevron' : 'chevron collapsed'}
-            />
-            <Icon name="folder" size={14} />
-            <span>作业</span>
-            <span className="tree-count">
-              {agentJobsLoading ? '…' : agentJobs ? filteredJobs.length : ''}
-            </span>
-          </button>
+    return (
+      <div className="agent-tree">
+        <button
+          type="button"
+          className="tree-row tree-item"
+          aria-expanded={agentExpanded}
+          title="SQL Server Agent 作业（监控 + 启停/启用/禁用）"
+          onClick={() => toggleAgentSection(connectionId, 'agent')}
+        >
+          <Icon
+            name="chevron"
+            size={12}
+            className={agentExpanded ? 'chevron' : 'chevron collapsed'}
+          />
+          <Icon name="play" size={14} />
+          <span>SQL Server Agent</span>
+        </button>
 
-          {expandedSections.jobs &&
-            (agentJobsLoading ? (
-              <div className="tree-empty tree-child-2">正在加载作业…</div>
-            ) : agentJobsError ? (
-              <div
-                className="tree-empty tree-child-2 tree-error-text"
-                title={agentJobsError}
-              >
-                {agentJobsError}
-              </div>
-            ) : !agentJobs ? (
-              <div className="tree-empty tree-child-2">展开后加载作业</div>
-            ) : filteredJobs.length === 0 ? null : (
-              filteredJobs.map((job) => (
-                <button
-                  key={job.jobId}
-                  type="button"
-                  className={`tree-row tree-item tree-child-2 agent-job ${
-                    activeAgentJob === job.name || selectedAgentJob === job.name
-                      ? 'is-active'
-                      : ''
-                  }`}
-                  title={`${job.enabled ? '已启用' : '已禁用'} · 上次：${
-                    job.lastRunAt ?? '从未运行'
-                  } · ${agentRunStatusLabel(job.lastRunStatus)}${
-                    job.multiServer ? ' · 多服务器' : ''
-                  }；单击选中，双击打开详情`}
-                  onClick={() => setSelectedAgentJob(job.name)}
-                  onDoubleClick={() => onOpenAgentJob(job.name)}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    setSelectedAgentJob(job.name);
-                    setJobMenu({ x: event.clientX, y: event.clientY, job });
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') onOpenAgentJob(job.name);
-                  }}
+        {agentExpanded && (
+          <>
+            <button
+              type="button"
+              className="tree-row tree-item tree-child"
+              aria-expanded={jobsExpanded}
+              title="展开/收起作业列表"
+              onClick={() => toggleAgentSection(connectionId, 'jobs')}
+            >
+              <Icon
+                name="chevron"
+                size={12}
+                className={jobsExpanded ? 'chevron' : 'chevron collapsed'}
+              />
+              <Icon name="folder" size={14} />
+              <span>作业</span>
+              <span className="tree-count">
+                {agentJobsLoading ? '…' : agentJobs ? filteredJobs.length : ''}
+              </span>
+            </button>
+
+            {jobsExpanded &&
+              (agentJobsLoading ? (
+                <div className="tree-empty tree-child-2">正在加载作业…</div>
+              ) : agentJobsError ? (
+                <div
+                  className="tree-empty tree-child-2 tree-error-text"
+                  title={agentJobsError}
                 >
-                  <span className={`agent-job-dot ${job.enabled ? 'is-on' : 'is-off'}`} />
-                  <span>{job.name}</span>
-                  {job.multiServer && <span className="agent-job-tag">MSX</span>}
-                  {!job.enabled && <span className="agent-job-tag">禁用</span>}
-                </button>
-              ))
-            ))}
-        </>
-      )}
-    </div>
-  );
+                  {agentJobsError}
+                </div>
+              ) : !agentJobs ? (
+                <div className="tree-empty tree-child-2">展开后加载作业</div>
+              ) : filteredJobs.length === 0 ? null : (
+                filteredJobs.map((job) => (
+                  <button
+                    key={job.jobId}
+                    type="button"
+                    className={`tree-row tree-item tree-child-2 agent-job ${
+                      activeAgentJob === job.name || selectedAgentJob === job.name
+                        ? 'is-active'
+                        : ''
+                    }`}
+                    title={`${job.enabled ? '已启用' : '已禁用'} · 上次：${
+                      job.lastRunAt ?? '从未运行'
+                    } · ${agentRunStatusLabel(job.lastRunStatus)}${
+                      job.multiServer ? ' · 多服务器' : ''
+                    }；单击选中，双击打开详情`}
+                    onClick={() => setSelectedAgentJob(job.name)}
+                    onDoubleClick={() => onOpenAgentJob(connectionId, job.name)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      setSelectedAgentJob(job.name);
+                      setJobMenu({ x: event.clientX, y: event.clientY, connectionId, job });
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') onOpenAgentJob(connectionId, job.name);
+                    }}
+                  >
+                    <span className={`agent-job-dot ${job.enabled ? 'is-on' : 'is-off'}`} />
+                    <span>{job.name}</span>
+                    {job.multiServer && <span className="agent-job-tag">MSX</span>}
+                    {!job.enabled && <span className="agent-job-tag">禁用</span>}
+                  </button>
+                ))
+              ))}
+          </>
+        )}
+      </div>
+    );
+  };
 
   const renderConnection = (connection: SavedConnection) => {
     const active = connection.id === activeConnectionId;
@@ -825,7 +862,7 @@ export function Sidebar({
               }}
             />
 
-            {browseCanManage && agentAvailable && renderAgentSection()}
+            {canShowAgent(connection) && renderAgentSection(connection.id)}
           </div>
         )}
       </div>
@@ -1302,23 +1339,26 @@ export function Sidebar({
           items={[
             {
               label: '打开详情',
-              onSelect: () => onOpenAgentJob(jobMenu.job.name),
+              onSelect: () => onOpenAgentJob(jobMenu.connectionId, jobMenu.job.name),
             },
             {
               label: '启动作业',
               disabled: jobMenu.job.multiServer || !jobMenu.job.enabled || jobMenu.job.running,
-              onSelect: () => onAgentJobAction(jobMenu.job.name, 'start'),
+              onSelect: () =>
+                onAgentJobAction(jobMenu.connectionId, jobMenu.job.name, 'start'),
             },
             {
               label: '停止作业',
               disabled: jobMenu.job.multiServer,
-              onSelect: () => onAgentJobAction(jobMenu.job.name, 'stop'),
+              onSelect: () =>
+                onAgentJobAction(jobMenu.connectionId, jobMenu.job.name, 'stop'),
             },
             {
               label: jobMenu.job.enabled ? '禁用' : '启用',
               disabled: jobMenu.job.multiServer,
               onSelect: () =>
                 onAgentJobAction(
+                  jobMenu.connectionId,
                   jobMenu.job.name,
                   jobMenu.job.enabled ? 'disable' : 'enable',
                 ),
