@@ -16,7 +16,7 @@ export function SqlScriptDialog({ dialect, onClose, onExecute }: SqlScriptDialog
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [results, setResults] = useState<DdlStatementResult[] | null>(null);
-  const parsed = useMemo(() => splitSqlStatements(sql, 50, dialect), [sql, dialect]);
+  const parsed = useMemo(() => splitSqlStatements(sql, dialect, 50), [sql, dialect]);
 
   const run = async () => {
     if (!parsed.ok || busy) return;

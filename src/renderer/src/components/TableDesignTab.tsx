@@ -270,7 +270,7 @@ export function TableDesignTab({
     try {
       let statements = preview.statements;
       if (editedSql !== null) {
-        const split = splitSqlStatements(editedSql, 200, dialect);
+        const split = splitSqlStatements(editedSql, dialect, 200);
         if (!split.ok) {
           setError(split.message);
           return;

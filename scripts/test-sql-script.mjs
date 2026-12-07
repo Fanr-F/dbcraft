@@ -29,24 +29,31 @@ assert(!whitespace.ok, 'empty script should fail');
 const onlyComment = splitSqlStatements('-- nothing here');
 assert(!onlyComment.ok, 'comment-only script should fail');
 
+const many = splitSqlStatements(
+  Array.from({ length: 120 }, (_, index) => `SELECT ${index};`).join('\n'),
+);
+assert(many.ok && many.statements.length === 120, 'statement count should be unlimited by default');
+
 const limited = splitSqlStatements(
   Array.from({ length: 51 }, (_, index) => `SELECT ${index};`).join('\n'),
+  undefined,
+  50,
 );
-assert(!limited.ok && limited.message.includes('50'), 'statement limit not enforced');
+assert(!limited.ok && limited.message.includes('50'), 'explicit statement limit not enforced');
 
 const nl = splitSqlStatements('SELECT\n  1\n;\n\nSELECT 2;');
 assert(nl.ok && nl.statements.length === 2, 'multiline split failed');
 
 // MSSQL：单独一行的 GO 是分隔符，不发送给服务器。
-const go = splitSqlStatements('SELECT 1\nGO\nSELECT 2\nGO\n', 50, 'mssql');
+const go = splitSqlStatements('SELECT 1\nGO\nSELECT 2\nGO\n', 'mssql');
 assert(go.ok && go.statements.length === 2, `GO split failed: ${go.ok ? go.statements.length : go.message}`);
 assert(go.ok && go.statements[0] === 'SELECT 1', 'GO should be stripped from first batch');
 assert(go.ok && go.statements[1] === 'SELECT 2', 'GO should be stripped from second batch');
-const goInline = splitSqlStatements("SELECT 'GO' AS g;\nGO\nSELECT 2;", 50, 'mssql');
+const goInline = splitSqlStatements("SELECT 'GO' AS g;\nGO\nSELECT 2;", 'mssql');
 assert(goInline.ok && goInline.statements.length === 2, 'GO in string split wrongly');
 
 // MSSQL：GO n 重复整个批次；GO 0 / 超限要报错。
-const goRepeat = splitSqlStatements('SELECT 1\nGO 3\nSELECT 2;', 50, 'mssql');
+const goRepeat = splitSqlStatements('SELECT 1\nGO 3\nSELECT 2;', 'mssql');
 assert(goRepeat.ok && goRepeat.statements.length === 4, 'GO 3 should repeat the batch');
 assert(
   goRepeat.ok &&
@@ -56,25 +63,24 @@ assert(
     goRepeat.statements[3] === 'SELECT 2;',
   'GO 3 statement order wrong',
 );
-const goRepeatSemicolon = splitSqlStatements('SELECT 1;\nGO 3\n', 50, 'mssql');
+const goRepeatSemicolon = splitSqlStatements('SELECT 1;\nGO 3\n', 'mssql');
 assert(
   goRepeatSemicolon.ok && goRepeatSemicolon.statements.length === 3,
   'GO 3 after semicolon should repeat the batch',
 );
-const goRepeatMulti = splitSqlStatements('SELECT 1; SELECT 2;\nGO 2\n', 50, 'mssql');
+const goRepeatMulti = splitSqlStatements('SELECT 1; SELECT 2;\nGO 2\n', 'mssql');
 assert(
   goRepeatMulti.ok && goRepeatMulti.statements.length === 4,
   'GO 2 should repeat all statements in the batch',
 );
-const goZero = splitSqlStatements('SELECT 1\nGO 0\n', 50, 'mssql');
+const goZero = splitSqlStatements('SELECT 1\nGO 0\n', 'mssql');
 assert(!goZero.ok, 'GO 0 should be rejected');
-const goOverLimit = splitSqlStatements('SELECT 1\nGO 100\n', 50, 'mssql');
+const goOverLimit = splitSqlStatements('SELECT 1\nGO 100\n', 'mssql', 50);
 assert(!goOverLimit.ok, 'GO n over the statement limit should be rejected');
 
 // MySQL：DELIMITER 内不按分号切分，DELIMITER 行本身不进入语句。
 const delimiter = splitSqlStatements(
   'DELIMITER $$\nCREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END$$\nDELIMITER ;\nSELECT 3;',
-  50,
   'mysql',
 );
 assert(

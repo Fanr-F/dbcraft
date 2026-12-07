@@ -1213,7 +1213,12 @@ export function Workspace({
       <div className="result-pane">
         <div className="pane-toolbar">
           <strong>{activeTab.table ? '表数据' : '结果'}</strong>
-          {scriptStatements ? (
+          {running ? (
+            <span className="pane-hint result-running-hint">
+              <span className="result-running-spinner is-inline" aria-hidden="true" />
+              执行中…
+            </span>
+          ) : scriptStatements ? (
             <span className="pane-hint">
               {scriptStatements.length} / {run.scriptTotal ?? scriptStatements.length} 条 · 成功{' '}
               {scriptSuccessCount}
@@ -1595,6 +1600,14 @@ export function Workspace({
           </div>
         )}
 
+        {running ? (
+          <div className="result-running" role="status" aria-live="polite">
+            <span className="result-running-spinner" aria-hidden="true" />
+            <strong>执行中…</strong>
+            <span>正在等待数据库返回结果</span>
+          </div>
+        ) : (
+          <>
         {run.error && !scriptStatements && (
           <div className="result-error" role="alert">
             <span>{run.error}</span>
@@ -1803,6 +1816,8 @@ export function Workspace({
                 : undefined
             }
           />
+        )}
+          </>
         )}
       </div>
       )}

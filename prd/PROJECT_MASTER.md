@@ -391,7 +391,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 - SQL 片段：默认集由本机 Redgate 70 条片段转换（102 条记录，按方言拆分）；补全弹层出现短码，弹层关闭时短码 + Tab 直接展开；`$CURSOR$` 单光标定位；设置弹窗改版为左分类 + 右内容，SQL 片段为独立分类，可新增/编辑/删除/禁用/方言筛选/恢复默认（W-20261127-07）。JSON 导入/导出（合并/覆盖）与选区标记 `$SELECTEDTEXT$`/`$SELECTIONSTART/END$` 已实现（W-20261127-08）；命名 Literal `$name$` 与 `${1:default}` 通过 CodeMirror snippet 字段支持 Tab/Shift+Tab 跳转（W-20261130-01）；使用频率按 localStorage 计数加权，片段按分类（查询/DDL/事务/系统/其他）分组并可筛选（W-20261130-02）。片段展开或 Tab 跳到 `$CURSOR$` 后按新上下文自动再弹一次补全（`ssf` 展开即列表）；片段字段里 Tab 先接受补全再跳字段（W-20261130-04）。
 - 30 秒草稿自动保存与启动恢复（最多 20 个标签）、关闭未保存标签确认。
 - SQL 文件打开/保存（Ctrl+S；首次保存弹对话框）。
-- 编辑器内多语句：`;` / MSSQL `GO` / MySQL `DELIMITER` 分句，逐条执行、遇错停止；结果按语句顺序纵向堆叠，每条 SELECT 一张网格（按行数自适应高度，超限后网格内部滚动），非查询显示行数/耗时，错误直接显示在对应结果块内（W-20261109-22、W-20261204-02）。
+- 编辑器内多语句：`;` / MSSQL `GO` / MySQL `DELIMITER` 分句，逐条执行、遇错停止；结果按语句顺序纵向堆叠，每条 SELECT 一张网格（按行数自适应高度，超限后网格内部滚动），非查询显示行数/耗时，错误直接显示在对应结果块内（W-20261109-22、W-20261204-02）；单次执行的语句条数不设上限（W-20261207-09）。
 - 编辑器与结果上下分栏：分隔条可拖动调整高度、双击恢复默认，比例记 localStorage；Ctrl+R（可在设置「快捷键」中修改）显示 / 隐藏当前 SQL 标签的结果面板，同一标签执行新查询时自动重新展开（W-20261203-06）。
 - 多语句脚本窗口：按顶层分号切分（字符串/注释内分号不误切），单次最多 50 条，逐条结果。
 
@@ -1418,8 +1418,9 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] WHERE / select list 列补全：`SELECT`/`SELECT DISTINCT` 后空格自动弹层；MSSQL 元数据请求串行、列加载失败不缓存，JOIN/别名场景也能列出列（W-20261117-02；真实 MSSQL + Electron 临时脚本验证，待人工验收）
 - [~] 多语句执行：`;` / MSSQL `GO` / MySQL `DELIMITER` 分句、逐条执行、遇错停止（W-20261109-22；E2E 覆盖 SQLite 主路径，待人工验收）
 - [~] 多结果纵向堆叠：每条 SELECT 一张网格、按语句顺序排列，非查询/错误显示执行状态，不再使用结果页签与消息面板（W-20261204-02；E2E 覆盖 SQLite/MySQL/MSSQL 多语句与失败停止，待人工验收）
+- [~] 执行中不显示上一次结果：结果面板标题栏与结果区都显示「执行中…」，编辑器多语句不再限制单次 50 条（W-20261207-09；typecheck/test:sql-script/build/e2e:sqlite 通过，待人工验收）
 - [~] 驱动级多结果集、MSSQL `PRINT`/`RAISERROR` 消息、MySQL warning 展示（W-20261109-55/117；check:mssql 已验证多结果集）
-- [~] `GO n` 重复批次：MSSQL `GO 2`/`GO 5` 按整个批次重复，`GO 0` 和超过单次语句上限会拒绝（W-20261118-15；test:sql-script + e2e:mssql 验证）
+- [~] `GO n` 重复批次：MSSQL `GO 2`/`GO 5` 按整个批次重复，`GO 0` 会拒绝；显式传入语句上限时超限也会拒绝，编辑器默认不限制条数（W-20261118-15、W-20261207-09；test:sql-script + e2e:mssql 验证）
 - [~] 新建查询标签不再预填示例 SQL，编辑器默认为空白（W-20261204-07；e2e:sqlite 覆盖新建标签为空）
 - [~] 打开/另存为/最近文件/拖入 `.sql`（W-20261109-54；待真机验收）
 
@@ -1453,7 +1454,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 点击结果网格左上角行号表头（第一行上方、第一列左侧的空白单元格）全选整表，与 Excel 习惯一致；固定列与主区分别设置选区（W-20261204-01；E2E 覆盖角落点击后选区覆盖整表，待人工验收）
 - [~] 表数据页不显示 SQL 编辑器，双击表直接展示数据网格；表工具栏提供「刷新」重跑当前查询（W-20261120-03；E2E 覆盖）
 - [~] 从 Excel/TSV 粘贴多行多列：打开表页后自动聚焦网格，未点选时 Ctrl+V 按行尾追加、点选后按单元格改写；工具栏始终追加；超出末行生成待提交新增行并自动滚动到新行，类型不匹配标红（W-20261119-01/02、W-20261120-01；E2E 覆盖工具栏粘贴与 Ctrl+V 追加行，真实 MSSQL `1 2 2027/12/10 sdaf` 临时脚本验证；待人工用真实 Excel 复制验收）
-- [ ] 空结果、加载中的统一空态/骨架
+- [~] 空结果、加载中的统一空态/骨架：查询执行中结果区显示「执行中…」占位，不保留上一次结果（W-20261207-09）；空结果骨架仍缺
 
 ### 5.7 DDL 与弹窗（MOD-04）
 
@@ -1520,6 +1521,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 | 2026-12-04 | W-20261204-12 连接后显示配置的数据库 | typecheck/build 通过，人工待验收 | 服务器未回报当前库时回退连接配置的数据库；MySQL/MSSQL 实例未回归 |
 | 2026-12-04 | W-20261204-13 未连接标签空心绿圈 | build 通过，人工待验收 | 只改 `.tab-state.is-disconnected` 配色；E2E 不断言颜色 |
 | 2026-12-07 | W-20261207-08 MOD-09 对象搜索 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖 Ctrl+Shift+F 打开、名称搜索、类型切换、预览、双击打开定义；MySQL/MSSQL 未在 UI 中人工点验 |
+| 2026-12-07 | W-20261207-09 执行中状态与取消语句上限 | typecheck/test:sql-script/build/e2e:sqlite 通过，人工待验收 | 首次 e2e 在既有分隔条拖动断言上偶发失败，重跑通过；执行中占位需人工查看深色/浅色主题 |
 
 ### 5.10 对象搜索（MOD-09）
 
@@ -1916,6 +1918,8 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261207-07 表/视图/存储过程右键增加刷新**：诉求是左侧树的表、视图、存储过程节点右键也要能刷新。变更：`Sidebar` 的对象右键菜单（表/视图分支与存储过程分支）新增「刷新对象」，调用新增的 `refreshObjectNode`——取对象所在连接与库（缺库时回退 browse 会话当前库），先 `collapseExtrasFor` 收起表子对象，再走 `onRefreshBrowseDatabase` 强制重载该库对象并清空表子对象缓存。涉及 `src/renderer/src/components/Sidebar.tsx`、`prd/PROJECT_MASTER.md`（§5.1.2/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；真实 MSSQL 2016（当前库 `fanr`）外部新建视图后，直接右键存储过程「刷新对象」，树内立即出现新视图；表节点与视图节点的右键菜单均包含「刷新对象」；临时视图已清理。遗留/风险：刷新粒度为整库对象列表，不是只刷新单个对象；会清空该会话的表子对象缓存（展开中的约束/触发器/索引会被收起）；MySQL/MariaDB/Percona 未在真实实例复验；未人工真机点验（脚本驱动真实 Electron）。
 
 - **W-20261207-08 实现 MOD-09 数据库对象搜索**：诉求是按 `prd/OBJECT_SEARCH_DESIGN.md` 开发数据库对象搜索。变更：新增 `ObjectSearchTab` 搜索页签（工具栏按钮 / `Ctrl+Shift+F` / 对象树搜索框 Enter / 数据库与文件夹右键），当前连接内按名称或定义搜索存储过程、函数、视图、触发器、表；默认当前库、代码对象、不含系统对象，可切所有可见库（上限 100）；结果按类型分组、名称/定义标记、片段高亮、定义预览、打开编辑器/复制 DDL/生成调用 SQL/查看数据；搜索复用 `browse-<connectionId>` 会话，不额外建物理连接、不阻塞 SQL 标签；`ConnectionManager.searchObjects` 负责逐库查询、进度、取消、单库失败降级、全局排序与截断，不写查询历史，日志不记录关键字/SQL/定义。新增 `DatabaseSession.searchObjects` 与 MSSQL/MySQL/SQLite 纯 SQL 构造器（MariaDB 复用 MySQL），扩展 `DdlObjectKind` 为 function/trigger、`getDdl(sessionId,name,kind,{database})` 与跨库 DDL 读取；新增 `search:objects/cancel/progress` IPC、zod、preload；新增 `test:object-search`（类型/排序/片段/三个方言 SQL 与映射）；`format` 默认改为 `Shift+Alt+F`、对象搜索默认 `Ctrl+Shift+F`，旧设置自动迁移。涉及 `src/shared/ipc-contract.ts`、`src/shared/object-search.ts`（新增）、`src/shared/dialect/system-databases.ts`（新增）、`src/shared/settings.ts`、`src/main/services/DatabaseSession.ts`、`ConnectionManager.ts`、`services/{mssql,mysql,sqlite}/object-search.ts`（新增）、四个 session、`src/main/ipc/{schemas,router}.ts`、`src/preload/index.ts`、`src/renderer/src/components/{ObjectSearchTab,Workspace,Toolbar,Sidebar,ObjectTree,SettingsDialog}.tsx`、`src/renderer/src/{App.tsx,types.ts,styles.css}`、`scripts/test-object-search.mjs`（新增）、`scripts/test-settings.mjs`、`scripts/e2e-sqlite.mjs`、`scripts/self-test.mjs`、`package.json`、`AGENTS.md`、`README.md`、`prd/PROJECT_MASTER.md`（§3/§5/§6）、`prd/FEATURE_MATRIX.md`、`prd/SELF_TEST.md`、`prd/OBJECT_SEARCH_DESIGN.md`。验证：`npm run typecheck`、`npm run test:object-search`、`npm run test:settings`、`npm run build`、`npm run test:a11y`、`npm run e2e:sqlite`（新增搜索页签/预览/打开定义用例）、`npm run self-test` 通过（self-test 首次运行遇到既有网格右键选区偶发失败，重跑通过）；MySQL 8.0.44 临时库验证名称/定义搜索与视图/例程/触发器 SQL，`npm run check:mysql` 通过；MSSQL 2016 SP2 临时库验证 `sys.all_objects`/`sys.sql_modules` 搜索与跨库 DDL 读取；MariaDB/Percona 未启动真实实例。遗留/风险：MariaDB/Percona 真实实例回归、MySQL/MSSQL UI 人工验收、大实例性能/取消体验仍待补；搜索结果导出、正则、跨连接搜索属 v1.x；SQLite 附加库的「查看数据」改为带库名前缀的查询标签（表数据页仍只支持 main）；`prd/PRD.md` 未改，MOD-09 是否入 v1.0 P0 仍待评审；未人工真机点验（E2E 驱动真实 Electron）。
+
+- **W-20261207-09 执行中状态占位并取消编辑器语句上限**：诉求是查询执行时「结果」标题栏与结果网格都显示执行中，不要继续显示上一次执行的结果；同时取消单次最多执行 50 条语句的限制。变更：`Workspace` 在 `running` 时把结果面板标题栏右侧摘要替换为旋转指示 + 「执行中…」，结果区改为 `.result-running` 占位（不再渲染上一次的错误、驱动消息、多语句结果块或 `ResultGrid`）；新增 `.result-running` / `.result-running-spinner` / `.result-running-hint` 样式（深色/浅色主题）。`splitSqlStatements` 签名改为 `(sql, dialect?, limit = Infinity)`，默认不限制语句条数；`App` 编辑器多语句调用不再传 50；`statementAtCursor` 不再传 1000；`TableDesignTab`、`SqlScriptDialog` 保留各自显式上限；`query:execute-script` 的 zod schema 移除 `.max(50)`。涉及 `src/renderer/src/components/Workspace.tsx`、`src/renderer/src/utils/sql-script.ts`、`src/renderer/src/App.tsx`、`src/renderer/src/components/TableDesignTab.tsx`、`src/renderer/src/components/SqlScriptDialog.tsx`、`src/main/ipc/schemas.ts`、`src/renderer/src/styles.css`、`scripts/test-sql-script.mjs`、`prd/PROJECT_MASTER.md`（§3.4.2/§5.4/§5.6/§5.9/§6）。验证：`npm run typecheck`、`npm run test:sql-script`（默认 120 条不再报错、显式 limit 仍生效、`GO n` 超限仍拒绝）、`npm run build`、`npm run e2e:sqlite` 通过（首次运行在既有「分隔条拖动」断言上偶发失败，重跑通过）。遗留/风险：执行中会卸载旧网格，结果返回后重新挂载，滚动位置与网格内部焦点不保留；结果区占位未覆盖取消后到响应返回之间的短暂窗口；DDL 脚本弹窗与 `ddl:execute` 仍保留 ≤50 条、单条 ≤100 KB 的事务性限制；未在真实 Electron 中人工查看深色/浅色主题，也未专门用慢查询录制执行中态。
 
 ## 7. 附录：旧文档合并映射
 

@@ -90,7 +90,8 @@ export const queryExecuteSchema = z.object({
 export const queryExecuteScriptSchema = z.object({
   requestId: z.string().min(1).max(128),
   sessionId: z.string().min(1).max(128),
-  statements: z.array(z.string().trim().min(1).max(1_000_000)).min(1).max(50),
+  // 不限制脚本条数：编辑器允许一次执行整份脚本，逐条顺序执行、遇错停止。
+  statements: z.array(z.string().trim().min(1).max(1_000_000)).min(1),
   timeoutMs: z.number().int().min(0).max(600_000).optional(),
   connectionId: z.string().max(128).optional(),
   connectionName: z.string().max(120).optional(),

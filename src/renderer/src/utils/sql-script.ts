@@ -13,9 +13,11 @@ export type SplitStatementsResult =
  */
 export function splitSqlStatements(
   sql: string,
-  limit = 50,
   dialect?: DatabaseType,
-): SplitStatementsResult {  const isMssql = dialect === 'mssql';
+  /** 显式传入时可保留一个上限；默认不限制语句条数。 */
+  limit = Number.POSITIVE_INFINITY,
+): SplitStatementsResult {
+  const isMssql = dialect === 'mssql';
   const isMysqlFamily =
     dialect === 'mysql' || dialect === 'percona' || dialect === 'mariadb';
   const statements: string[] = [];
@@ -255,7 +257,7 @@ export function statementAtCursor(
   cursor: number,
   dialect?: DatabaseType,
 ): string | null {
-  const result = splitSqlStatements(sql, 1000, dialect);
+  const result = splitSqlStatements(sql, dialect);
   if (!result.ok) return null;
 
   const position = Math.max(0, Math.min(sql.length, cursor));

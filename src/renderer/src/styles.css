@@ -1576,6 +1576,65 @@ body.is-resizing-panes {
   font-size: 11px;
 }
 
+/* 查询执行中：结果区不保留上一次结果，统一显示执行状态。 */
+.result-running {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 8px 10px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.45);
+  color: var(--faint);
+}
+
+[data-theme='light'] .result-running {
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.result-running strong {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.result-running > span:last-child {
+  font-size: 11px;
+}
+
+.result-running-spinner {
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  border: 2px solid rgba(56, 189, 248, 0.25);
+  border-top-color: var(--accent, #38bdf8);
+  border-radius: 50%;
+  animation: result-running-spin 0.8s linear infinite;
+}
+
+.result-running-spinner.is-inline {
+  width: 11px;
+  height: 11px;
+  border-width: 1.5px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+
+.result-running-hint {
+  display: inline-flex;
+  align-items: center;
+}
+
+@keyframes result-running-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .result-error {
   display: flex;
   flex-direction: column;

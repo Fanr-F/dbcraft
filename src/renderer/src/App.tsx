@@ -2399,7 +2399,7 @@ export default function App() {
 
     const parsedScript = options?.internal
       ? null
-      : splitSqlStatements(sql, 50, connection.input.type);
+      : splitSqlStatements(sql, connection.input.type);
     if (parsedScript && !parsedScript.ok) {
       showNotice('error', parsedScript.message);
       return;
