@@ -107,7 +107,7 @@
 | EDIT-07 | 手工 | 函数输入 `(` 后 | 显示签名并高亮当前参数 |
 | EDIT-07b | 自动 | 函数补全 `SELECT COU` → Tab | 插入 `COUNT()` 且光标在括号内；继续输入 `*` 得到 `COUNT(*)`；已输入 `(` 时不重复补括号 |
 | EDIT-08 | 手工 | 大小写、引号标识符、CTE、子查询别名 | 插入项跟随输入大小写；引号内可补全；CTE/别名列可展开 |
-| EDIT-09 | 自动 | Ctrl+Shift+F / 工具栏格式化 | 格式化全文；有选区只格式化选区；可 Ctrl+Z 撤销 |
+| EDIT-09 | 自动 | Shift+Alt+F / 工具栏格式化 | 格式化全文；有选区只格式化选区；可 Ctrl+Z 撤销 |
 | EDIT-10 | 手工 | MSSQL `GO` / MySQL `DELIMITER` 脚本格式化 | `GO` 独占一行；`DELIMITER $$`/`//` 保留；`BEGIN…END` 缩进 |
 | EDIT-11 | 手工 | Tab / Shift+Tab / Ctrl+M | 弹层打开时 Tab 接受候选；否则插入空格/按行缩进；Ctrl+M 切换 Tab 焦点模式 |
 | EDIT-12 | 自动 | 多语句 `SELECT 1; SELECT 2;` | 多结果页签 + 消息面板；遇错停止；逐条结果 |
@@ -296,6 +296,19 @@
 | AGENT-07 | 手工 | Agent XPs 禁用/权限不足 | 树内显示错误；不崩溃 |
 | AGENT-08 | 手工 | 作业树刷新/分页（>1000） | 30 秒自动刷新；手动刷新；大量作业可滚动 |
 
+### 13.1 对象搜索（MOD-09）
+
+| 编号 | 类型 | 步骤 | 期望 |
+|---|---|---|---|
+| SEARCH-01 | 自动 | `Ctrl+Shift+F` / 工具栏搜索 | 打开独立对象搜索页签；不复用 SQL 标签；对象树会话按需连接 |
+| SEARCH-02 | 自动 | 当前库搜索对象名 | 结果按存储过程/函数/视图/触发器/表分组；名称命中标记 |
+| SEARCH-03 | 自动 | 搜索定义中的字段名（如 `CustomerId`） | 定义命中对象带片段与高亮 |
+| SEARCH-04 | 手工 | 切换「所有可见库」/「包含系统对象」 | 结果含其他库并显示库徽标；系统对象默认不出现 |
+| SEARCH-05 | 自动 | 选中结果预览 / 双击打开定义 | 预览只读语法高亮；打开新标签且不自动执行 |
+| SEARCH-06 | 手工 | 停止搜索 / 单库失败 | 保留已返回结果并标记取消；失败库列出原生错误 |
+| SEARCH-07 | 手工 | 只读/生产连接搜索 | 不触发危险语句确认；不写查询历史 |
+| SEARCH-08 | 手工 | SQLite 附加库 / MySQL / MSSQL | SQLite 无存储过程/函数；MySQL/MSSQL 函数与触发器可搜索；MSSQL 跨库 DDL 可打开 |
+
 ---
 
 ## 14. 近期回归专项
@@ -385,6 +398,7 @@ npm run test:sqlite-rebuild
 npm run test:checks
 npm run test:mssql
 npm run test:table-paste
+npm run test:object-search
 ```
 
 真实实例（按环境可用性）：

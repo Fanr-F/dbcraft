@@ -2,12 +2,19 @@ import Database from 'better-sqlite3';
 import type {
   ConnectionInput,
   ConnectionTestResult,
+  DatabaseInfo,
   DatabaseListResult,
   DdlExecuteOptions,
   DdlExecuteResult,
+  DdlGetOptions,
   DdlGetResult,
   DdlObjectKind,
   DdlStatementResult,
+  ObjectSearchFailure,
+  ObjectSearchItem,
+  ObjectSearchProgress,
+  ObjectSearchRequest,
+  ObjectSearchResult,
   QueryError,
   QueryCell,
   QueryRequest,
@@ -30,6 +37,13 @@ import type {
 import { buildConflictCheckStatement, buildTableEditStatements } from '../../shared/dialect/dml';
 import { quoteIdent } from '../../shared/dialect/identifiers';
 import { isReadOnlyStatement } from '../../shared/dialect/readonly';
+import { isSystemDatabase } from '../../shared/dialect/system-databases';
+import {
+  compareObjectSearchItems,
+  normalizeObjectSearchQuery,
+  normalizeObjectSearchTypes,
+  objectSearchQualifiedName,
+} from '../../shared/object-search';
 import type { DatabaseSession } from './DatabaseSession';
 import { MariaSession } from './mariadb/MariaSession';
 import { MssqlSession } from './mssql/MssqlSession';
@@ -50,6 +64,13 @@ interface RunningQuery {
 }
 
 const runningQueries = new Map<string, RunningQuery>();
+
+interface RunningObjectSearch {
+  sessionId: string;
+  canceled: boolean;
+}
+
+const runningObjectSearches = new Map<string, RunningObjectSearch>();
 
 /**
  * MSSQL 的 execSql 会把批处理包在 EXECUTE 里；如果批处理结束时事务还开着，
@@ -952,6 +973,211 @@ export async function getSchema(
   }
 }
 
+/** 对象搜索沿用查询超时设置；0 表示不自动取消。 */
+function resolveSearchTimeoutMs(): number {
+  const settings = getAppSettings();
+  return settings.ok ? settings.settings.queryTimeoutMs : 30_000;
+}
+
+/**
+ * 对象搜索：按库遍历、合并、全局排序和截断。
+ * 只读元数据，不写查询历史；日志只记录库数量/结果数/耗时，不记录关键字或 SQL。
+ */
+export async function searchObjects(
+  request: ObjectSearchRequest,
+  onProgress?: (progress: ObjectSearchProgress) => void,
+): Promise<ObjectSearchResult> {
+  const startedAt = Date.now();
+  const session = sessions.get(request.sessionId);
+  if (!session) {
+    return { ok: false, message: '会话未打开，请重新连接。' };
+  }
+  if (!session.alive) {
+    sessions.delete(request.sessionId);
+    return { ok: false, message: '会话已失效，请重新连接。' };
+  }
+  if (runningObjectSearches.has(request.requestId)) {
+    return { ok: false, message: '重复的对象搜索请求 ID。' };
+  }
+
+  // 同一会话一次只跑一个搜索；旧搜索在当前库返回后停止，不强行取消底层查询。
+  for (const entry of runningObjectSearches.values()) {
+    if (entry.sessionId === request.sessionId) entry.canceled = true;
+  }
+
+  const query = normalizeObjectSearchQuery(request.query);
+  if (query.length < 2) {
+    return { ok: false, message: '至少输入 2 个字符。' };
+  }
+
+  const types = normalizeObjectSearchTypes(session.dialect, request.types);
+  if (types.length === 0) {
+    return { ok: false, message: '至少选择一种当前方言支持的对象类型。' };
+  }
+
+  const requestedLimit = Number.isFinite(request.limit) ? Number(request.limit) : 200;
+  const limit = Math.max(1, Math.min(1000, Math.floor(requestedLimit)));
+  const timeoutMs = resolveSearchTimeoutMs();
+  const entry: RunningObjectSearch = {
+    sessionId: request.sessionId,
+    canceled: false,
+  };
+  runningObjectSearches.set(request.requestId, entry);
+
+  try {
+    let databases: DatabaseInfo[];
+    try {
+      databases = await session.databases();
+    } catch (error) {
+      const details = errorDetails(error);
+      return { ok: false, message: details.message };
+    }
+
+    const current =
+      request.currentDatabase?.trim() ||
+      databases.find((database) => database.current)?.name ||
+      '';
+    const scoped =
+      request.scope === 'current-database'
+        ? databases.filter((database) => database.name === current)
+        : databases;
+    if (scoped.length === 0) {
+      return {
+        ok: false,
+        message:
+          request.scope === 'current-database'
+            ? '没有可搜索的当前数据库，请先选择数据库或切换到所有可见库。'
+            : '当前连接没有可访问的数据库。',
+      };
+    }
+
+    const ordered = [...scoped].sort((left, right) => {
+      if (left.name === current && right.name !== current) return -1;
+      if (right.name === current && left.name !== current) return 1;
+      return left.name.localeCompare(right.name);
+    });
+    const filtered = ordered.filter(
+      (database) =>
+        request.includeSystemObjects === true ||
+        database.name === current ||
+        !isSystemDatabase(session.dialect, database.name),
+    );
+    if (filtered.length === 0) {
+      return { ok: true, items: [], truncated: false, scannedDatabases: 0, totalDatabases: 0, skippedDatabases: 0, failures: [], canceled: false, elapsedMs: Date.now() - startedAt };
+    }
+
+    const totalDatabases = filtered.length;
+    const databasesToScan = filtered.slice(0, 100);
+    const skippedDatabases = totalDatabases - databasesToScan.length;
+    const failures: ObjectSearchFailure[] = [];
+    const items: ObjectSearchItem[] = [];
+    let truncated = skippedDatabases > 0;
+    let scannedDatabases = 0;
+    let canceled = false;
+
+    for (const database of databasesToScan) {
+      if (entry.canceled) {
+        canceled = true;
+        break;
+      }
+
+      let timedOut = false;
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              timedOut = true;
+              void session.cancel().catch(() => undefined);
+            }, timeoutMs)
+          : null;
+
+      try {
+        const partial = await session.searchObjects({
+          database: database.name,
+          query,
+          types,
+          match: request.match,
+          includeSystemObjects: request.includeSystemObjects === true,
+          limit,
+        });
+        if (partial.truncated) truncated = true;
+        for (const item of partial.items) {
+          const withDatabase = { ...item, database: database.name };
+          items.push({
+            ...withDatabase,
+            qualifiedName: objectSearchQualifiedName(session.dialect, withDatabase),
+          });
+        }
+      } catch (error) {
+        const details = errorDetails(error);
+        const connectionClosed = !session.alive;
+        failures.push({
+          database: database.name,
+          message: timedOut
+            ? `搜索超时（${Math.round(timeoutMs / 1000)} 秒），已跳过该库。`
+            : details.message,
+          code: timedOut ? 'TIMEOUT' : details.code,
+          ...(connectionClosed ? { connectionClosed: true } : {}),
+        });
+        if (connectionClosed) {
+          sessions.delete(request.sessionId);
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+
+      scannedDatabases += 1;
+      onProgress?.({
+        requestId: request.requestId,
+        database: database.name,
+        scannedDatabases,
+        totalDatabases: databasesToScan.length,
+        matched: items.length,
+      });
+
+      if (!session.alive) {
+        canceled = entry.canceled;
+        break;
+      }
+    }
+
+    if (entry.canceled) canceled = true;
+    items.sort((left, right) => compareObjectSearchItems(query, left, right));
+    if (items.length > limit) truncated = true;
+    const sliced = items.slice(0, limit);
+    const elapsedMs = Date.now() - startedAt;
+    log.info('对象搜索完成', {
+      dialect: session.dialect,
+      scope: request.scope,
+      databases: databasesToScan.length,
+      items: sliced.length,
+      failures: failures.length,
+      elapsedMs,
+    });
+
+    return {
+      ok: true,
+      items: sliced,
+      truncated,
+      scannedDatabases,
+      totalDatabases,
+      skippedDatabases,
+      failures,
+      canceled,
+      elapsedMs,
+    };
+  } finally {
+    runningObjectSearches.delete(request.requestId);
+  }
+}
+
+/** 请求停止对象搜索；在当前库查询返回后生效。 */
+export function cancelObjectSearch(requestId: string): boolean {
+  const entry = runningObjectSearches.get(requestId);
+  if (!entry) return false;
+  entry.canceled = true;
+  return true;
+}
+
 export async function listDatabases(sessionId: string): Promise<DatabaseListResult> {
   const session = sessions.get(sessionId);
   if (!session) return { ok: false, message: '会话未打开，请重新连接。' };
@@ -1058,6 +1284,7 @@ export async function getDdl(
   sessionId: string,
   name: string,
   kind: DdlObjectKind,
+  options: DdlGetOptions = {},
 ): Promise<DdlGetResult> {
   const session = sessions.get(sessionId);
   if (!session) {
@@ -1070,8 +1297,8 @@ export async function getDdl(
   }
 
   try {
-    const ddl = await session.getDdl(name, kind);
-    log.debug('读取对象 DDL', { sessionId, kind });
+    const ddl = await session.getDdl(name, kind, options);
+    log.debug('读取对象 DDL', { sessionId, kind, database: options.database });
     return { ok: true, dialect: session.dialect, ddl };
   } catch (error) {
     const details = errorDetails(error);

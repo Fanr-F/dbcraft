@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type {
   DatabaseInfo,
+  DdlGetOptions,
   DdlObjectKind,
   QueryCell,
   QueryResult,
@@ -16,9 +17,17 @@ import type {
   TableMeta,
   TableTriggerInfo,
 } from '../../../shared/ipc-contract';
-import type { DatabaseSession } from '../DatabaseSession';
+import type {
+  DatabaseSession,
+  ObjectSearchDatabaseOptions,
+  ObjectSearchDatabaseResult,
+} from '../DatabaseSession';
 import { quoteIdent } from '../../../shared/dialect/identifiers';
 import { extractCheckExpressions } from '../../../shared/dialect/checks';
+import {
+  buildSqliteObjectSearchQuery,
+  mapSqliteObjectSearchRows,
+} from './object-search.ts';
 
 type Pending = {
   resolve: (value: unknown) => void;
@@ -132,6 +141,20 @@ export class SqliteSession implements DatabaseSession {
 
   async useDatabase(): Promise<void> {
     throw new Error('SQLite 不支持切换数据库。');
+  }
+
+  async searchObjects(
+    options: ObjectSearchDatabaseOptions,
+  ): Promise<ObjectSearchDatabaseResult> {
+    const query = buildSqliteObjectSearchQuery(options);
+    if (!query.sql) return { items: [], truncated: false };
+    const result = await this.query(query.sql, query.params);
+    const rows = result.rows as unknown[][];
+    const truncated = rows.length > options.limit;
+    return {
+      items: mapSqliteObjectSearchRows(rows.slice(0, options.limit), options),
+      truncated,
+    };
   }
 
   async tableExtras(database: string, table: string): Promise<TableExtras> {
@@ -290,17 +313,28 @@ export class SqliteSession implements DatabaseSession {
     throw new Error(`未找到约束「${name}」的创建 SQL。`);
   }
 
-  async getDdl(name: string, kind: DdlObjectKind): Promise<string> {
-    if (kind === 'procedure') throw new Error('SQLite 不支持存储过程。');
-    const escaped = name.replace(/'/g, "''");
-    const type = kind === 'view' ? 'view' : 'table';
+  async getDdl(
+    name: string,
+    kind: DdlObjectKind,
+    options: DdlGetOptions = {},
+  ): Promise<string> {
+    if (kind === 'procedure' || kind === 'function') {
+      throw new Error('SQLite 不支持存储过程/函数。');
+    }
+    const database = options.database?.trim();
+    const prefix =
+      database && database !== 'main' ? `${quoteIdent('sqlite', database)}.` : '';
+    const type =
+      kind === 'view' ? 'view' : kind === 'trigger' ? 'trigger' : 'table';
     const result = await this.query(
-      `SELECT sql FROM sqlite_master WHERE name = '${escaped}' AND type = '${type}'`,
+      `SELECT sql FROM ${prefix}sqlite_master WHERE name = ? AND type = ?`,
+      [name, type],
     );
 
     const ddl = result.rows[0]?.[0];
     if (typeof ddl !== 'string' || ddl.trim().length === 0) {
-      throw new Error(`未找到${type === 'view' ? '视图' : '表'}「${name}」的 DDL。`);
+      const label = type === 'view' ? '视图' : type === 'trigger' ? '触发器' : '表';
+      throw new Error(`未找到${label}「${name}」的 DDL。`);
     }
     return ddl;
   }

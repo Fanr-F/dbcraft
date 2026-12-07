@@ -1,6 +1,11 @@
 import type {
   ConnectionRecord,
   DatabaseInfo,
+  ObjectSearchMatch,
+  ObjectSearchProgress,
+  ObjectSearchResult,
+  ObjectSearchScope,
+  ObjectSearchType,
   QueryCell,
   QueryColumn,
   QueryMessage,
@@ -28,6 +33,24 @@ export interface BrowseConnectionView {
   schemaLoading: boolean;
 }
 
+export interface ObjectSearchState {
+  query: string;
+  scope: ObjectSearchScope;
+  types: ObjectSearchType[];
+  match: ObjectSearchMatch;
+  includeSystemObjects: boolean;
+  limit: number;
+}
+
+export interface ObjectSearchRuntime {
+  status: 'idle' | 'searching' | 'done' | 'error';
+  result: ObjectSearchResult | null;
+  selectedKey: string | null;
+  progress: ObjectSearchProgress | null;
+  requestId: string | null;
+  error: string | null;
+}
+
 export interface QueryTab {
   id: string;
   title: string;
@@ -38,7 +61,9 @@ export interface QueryTab {
   /** 保存连接被删除后，tab 继续使用这份快照执行/展示。 */
   connectionSnapshot?: SavedConnection;
   /** 主区域页签类型；缺省为 SQL 编辑器页。作业列表在左侧对象树中展开。 */
-  kind?: 'agent-detail' | 'table-design';
+  kind?: 'agent-detail' | 'table-design' | 'object-search';
+  /** 对象搜索页签的表单条件；结果/进度在 App 的运行时状态里。 */
+  objectSearch?: ObjectSearchState;
   /** 作业详情页对应的作业名。 */
   agentJob?: string;
   /** 新建表 / 编辑表结构页签。 */

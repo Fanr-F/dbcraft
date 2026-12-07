@@ -1,7 +1,11 @@
 import type {
   DatabaseInfo,
   DatabaseType,
+  DdlGetOptions,
   DdlObjectKind,
+  ObjectSearchItem,
+  ObjectSearchMatch,
+  ObjectSearchType,
   QueryCell,
   QueryResult,
   SchemaGetOptions,
@@ -11,6 +15,23 @@ import type {
   TableExtras,
   TableMeta,
 } from '../../shared/ipc-contract';
+
+/** 主进程内部：单库对象搜索入参（不跨 IPC）。 */
+export interface ObjectSearchDatabaseOptions {
+  database: string;
+  query: string;
+  types: ObjectSearchType[];
+  match: ObjectSearchMatch;
+  includeSystemObjects: boolean;
+  /** 本库最多返回多少条。 */
+  limit: number;
+}
+
+/** 主进程内部：单库对象搜索结果（不跨 IPC）。 */
+export interface ObjectSearchDatabaseResult {
+  items: ObjectSearchItem[];
+  truncated: boolean;
+}
 
 export interface DatabaseSession {
   readonly dialect: DatabaseType;
@@ -40,8 +61,15 @@ export interface DatabaseSession {
     kind: TableExtraKind,
     name: string,
   ): Promise<string>;
-  /** 返回对象当前的建表/建视图 SQL；找不到时抛错。 */
-  getDdl(name: string, kind: DdlObjectKind): Promise<string>;
+  /** 返回对象当前的建表/建视图/过程/函数/触发器 SQL；找不到时抛错。 */
+  getDdl(name: string, kind: DdlObjectKind, options?: DdlGetOptions): Promise<string>;
+  /**
+   * 在指定数据库内按名称/定义搜索对象。
+   * 不执行 USE，不改变会话当前库；只读元数据。
+   */
+  searchObjects(
+    options: ObjectSearchDatabaseOptions,
+  ): Promise<ObjectSearchDatabaseResult>;
   /** 表/视图的列、主键与可编辑性；视图也会返回列信息。 */
   getTableMeta(name: string, kind: DdlObjectKind): Promise<TableMeta>;
   /** 表结构详情：列 + 索引 + 外键。 */

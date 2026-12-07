@@ -2,8 +2,10 @@ import mariadb from 'mariadb';
 import type { Connection as MariaConnection, ConnectionConfig, FieldInfo } from 'mariadb';
 import type {
   DatabaseInfo,
+  DdlGetOptions,
   DdlObjectKind,
   MysqlFamilyConnectionInput,
+  ObjectSearchItem,
   QueryCell,
   QueryColumn,
   QueryMessage,
@@ -22,9 +24,17 @@ import type {
 } from '../../../shared/ipc-contract';
 import { quoteIdent } from '../../../shared/dialect/identifiers.ts';
 import { parseTimeoutMs } from '../../../shared/timeouts.ts';
-import type { DatabaseSession } from '../DatabaseSession';
+import type {
+  DatabaseSession,
+  ObjectSearchDatabaseOptions,
+  ObjectSearchDatabaseResult,
+} from '../DatabaseSession';
 import { encodeCell } from '../query-values.ts';
 import { mysqlTableExtraDdl } from '../mysql/table-extra-ddl.ts';
+import {
+  buildMysqlObjectSearchQueries,
+  mapMysqlObjectSearchRows,
+} from '../mysql/object-search.ts';
 
 /** 能确认返回结果集的语句；其余走普通 query 以保留 affectedRows。 */
 const ROW_STATEMENT = /^(?:select|show|describe|desc|explain|with|table|values|call)\b/i;
@@ -318,6 +328,31 @@ export class MariaSession implements DatabaseSession {
     return objects;
   }
 
+  async searchObjects(
+    options: ObjectSearchDatabaseOptions,
+  ): Promise<ObjectSearchDatabaseResult> {
+    const queries = buildMysqlObjectSearchQueries({
+      ...options,
+      dialect: this.dialect,
+    });
+    const items: ObjectSearchItem[] = [];
+    let truncated = false;
+    for (const query of queries) {
+      const rows = (await this.connection.query(
+        { sql: query.sql, rowsAsArray: true },
+        query.params,
+      )) as unknown[][];
+      if (rows.length > options.limit) truncated = true;
+      items.push(
+        ...mapMysqlObjectSearchRows(query.key, rows.slice(0, options.limit), {
+          ...options,
+          dialect: this.dialect,
+        }),
+      );
+    }
+    return { items: items.slice(0, options.limit), truncated };
+  }
+
   async tableExtras(database: string, table: string): Promise<TableExtras> {
     const db = database.trim();
     if (!db) throw new Error('数据库名不能为空。');
@@ -400,19 +435,40 @@ export class MariaSession implements DatabaseSession {
     );
   }
 
-  async getDdl(name: string, kind: DdlObjectKind): Promise<string> {
-    const target = quoteIdent(this.dialect, name);
-    const sql =
+  async getDdl(
+    name: string,
+    kind: DdlObjectKind,
+    options: DdlGetOptions = {},
+  ): Promise<string> {
+    const database = options.database?.trim();
+    const target = database
+      ? `${quoteIdent(this.dialect, database)}.${quoteIdent(this.dialect, name)}`
+      : quoteIdent(this.dialect, name);
+    const keyword =
       kind === 'view'
-        ? `SHOW CREATE VIEW ${target}`
+        ? 'VIEW'
         : kind === 'procedure'
-          ? `SHOW CREATE PROCEDURE ${target}`
-          : `SHOW CREATE TABLE ${target}`;
+          ? 'PROCEDURE'
+          : kind === 'function'
+            ? 'FUNCTION'
+            : kind === 'trigger'
+              ? 'TRIGGER'
+              : 'TABLE';
+    const sql = `SHOW CREATE ${keyword} ${target}`;
     const rows = (await this.connection.query({ sql, rowsAsArray: true })) as unknown[][];
-    const ddl = rows[0]?.[kind === 'procedure' ? 2 : 1];
+    const ddl = rows[0]?.[kind === 'view' || kind === 'table' ? 1 : 2];
 
     if (typeof ddl !== 'string' || ddl.trim().length === 0) {
-      const label = kind === 'view' ? '视图' : kind === 'procedure' ? '存储过程' : '表';
+      const label =
+        kind === 'view'
+          ? '视图'
+          : kind === 'procedure'
+            ? '存储过程'
+            : kind === 'function'
+              ? '函数'
+              : kind === 'trigger'
+                ? '触发器'
+                : '表';
       throw new Error(`未找到${label}「${name}」的 DDL。`);
     }
     return ddl;

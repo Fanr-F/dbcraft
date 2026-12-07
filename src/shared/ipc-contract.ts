@@ -332,7 +332,88 @@ export type SchemaGetResult =
   | { ok: true; objects: SchemaObject[] }
   | { ok: false; message: string };
 
-export type DdlObjectKind = 'table' | 'view' | 'procedure';
+export type DdlObjectKind = 'table' | 'view' | 'procedure' | 'function' | 'trigger';
+
+/** 读取 DDL 时的可选目标库；不传时沿用会话当前库。 */
+export interface DdlGetOptions {
+  database?: string;
+}
+
+export type ObjectSearchType = 'procedure' | 'function' | 'view' | 'trigger' | 'table';
+export type ObjectSearchScope = 'current-database' | 'all-databases';
+export type ObjectSearchMatch = 'name' | 'name-and-definition';
+
+export interface ObjectSearchRequest {
+  sessionId: string;
+  /** 用于取消与进度关联；渲染层生成。 */
+  requestId: string;
+  /** 字面子串；由主进程 trim 后使用。 */
+  query: string;
+  scope: ObjectSearchScope;
+  types: ObjectSearchType[];
+  match: ObjectSearchMatch;
+  includeSystemObjects?: boolean;
+  /** 当前库；不传时由主进程从 databases() 取 current。 */
+  currentDatabase?: string;
+  /** 总上限；默认 200，最大 1000。 */
+  limit?: number;
+  /** 仅用于日志/排查，不写历史。 */
+  connectionId?: string;
+  connectionName?: string;
+}
+
+export interface ObjectSearchItem {
+  database: string;
+  /** MSSQL 的 schema；MySQL 系与 SQLite 省略。 */
+  schema?: string;
+  /** 对象名（不含 schema / 库名）。 */
+  name: string;
+  /** 显示、复制用的限定名：MSSQL schema.name；MySQL 系 db.name；SQLite main 省略库名。 */
+  qualifiedName: string;
+  type: ObjectSearchType;
+  nameMatched: boolean;
+  definitionMatched: boolean;
+  /** 定义命中片段；最多 240 字符；名称命中时为 undefined。 */
+  snippet?: string;
+  /** 定义不可读；可读时省略。 */
+  definitionUnavailable?: 'unavailable' | 'no-definition';
+  /** 触发器的父表。 */
+  parentTable?: string;
+  /** MSSQL 扩展存储过程。 */
+  extended?: boolean;
+  /** 所属系统库/系统对象（包含系统对象时展示标签）。 */
+  system?: boolean;
+}
+
+export interface ObjectSearchFailure {
+  database: string;
+  message: string;
+  code?: string | null;
+  /** 该库失败导致会话失效（SQLite 超时会终止 Worker）。 */
+  connectionClosed?: boolean;
+}
+
+export interface ObjectSearchProgress {
+  requestId: string;
+  database: string;
+  scannedDatabases: number;
+  totalDatabases: number;
+  matched: number;
+}
+
+export type ObjectSearchResult =
+  | {
+      ok: true;
+      items: ObjectSearchItem[];
+      truncated: boolean;
+      scannedDatabases: number;
+      totalDatabases: number;
+      skippedDatabases: number;
+      failures: ObjectSearchFailure[];
+      canceled: boolean;
+      elapsedMs: number;
+    }
+  | { ok: false; message: string; canceled?: boolean };
 
 /** 表数据编辑所需的列信息（来自 information_schema / PRAGMA）。 */
 export interface TableColumnMeta {
@@ -666,7 +747,8 @@ export type ShortcutAction =
   | 'format'
   | 'save'
   | 'history'
-  | 'toggleResults';
+  | 'toggleResults'
+  | 'objectSearch';
 export type ShortcutMap = Record<ShortcutAction, string>;
 
 /** 片段方言作用域；MySQL / Percona / MariaDB 统一为 mysql。 */
@@ -853,8 +935,19 @@ export interface DBCraftApi {
     ) => Promise<AgentActionResult>;
     script: (sessionId: string, jobName: string) => Promise<AgentScriptResult>;
   };
+  search: {
+    objects: (request: ObjectSearchRequest) => Promise<ObjectSearchResult>;
+    cancel: (requestId: string) => Promise<boolean>;
+    /** 对象搜索进度；返回取消订阅函数。 */
+    onProgress: (handler: (progress: ObjectSearchProgress) => void) => () => void;
+  };
   ddl: {
-    get: (sessionId: string, name: string, kind: DdlObjectKind) => Promise<DdlGetResult>;
+    get: (
+      sessionId: string,
+      name: string,
+      kind: DdlObjectKind,
+      options?: DdlGetOptions,
+    ) => Promise<DdlGetResult>;
     execute: (
       sessionId: string,
       statements: string[],
@@ -927,6 +1020,9 @@ export const IPC_CHANNELS = {
   schemaTableExtraDdl: 'schema:table-extra-ddl',
   schemaTable: 'schema:table',
   schemaDescribe: 'schema:describe',
+  searchObjects: 'search:objects',
+  searchCancel: 'search:cancel',
+  searchProgress: 'search:progress',
   tableApply: 'table:apply',
   agentList: 'agent:list',
   agentDetail: 'agent:detail',

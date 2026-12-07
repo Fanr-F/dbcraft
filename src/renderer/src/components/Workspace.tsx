@@ -278,6 +278,8 @@ interface WorkspaceProps {
   onRollbackEdits: () => void;
   /** Agent 作业列表/详情页签内容；由 App 注入，避免 Workspace 了解 IPC 细节。 */
   agentContent?: ReactNode;
+  /** 对象搜索页签内容；同样由 App 注入。 */
+  objectSearchContent?: ReactNode;
   onExecuteTableDesign: (
     statements: string[],
     options?: { sqliteForeignKeysOff?: boolean },
@@ -387,6 +389,7 @@ export function Workspace({
   onCommitEdits,
   onRollbackEdits,
   agentContent,
+  objectSearchContent,
   onExecuteTableDesign,
   onTableDesignSaved,
   databases,
@@ -398,6 +401,7 @@ export function Workspace({
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? EMPTY_TAB;
   const isAgentTab = activeTab.kind === 'agent-detail';
   const isTableDesignTab = activeTab.kind === 'table-design';
+  const isObjectSearchTab = activeTab.kind === 'object-search';
   const isSqlTab = !activeTab.kind && !activeTab.table;
   const transactionActive = transaction.state === 'active';
   const ready = sessionRuntime?.status === 'ready';
@@ -970,6 +974,8 @@ export function Workspace({
 
       {isAgentTab ? (
         <div className="agent-tab-pane">{agentContent}</div>
+      ) : isObjectSearchTab ? (
+        <div className="object-search-pane">{objectSearchContent}</div>
       ) : isTableDesignTab ? (
         <div className="table-design-pane">
           {activeTab.tableDesign &&
@@ -1101,7 +1107,7 @@ export function Workspace({
             type="button"
             className="btn"
             onClick={() => setFormatRequestToken((token) => token + 1)}
-            title="格式化 SQL（有选区只格式化选区；Ctrl+Shift+F）"
+            title="格式化 SQL（有选区只格式化选区；Shift+Alt+F）"
           >
             格式化
           </button>

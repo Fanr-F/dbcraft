@@ -61,6 +61,7 @@ const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   save: '保存 SQL 文件',
   history: '打开查询历史',
   toggleResults: '显示 / 隐藏查询结果',
+  objectSearch: '对象搜索',
 };
 
 export function SettingsDialog({
@@ -644,7 +645,7 @@ export function SettingsDialog({
                   </label>
                 ))}
                 <p className="form-note">
-                  格式如「Ctrl+Enter」「Ctrl+Shift+F」；保存时会自动规范化并检测重复。
+                  格式如「Ctrl+Enter」「Shift+Alt+F」；保存时会自动规范化并检测重复。
                 </p>
               </div>
             )}

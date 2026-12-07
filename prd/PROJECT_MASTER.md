@@ -301,10 +301,10 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 
 ### 3.1 当前可运行链路
 
-**新建连接 → 编辑器多语句执行 → 按语句顺序堆叠的多结果网格 → 表格编辑 / 导出 / 查询历史 / UI DDL / 设置。**
+**新建连接 → 编辑器多语句执行 → 按语句顺序堆叠的多结果网格 → 表格编辑 / 导出 / 查询历史 / UI DDL / 设置 / 对象搜索。**
 
 - 已接真实查询：SQLite、MySQL、Percona、MariaDB、MSSQL（SQL Server 2016 SP2 已实测）。
-- 8 个 P0 模块中，MOD-01～MOD-07 已具备可用主路径，MOD-08（MSSQL Agent）已实现作业树/详情/启停/脚本主路径（左侧对象树 + 详情页签）。
+- MOD-01～MOD-07 已具备可用主路径，MOD-08（MSSQL Agent）已实现作业树/详情/启停/脚本主路径（左侧对象树 + 详情页签）；MOD-09（数据库对象搜索）已实现名称/定义搜索、跨库、定义预览与打开编辑器主路径（W-20261207-08）。
 - MSSQL 驱动已接入，M1 的「MSSQL 连接成功」门槛已满足；`build` / `e2e:sqlite` / `e2e:mysql` / `e2e:mssql` 已跑通，`smoke` 与真机 dogfood 仍待补跑。
 - 编辑器内多语句已接通：`query:execute-script` 逐条执行，按 `;` / MSSQL `GO` / MySQL `DELIMITER` 分句，遇错停止；结果区按语句顺序纵向堆叠，每条 SELECT 一张网格，非查询/错误显示对应执行状态（W-20261204-02）。`query:execute` 仍保留给表数据页、DDL、Agent 等单语句内部路径。
 
@@ -322,7 +322,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 | MOD-06 结果与导出 | 🟡 | 96% | 结果网格、NULL 灰斜体、数字/日期右对齐、长文本悬停、列头选中整列、右键复制区域/单元格、单元格查看器、多结果纵向堆叠（W-20261204-02）、CSV/JSON/SQL/Excel 导出、选中区域/多结果集导出、表数据流式 CSV（进度/取消/100MB 提示）、结果集全部加载（无行数上限，W-20261116-14） | 任意 SQL 的流式分页尚未实现（v1.x）；BLOB hex 查看；执行计划（v1.x） |
 | MOD-07 设置与偏好 | 🟢 | 94% | settings 表与面板、深浅/跟随系统主题、编辑器字号/字体/Tab 宽度、关键字大小写、补全开关/自动触发开关/延迟、历史配置、查询/连接超时、数据目录迁移、本地统计、诊断日志、元数据库备份/恢复、快捷键自定义与冲突检测、网格自动提交/确认、设置弹窗左分类 + 右侧内容、SQL 片段管理（W-20261127-07） | 逐版本 migration/升级备份（R-04）、浅色主题个别强调色、i18n（v1.x）；结果行数上限设置已移除（W-20261116-14） |
 | MOD-08 MSSQL Agent | 🟡 | 80% | 对象树 `SQL Server Agent → 作业 → 作业项`、树内搜索/状态、详情页签（步骤/计划/最近 100/500 条历史）、启动/停止/启用/禁用、`sp_update_job*` 脚本生成、共享计划警告、多服务器只读、步骤命令在编辑器打开、`agent-control` 历史 | 30s 自动刷新、运行中/空闲状态、Agent XPs 禁用/权限失败真机回归、>1000 作业分页、右键菜单完整化 |
-| MOD-09 数据库对象搜索 | ❌ | 0% | 仅完成设计稿：当前连接内按名称/定义搜索存储过程、函数、视图、触发器、表；跨库范围、定义预览、打开/复制/调用；见 `OBJECT_SEARCH_DESIGN.md` | 全部实现（契约/会话/IPC/UI/E2E） |
+| MOD-09 数据库对象搜索 | 🟡 | 80% | 独立搜索页签、`Ctrl+Shift+F`、当前库/所有可见库、名称+定义、存储过程/函数/视图/触发器/表、匹配片段高亮、定义预览、打开编辑器/复制 DDL/生成调用 SQL/查看数据、进度/取消/单库失败；SQLite E2E 覆盖，MySQL 8.0.44 与 MSSQL 2016 SP2 已做真实实例 SQL 联调（W-20261207-08） | MariaDB/Percona 真实实例回归、MySQL/MSSQL UI 人工验收、大实例性能；搜索结果导出/正则/跨连接为 v1.x |
 
 > PRD v0.17 的 v1.0 P0 中，完整补全、编辑器内多语句/多结果、`GO`/`DELIMITER` 已落地；PRD v0.21 起结果集改为全部加载、不设行数上限；版本感知、补全类型提示仍是缺口。
 
@@ -385,7 +385,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 
 - 多标签、每标签独立会话、Ctrl+Enter 执行（有选区只执行选区；无选区执行光标语句）、执行按钮（有选区只执行选区，无选区执行全文；执行中同一按钮变为红色「取消」，结束后回到「执行」，W-20261116-03/04）、F5 与执行按钮一致（空闲时执行选区/全文，执行中再按一次取消，W-20261116-13）、编辑器右键菜单（执行 SQL / 格式化 SQL / 复制 / 剪切 / 粘贴 / 从历史插入；复制、剪切需有选区，粘贴需剪贴板有文本，W-20261116-05）、行数/耗时统计。
 - 语法高亮（CodeMirror 6 + `@codemirror/lang-sql`，按连接区分 MSSQL / MySQL / MariaDB / SQLite 方言词法）、行号、括号匹配、当前行高亮、自动配对（W-20261116-09）。
-- 格式化（第三方 `sql-formatter`；无选区格式化全文，有选区只替换选中 SQL 并保留选区，工具栏 / Ctrl+Shift+F / 右键菜单行为一致；关键字/函数/类型大小写跟随设置；T-SQL `GO` 由第三方处理，MySQL `DELIMITER $$`/`//` 与 `BEGIN`…`END` 例程脚本走本地保守格式化；第三方解析失败时回退本地），Ctrl+Shift+F（W-20261116-09/10）。
+- 格式化（第三方 `sql-formatter`；无选区格式化全文，有选区只替换选中 SQL 并保留选区，工具栏 / Shift+Alt+F / 右键菜单行为一致；关键字/函数/类型大小写跟随设置；T-SQL `GO` 由第三方处理，MySQL `DELIMITER $$`/`//` 与 `BEGIN`…`END` 例程脚本走本地保守格式化；第三方解析失败时回退本地），Shift+Alt+F（W-20261116-09/10；对象搜索占用原 Ctrl+Shift+F，W-20261207-08）。
 - 撤销/重做：CodeMirror `history`，Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y，覆盖普通输入、外部格式化/表格分页改值、剪切/粘贴、补全插入与历史插入；切换标签重建编辑器状态并清空历史（W-20261116-09，取代 W-20261116-07 的自研快照栈）。
 - 补全：CodeMirror autocompletion + 现有候选逻辑（关键字、表/视图、列/别名、函数、库/Schema 等），Ctrl+Space，前缀优先、键盘选择、回车/Tab 插入、Esc 关闭；列/别名/`别名.`/`表名.`/函数/函数签名/库/Schema/多段限定名（W-20261109-19/20/21）、大小写跟随、普通单词输入、`.` 与关键字后空格自动触发；候选按子句分类（FROM/JOIN 只给表/视图，EXEC 只给存储过程，USE 只给数据库，W-20261111-131）；对象候选包含用户对象与系统对象（MSSQL 的 EXEC 会额外带入 master 系统存储过程，W-20261111-132）；`INSERT INTO t (` 列清单直接给列，`WHERE`/`HAVING`/`ORDER BY`/`GROUP BY` 后空格与 `JOIN ... ON`、逗号后续列表自动触发；有前缀命中时过滤纯子序列关键字/函数噪音，别名优先级修正（W-20261116-11）。Tab 键：补全弹层打开时接受候选，否则在光标处插入「Tab 宽度」个空格、选区按行缩进，Shift+Tab 反缩进，不再把焦点移出编辑器；Ctrl+M 可切换 CodeMirror 的 Tab 焦点模式（W-20261116-12）。方言关键字直接合并 `@codemirror/lang-sql` 的 dialect 词表（含 `WAITFOR`、`DBCC` 等 T-SQL 关键字）；MSSQL `sys.`/`dbo.` 先按 schema 解析，系统对象从 `sys.all_objects` 加载，候选去掉重复 schema 前缀（W-20261116-15）。常规 FROM/JOIN 只给用户对象，系统对象通过 `sys.`/`INFORMATION_SCHEMA.` 或 EXEC 进入；常用关键字（FROM/WHERE/SELECT 等）在同分时排在 FREE/FREETEXT 等低频词前（W-20261117-01）。`SELECT`/`SELECT DISTINCT` 后空格自动弹列/函数候选；MSSQL 单连接上的元数据请求串行执行，列元数据失败不缓存，避免一次失败后 WHERE/select list 永久没有列（W-20261117-02）。限定符补全（`sys.`/`dbo.`/`别名.`）不再受 50 条结果上限截断，`sys.databases` 等按名称靠后的对象也能出现；补全已有表名中间或完整名字时，不再把当前表按“语句已引用”过滤（W-20261117-15）。多段输入按 `_` 分段匹配：`sys.dm_sql` 会同时给出 `dm_sql_referenced_entities` 等真正前缀候选和 `dm_exec_sql_text` 等后段命中候选（W-20261117-16）。限定符下单段也按词段命中：`sys.sql` 会给出 `dm_exec_sql_text`（W-20261117-17）。补全内核已抽成独立 workspace 包 `packages/sql-completion`：上下文/候选/排序在 `core.ts`，方言差异在 `dialects.ts`，元数据经 `CompletionMetadataProvider` 注入，`CompletionService` 统一定制候选；`utils/sql-completion.ts` 只负责注入 AST 分析器（W-20261117-18）。MySQL 显式 `sys.`/`information_schema.` 现在会加载系统对象，`information_schema` 的表名大小写不敏感（W-20261117-19）；词段匹配优先于贪心子序列，`sys.file` 不再丢掉 `host_summary_by_file_io`（W-20261117-20）；限定符下多段输入可从任意词段开始，`sys.file_io` 也能命中 `host_summary_by_file_io`（W-20261118-01）。函数候选插入时自动补 `()` 并把光标放在括号中间（已输入 `(` 时不重复补，W-20261130-05）。
 - SQL 片段：默认集由本机 Redgate 70 条片段转换（102 条记录，按方言拆分）；补全弹层出现短码，弹层关闭时短码 + Tab 直接展开；`$CURSOR$` 单光标定位；设置弹窗改版为左分类 + 右内容，SQL 片段为独立分类，可新增/编辑/删除/禁用/方言筛选/恢复默认（W-20261127-07）。JSON 导入/导出（合并/覆盖）与选区标记 `$SELECTEDTEXT$`/`$SELECTIONSTART/END$` 已实现（W-20261127-08）；命名 Literal `$name$` 与 `${1:default}` 通过 CodeMirror snippet 字段支持 Tab/Shift+Tab 跳转（W-20261130-01）；使用频率按 localStorage 计数加权，片段按分类（查询/DDL/事务/系统/其他）分组并可筛选（W-20261130-02）。片段展开或 Tab 跳到 `$CURSOR$` 后按新上下文自动再弹一次补全（`ssf` 展开即列表）；片段字段里 Tab 先接受补全再跳字段（W-20261130-04）。
@@ -497,7 +497,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 - 本地数据目录、本地统计（连接数/历史条数/设置项数/元数据库大小）。
 - 诊断日志导出（最多 10 MB）、打开日志目录。
 - 元数据库备份/恢复（恢复前校验 `connections` 表并留自动备份）；恢复默认；重置应用数据（输入 `RESET`）。
-- 快捷键说明（Ctrl+Enter、Ctrl+Space、Ctrl+Shift+F、Ctrl+S、Esc）。
+- 快捷键说明（Ctrl+Enter、Ctrl+Space、Shift+Alt+F、Ctrl+S、Ctrl+E、Ctrl+Shift+F 对象搜索、Esc）。
 
 剩余：逐版本 migration/升级前自动备份（R-04）、浅色主题个别强调色、i18n（v1.x）；数据目录迁移需重启验收。
 
@@ -521,7 +521,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 | 深浅主题 | ✅ | 设置持久化，RevoGrid 同步 |
 | 危险操作二次确认 | ✅ | 删除列/表/视图等对象使用危险确认弹窗（不再输入对象名，W-20261207-06）；生产语句弹确认 |
 | 错误文案中文映射 | 🟡 | 常见认证/库表/锁/语法/约束/网络/TLS 已覆盖，非全量 |
-| 快捷键全集 | 🟡 | 缺 `Shift+Alt+F`、`Ctrl+E`、`F2`、`Delete` 等，且不可自定义 |
+| 快捷键全集 | 🟡 | 已支持 `Shift+Alt+F` 格式化、`Ctrl+E` 历史、`Ctrl+Shift+F` 对象搜索并可在设置中自定义；仍缺 `F2`、`Delete` 等 |
 | 单实例 / CSP / IPC 校验 | ✅ | `contextIsolation`、`sandbox`、来源与参数校验 |
 | 连接/服务器/标签模型 | 🟡 | 服务器实体/分组、独立 browse session、browse 搜索、删除连接快照持久化已实现；服务器级 Agent 明确不做 |
 | 标签/会话可见性 | 🟡 | 标签标题、数据库下拉、右键菜单、状态点、状态栏、事务面板已实现；标签持久化仍缺 |
@@ -529,9 +529,17 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 | 结果值保真 | 🟡 | SQLite/MySQL 系按原值；MSSQL 的 `datetimeoffset`/高精度 `decimal`/`datetime2` 受驱动限制 |
 | IPC 流式分块/背压 | ❌ | 主进程内部流式读取，IPC 仍是单次 invoke |
 | 版本化 migration / 升级备份 | 🟡 | 有 `user_version` 与在线备份/恢复，无逐版本迁移备份策略 |
-| 自动化测试 | 🟡 | 21 组纯逻辑测试 + SQLite E2E + MSSQL/Agent 真实实例联调脚本；无 Vitest、无 React 组件测试、无 CI |
+| 自动化测试 | 🟡 | 23 组纯逻辑测试 + SQLite E2E（含对象搜索）+ MSSQL/Agent 真实实例联调脚本；无 Vitest、无 React 组件测试、无 CI |
 | 性能基线 / 无障碍 | ❌ | 无启动/首屏/内存度量，无 WCAG/键盘路径验收 |
 | 打包 / 签名 / 安装包 | ❌ | `pack` / `dist` 未验证 |
+
+#### 3.4.10 MOD-09 数据库对象搜索
+
+- 入口：工具栏搜索按钮、`Ctrl+Shift+F`、对象树搜索框 `Enter`、数据库/文件夹右键「在数据库中搜索…」。
+- 实现：`DatabaseSession.searchObjects` + 方言查询构造器（MSSQL/MySQL/SQLite）、`ConnectionManager.searchObjects` 编排、`search:objects/cancel/progress` IPC、`ObjectSearchTab` 页面、`DdlObjectKind` 扩展至 function/trigger、`getDdl(database)`。
+- 搜索复用 `browse-<connectionId>` 会话；只读元数据，不写查询历史，日志不记录关键字/SQL/定义。
+- 已验证：`typecheck`、`test:object-search`、`test:settings`、`build`、`e2e:sqlite`（含搜索页签/预览/打开定义）；MySQL 8.0.44 与 MSSQL 2016 SP2 用临时库验证了搜索 SQL 与跨库 DDL 读取。
+- 待补：MariaDB/Percona 真实实例回归、MySQL/MSSQL UI 人工验收、大实例性能/取消体验；搜索结果导出、正则、跨连接为 v1.x。
 
 ### 3.5 缺陷、风险与已修复项
 
@@ -584,7 +592,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 
 ### 3.6 测试与验收
 
-#### 3.6.1 自动化检查（22 组纯逻辑测试）
+#### 3.6.1 自动化检查（23 组纯逻辑测试）
 
 ```powershell
 npm run typecheck
@@ -610,6 +618,7 @@ npm run test:sqlite-rebuild
 npm run test:checks
 npm run test:mssql
 npm run test:table-paste
+npm run test:object-search
 ```
 
 最近一次整理时：`typecheck` 通过；22 组纯逻辑测试全部通过；`build` + `e2e:sqlite` 通过（含 Excel 粘贴用新增行断言）；`check:mssql` 在 SQL Server 2016 SP2 上通过。
@@ -716,7 +725,7 @@ npm run e2e:mssql    # 需 .env.local 与可连的 SQL Server
 
 1. `SELECT * FROM demo_users LIMIT 5;` 结果网格正常；列头悬停显示类型；NULL 灰色斜体，数字列右对齐，长文本悬停可见完整内容。
 2. 高亮：关键字、字符串、注释、数字分色；行号随滚动同步且不遮挡点击；括号配对高亮；中文输入法组合期间文字可见；长 SQL 滚动时光标不漂移。
-3. 点「格式化」或 Ctrl+Shift+F：关键字大写、子句换行；字符串里的 `select` 不被改写。
+3. 点「格式化」或 Shift+Alt+F：关键字大写、子句换行；字符串里的 `select` 不被改写。
 4. 执行错误 SQL，错误区同时显示原始错误、SQLSTATE/错误码与「建议」。
 5. 查询历史：搜索命中、插入编辑器、删除单条、清空全部、详情显示完整 SQL/耗时/连接/错误。
 6. 历史过滤：类型/状态/来源/连接筛选；排序切换；「插入并执行」；「导出 JSON」；「清空当前连接」。
@@ -1398,7 +1407,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] MySQL 存储过程格式化：`DELIMITER $$`/`//` 原样保留、自定义分隔符贴语句末尾、`DELIMITER ;` 独占一行、`BEGIN`…`END` 块内缩进（W-20261116-08；test:sql-format 通过，待真机验收）
 - [~] 编辑器撤销/重做：Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y，覆盖输入、格式化、剪切/粘贴/补全插入，切换标签重置（W-20261116-07；已被 W-20261116-09 的 CodeMirror `history` 取代，保留原记录）
 - [~] 编辑器内核迁移到 CodeMirror 6 + `sql-formatter`：方言高亮/括号匹配/自动配对、CodeMirror 撤销栈、补全弹层与右键菜单保持原功能；MySQL `DELIMITER` 例程仍走本地保守格式化（W-20261116-09；typecheck/build/test:sql-format/e2e:sqlite 通过，待人工验收）
-- [~] 选区格式化：有选区时工具栏「格式化」、Ctrl+Shift+F、右键「格式化 SQL」只替换选中 SQL，保留选区并可 Ctrl+Z 撤销；无选区仍格式化全文（W-20261116-10；e2e:sqlite 通过，待人工验收）
+- [~] 选区格式化：有选区时工具栏「格式化」、Shift+Alt+F、右键「格式化 SQL」只替换选中 SQL，保留选区并可 Ctrl+Z 撤销；无选区仍格式化全文（W-20261116-10；e2e:sqlite 通过，待人工验收）
 - [~] 补全完善：`INSERT INTO t (` 列清单、`WHERE`/`HAVING`/`ORDER BY`/`GROUP BY` 后空格、`JOIN ... ON` 与逗号后自动触发；过滤模糊关键字/函数噪音、修正别名优先级、恢复异步加载提示（W-20261116-11；test:sql-completion/e2e:sqlite 通过，待人工验收）
 - [~] Tab 键：补全弹层打开时接受候选，否则缩进（光标处插入「Tab 宽度」个空格、选区按行缩进、Shift+Tab 反缩进），不再切换焦点；Ctrl+M 切换 Tab 焦点模式（W-20261116-12；e2e:sqlite 通过，待人工验收）
 - [~] SQL 片段：默认 70 条 Redgate 转换集（102 条记录，按 `all`/`mssql`/`mysql`/`sqlite` 拆分）；输入短码自动出现在补全弹层，弹层关闭时短码 + Tab 直接展开；`$CURSOR$` 定位；未连接标签可用 `all` 片段；JSON 导入/导出、选区标记、命名 Literal 字段与 Tab 跳转、使用频率排序、分类文件夹、片段展开/字段跳转后自动续接补全（W-20261127-07/08、W-20261130-01/02/04；test:snippets/test:settings/test:completion-core/e2e:sqlite 通过，待人工验收）
@@ -1510,6 +1519,18 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 | 2026-12-04 | W-20261204-11 关闭标签覆盖同 SQL 历史 | 单测 + typecheck 通过，人工待验收 | `test:history` 覆盖保留执行信息、覆盖最近一条、无匹配时新增；未在 Electron 中关闭标签点验 |
 | 2026-12-04 | W-20261204-12 连接后显示配置的数据库 | typecheck/build 通过，人工待验收 | 服务器未回报当前库时回退连接配置的数据库；MySQL/MSSQL 实例未回归 |
 | 2026-12-04 | W-20261204-13 未连接标签空心绿圈 | build 通过，人工待验收 | 只改 `.tab-state.is-disconnected` 配色；E2E 不断言颜色 |
+| 2026-12-07 | W-20261207-08 MOD-09 对象搜索 | E2E 通过，人工待验收 | `e2e:sqlite` 覆盖 Ctrl+Shift+F 打开、名称搜索、类型切换、预览、双击打开定义；MySQL/MSSQL 未在 UI 中人工点验 |
+
+### 5.10 对象搜索（MOD-09）
+
+- [x] 工具栏搜索按钮 / `Ctrl+Shift+F` 打开独立搜索页签（SQLite E2E 已覆盖）
+- [x] 当前库 / 所有可见库、代码对象 / 表类型、名称 + 定义 / 仅名称、包含系统对象（SQLite E2E 覆盖类型切换）
+- [x] 结果按类型分组、名称/定义标记、片段高亮、定义不可读标记（SQLite E2E 覆盖视图/触发器分组）
+- [x] 定义预览、在编辑器中打开、复制 DDL、生成调用 SQL、查看数据（SQLite E2E 覆盖预览与打开定义）
+- [x] 进度、停止、单库失败降级、结果上限/加载更多（代码路径；未构造真实失败库）
+- [x] 搜索复用 browse 会话、不阻塞 SQL 标签、不写查询历史（代码走查；未做并发压力验收）
+- [ ] MySQL / MariaDB / Percona / MSSQL UI 人工验收（MSSQL/MySQL SQL 已用真实实例验证）
+- [ ] 大实例（多库/大定义）性能与取消体验
 
 ---
 
@@ -1893,6 +1914,8 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261207-06 删除对象不再要求输入对象名**：诉求是删除 object（表/视图/存储过程/触发器/列）不需要输入对象名，只要弹出提示并再次确认即可删除。变更：`TableActionDialog` 移除 `confirmName` 输入与名称匹配校验，`drop-*` 模式保留危险弹窗、生成 SQL 预览和「删除操作不可撤销」提示，主按钮文案改为「确认删除」；`TableDesignTab` 删除列的预览页移除「输入表名确认删除列」，保留删除列警告，点「执行 DDL」即可执行。同步更新 `scripts/e2e-sqlite.mjs` 的删列/删表用例（不再填名称，删表点「确认删除」）。涉及 `src/renderer/src/components/TableActionDialog.tsx`、`src/renderer/src/components/TableDesignTab.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§3.7/§5/§6）、`prd/FEATURE_MATRIX.md`、`prd/SELF_TEST.md`。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过（E2E 覆盖删列与删表的新确认流程）。遗留/风险：按维护规则未改 `prd/PRD.md`（其 §“安全优先”仍写输入对象名确认，属文档偏差，待评审后同步）；删除仍通过菜单项 + 弹窗「确认删除」两次点击，但没有名称级别的防误删；未人工真机点验弹窗样式。
 
 - **W-20261207-07 表/视图/存储过程右键增加刷新**：诉求是左侧树的表、视图、存储过程节点右键也要能刷新。变更：`Sidebar` 的对象右键菜单（表/视图分支与存储过程分支）新增「刷新对象」，调用新增的 `refreshObjectNode`——取对象所在连接与库（缺库时回退 browse 会话当前库），先 `collapseExtrasFor` 收起表子对象，再走 `onRefreshBrowseDatabase` 强制重载该库对象并清空表子对象缓存。涉及 `src/renderer/src/components/Sidebar.tsx`、`prd/PROJECT_MASTER.md`（§5.1.2/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；真实 MSSQL 2016（当前库 `fanr`）外部新建视图后，直接右键存储过程「刷新对象」，树内立即出现新视图；表节点与视图节点的右键菜单均包含「刷新对象」；临时视图已清理。遗留/风险：刷新粒度为整库对象列表，不是只刷新单个对象；会清空该会话的表子对象缓存（展开中的约束/触发器/索引会被收起）；MySQL/MariaDB/Percona 未在真实实例复验；未人工真机点验（脚本驱动真实 Electron）。
+
+- **W-20261207-08 实现 MOD-09 数据库对象搜索**：诉求是按 `prd/OBJECT_SEARCH_DESIGN.md` 开发数据库对象搜索。变更：新增 `ObjectSearchTab` 搜索页签（工具栏按钮 / `Ctrl+Shift+F` / 对象树搜索框 Enter / 数据库与文件夹右键），当前连接内按名称或定义搜索存储过程、函数、视图、触发器、表；默认当前库、代码对象、不含系统对象，可切所有可见库（上限 100）；结果按类型分组、名称/定义标记、片段高亮、定义预览、打开编辑器/复制 DDL/生成调用 SQL/查看数据；搜索复用 `browse-<connectionId>` 会话，不额外建物理连接、不阻塞 SQL 标签；`ConnectionManager.searchObjects` 负责逐库查询、进度、取消、单库失败降级、全局排序与截断，不写查询历史，日志不记录关键字/SQL/定义。新增 `DatabaseSession.searchObjects` 与 MSSQL/MySQL/SQLite 纯 SQL 构造器（MariaDB 复用 MySQL），扩展 `DdlObjectKind` 为 function/trigger、`getDdl(sessionId,name,kind,{database})` 与跨库 DDL 读取；新增 `search:objects/cancel/progress` IPC、zod、preload；新增 `test:object-search`（类型/排序/片段/三个方言 SQL 与映射）；`format` 默认改为 `Shift+Alt+F`、对象搜索默认 `Ctrl+Shift+F`，旧设置自动迁移。涉及 `src/shared/ipc-contract.ts`、`src/shared/object-search.ts`（新增）、`src/shared/dialect/system-databases.ts`（新增）、`src/shared/settings.ts`、`src/main/services/DatabaseSession.ts`、`ConnectionManager.ts`、`services/{mssql,mysql,sqlite}/object-search.ts`（新增）、四个 session、`src/main/ipc/{schemas,router}.ts`、`src/preload/index.ts`、`src/renderer/src/components/{ObjectSearchTab,Workspace,Toolbar,Sidebar,ObjectTree,SettingsDialog}.tsx`、`src/renderer/src/{App.tsx,types.ts,styles.css}`、`scripts/test-object-search.mjs`（新增）、`scripts/test-settings.mjs`、`scripts/e2e-sqlite.mjs`、`scripts/self-test.mjs`、`package.json`、`AGENTS.md`、`README.md`、`prd/PROJECT_MASTER.md`（§3/§5/§6）、`prd/FEATURE_MATRIX.md`、`prd/SELF_TEST.md`、`prd/OBJECT_SEARCH_DESIGN.md`。验证：`npm run typecheck`、`npm run test:object-search`、`npm run test:settings`、`npm run build`、`npm run test:a11y`、`npm run e2e:sqlite`（新增搜索页签/预览/打开定义用例）、`npm run self-test` 通过（self-test 首次运行遇到既有网格右键选区偶发失败，重跑通过）；MySQL 8.0.44 临时库验证名称/定义搜索与视图/例程/触发器 SQL，`npm run check:mysql` 通过；MSSQL 2016 SP2 临时库验证 `sys.all_objects`/`sys.sql_modules` 搜索与跨库 DDL 读取；MariaDB/Percona 未启动真实实例。遗留/风险：MariaDB/Percona 真实实例回归、MySQL/MSSQL UI 人工验收、大实例性能/取消体验仍待补；搜索结果导出、正则、跨连接搜索属 v1.x；SQLite 附加库的「查看数据」改为带库名前缀的查询标签（表数据页仍只支持 main）；`prd/PRD.md` 未改，MOD-09 是否入 v1.0 P0 仍待评审；未人工真机点验（E2E 驱动真实 Electron）。
 
 ## 7. 附录：旧文档合并映射
 

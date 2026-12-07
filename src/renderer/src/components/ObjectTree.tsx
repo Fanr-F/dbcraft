@@ -6,6 +6,7 @@ import type {
   SchemaObject,
   TableExtras,
 } from '@shared/ipc-contract';
+import { isSystemDatabase } from '@shared/dialect/system-databases';
 import { Icon } from './Icon';
 
 /** 树中除表/视图/存储过程外，可以弹右键菜单的节点。 */
@@ -82,13 +83,6 @@ function isMultiDatabase(dialect: DatabaseType): boolean {
   return dialect === 'mssql' || dialect === 'mysql' || dialect === 'percona' || dialect === 'mariadb';
 }
 
-const SYSTEM_DATABASES: Partial<Record<DatabaseType, string[]>> = {
-  mssql: ['master', 'model', 'msdb', 'tempdb'],
-  mysql: ['information_schema', 'mysql', 'performance_schema', 'sys'],
-  percona: ['information_schema', 'mysql', 'performance_schema', 'sys'],
-  mariadb: ['information_schema', 'mysql', 'performance_schema', 'sys'],
-};
-
 export function ObjectTree({
   dialect,
   query,
@@ -125,14 +119,10 @@ export function ObjectTree({
   const open = (key: string, defaultValue = false) => expanded[key] ?? defaultValue;
   const toggle = (key: string, defaultValue = false) => onToggleExpanded(key, defaultValue);
 
-  const systemDatabaseNames = new Set(
-    (SYSTEM_DATABASES[dialect] ?? []).map((name) => name.toLowerCase()),
-  );
-  const isSystemDatabase = (name: string) => systemDatabaseNames.has(name.toLowerCase());
-
   /** 默认只展开当前库；系统库即使当前也默认收起，搜索时全部展开。 */
   const defaultDatabaseOpen = (database: DatabaseInfo) =>
-    normalizedQuery.length > 0 || (database.current && !isSystemDatabase(database.name));
+    normalizedQuery.length > 0 ||
+    (database.current && !isSystemDatabase(dialect, database.name));
 
   const showDatabaseLayer = isMultiDatabase(dialect);
   const current = currentDatabase ?? databases.find((item) => item.current)?.name ?? 'main';
@@ -721,7 +711,7 @@ export function ObjectTree({
       ) : (
         visibleDatabases.map((database) => {
           const dbKey = `db:${database.name}`;
-          const system = isSystemDatabase(database.name);
+          const system = isSystemDatabase(dialect, database.name);
           // 只默认展开当前库；系统库默认收起，避免 master/mysql/sys 一打开就淹没用户库。
           const defaultOpen = defaultDatabaseOpen(database);
           const dbOpen = open(dbKey, defaultOpen);

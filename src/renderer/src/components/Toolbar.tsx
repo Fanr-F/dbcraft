@@ -6,6 +6,8 @@ interface ToolbarProps {
   onReconnectAll: () => void;
   onOpenHistory: () => void;
   onOpenSettings: () => void;
+  onOpenObjectSearch: () => void;
+  searchDisabled?: boolean;
 }
 
 export function Toolbar({
@@ -13,6 +15,8 @@ export function Toolbar({
   onReconnectAll,
   onOpenHistory,
   onOpenSettings,
+  onOpenObjectSearch,
+  searchDisabled = false,
 }: ToolbarProps) {
   return (
     <header className="toolbar">
@@ -39,6 +43,15 @@ export function Toolbar({
           onClick={onReconnectAll}
         >
           <Icon name="refresh" />
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          title="搜索数据库对象（Ctrl+Shift+F）"
+          onClick={onOpenObjectSearch}
+          disabled={searchDisabled}
+        >
+          <Icon name="search" />
         </button>
         <button
           type="button"

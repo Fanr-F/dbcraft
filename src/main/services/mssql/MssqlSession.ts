@@ -1,8 +1,10 @@
 import { connect, Request, TYPES, type Connection, type ConnectionConfiguration } from 'tedious';
 import type {
   DatabaseInfo,
+  DdlGetOptions,
   DdlObjectKind,
   MssqlConnectionInput,
+  ObjectSearchItem,
   QueryCell,
   QueryColumn,
   QueryMessage,
@@ -21,8 +23,16 @@ import type {
   TableTriggerInfo,
 } from '../../../shared/ipc-contract';
 import { normalizeMssqlAddress } from '../../../shared/mssql-address.ts';
-import type { DatabaseSession } from '../DatabaseSession';
+import type {
+  DatabaseSession,
+  ObjectSearchDatabaseOptions,
+  ObjectSearchDatabaseResult,
+} from '../DatabaseSession';
 import { formatMssqlCell } from './values.ts';
+import {
+  buildMssqlObjectSearchQuery,
+  mapMssqlObjectSearchRows,
+} from './object-search.ts';
 
 interface ColumnMeta {
   colName: string;
@@ -394,6 +404,21 @@ export class MssqlSession implements DatabaseSession {
     });
   }
 
+  async searchObjects(
+    options: ObjectSearchDatabaseOptions,
+  ): Promise<ObjectSearchDatabaseResult> {
+    const query = buildMssqlObjectSearchQuery(options);
+    if (!query.sql) return { items: [], truncated: false };
+    const result = await this.run(query.sql, query.params);
+    const rows = result.rows.map((row) => row.map((cell) => cell.value));
+    const truncated = rows.length > options.limit;
+    const items: ObjectSearchItem[] = mapMssqlObjectSearchRows(
+      rows.slice(0, options.limit),
+      options,
+    );
+    return { items, truncated };
+  }
+
   async tableExtras(database: string, table: string): Promise<TableExtras> {
     const db = database.trim();
     if (!db) throw new Error('数据库名不能为空。');
@@ -719,21 +744,37 @@ export class MssqlSession implements DatabaseSession {
     )};`;
   }
 
-  async getDdl(name: string, kind: DdlObjectKind): Promise<string> {
-    const object = await this.objectInfo(name);
+  async getDdl(
+    name: string,
+    kind: DdlObjectKind,
+    options: DdlGetOptions = {},
+  ): Promise<string> {
+    const database = options.database?.trim();
+    const object = await this.objectInfo(name, database);
     if (!object) throw new Error(`对象「${name}」不存在。`);
-    if (object.type === 'X') {
-      throw new Error(`「${name}」是扩展存储过程，没有 SQL 定义。`);
+
+    const noDefinitionTypes = new Set(['PC', 'FS', 'FT', 'AF', 'X', 'TA']);
+    if (noDefinitionTypes.has(object.type)) {
+      throw new Error(`「${name}」没有 SQL 定义（CLR/扩展存储过程）。`);
     }
 
-    if (object.type === 'V' || object.type === 'P') {
+    if (['V', 'P', 'FN', 'IF', 'TF', 'TR'].includes(object.type)) {
+      const prefix = database ? `${quoteMssql(database)}.` : '';
+      const objectRef = database
+        ? `${quoteMssql(database)}.${quoteQualified(name)}`
+        : name;
       const definition = await this.run(
-        'SELECT definition FROM sys.sql_modules WHERE object_id = OBJECT_ID(@p1)',
-        [name],
+        `SELECT definition FROM ${prefix}sys.sql_modules WHERE object_id = OBJECT_ID(@p1)`,
+        [objectRef],
       );
       const ddl = asString(definition.rows[0]?.[0]?.value).trim();
       if (!ddl) throw new Error(`无法读取对象「${name}」的定义（可能已加密）。`);
       return ddl;
+    }
+
+    if (database) {
+      // 跨库表 DDL 需要把列/索引/外键元数据也切到目标库；对象搜索不预览表 DDL，这里明确拒绝而不是返回错误库的表结构。
+      throw new Error('跨库表 DDL 暂不支持，请在对象树中切换到目标库后查看。');
     }
 
     const columns = await this.columnInfo(name);
@@ -966,13 +1007,17 @@ export class MssqlSession implements DatabaseSession {
     this.connection.close();
   }
 
-  private async objectInfo(name: string): Promise<ObjectInfo | null> {
+  private async objectInfo(name: string, database?: string): Promise<ObjectInfo | null> {
+    const prefix = database ? `${quoteMssql(database)}.` : '';
+    const objectRef = database
+      ? `${quoteMssql(database)}.${quoteQualified(name)}`
+      : name;
     const result = await this.run(
       // sys.objects 不包含 sys schema 下的系统对象；补全/详情需要 sys.all_objects。
       `SELECT s.name AS schema_name, o.name, o.type
-       FROM sys.all_objects o JOIN sys.schemas s ON s.schema_id = o.schema_id
+       FROM ${prefix}sys.all_objects o JOIN ${prefix}sys.schemas s ON s.schema_id = o.schema_id
        WHERE o.object_id = OBJECT_ID(@p1)`,
-      [name],
+      [objectRef],
     );
     const row = result.rows[0];
     if (!row) return null;

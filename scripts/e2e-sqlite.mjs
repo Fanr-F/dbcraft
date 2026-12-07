@@ -355,7 +355,7 @@ try {
     timeout: 3000,
   });
 
-  // CodeMirror：输入时自动补全、Ctrl+Shift+F 格式化、Ctrl+Z 撤销格式化。
+  // CodeMirror：输入时自动补全、Shift+Alt+F 格式化、Ctrl+Z 撤销格式化。
   await page.locator('.cm-content').fill('sel');
   await page.waitForSelector('.cm-tooltip-autocomplete', { timeout: 5000 });
   assert(
@@ -682,7 +682,7 @@ try {
 
   await page.locator('.cm-content').fill('select id, name from users');
   await page.waitForTimeout(600);
-  await page.keyboard.press('Control+Shift+F');
+  await page.keyboard.press('Shift+Alt+F');
   await page.waitForFunction(
     () => document.querySelector('.cm-content')?.innerText?.includes('SELECT') ?? false,
     null,
@@ -724,7 +724,7 @@ try {
   await page.locator('.cm-content').fill('select a from t;\nselect b from u;');
   await page.keyboard.press('Control+Home');
   await page.keyboard.press('Shift+End');
-  await page.keyboard.press('Control+Shift+F');
+  await page.keyboard.press('Shift+Alt+F');
   await page.waitForFunction(
     () => {
       const text = document.querySelector('.cm-content')?.innerText ?? '';
@@ -1606,6 +1606,54 @@ try {
     page.locator('.tree-detail-row', { hasText: 'FK_0' }).first(),
     '约束 · FK_0',
     'FOREIGN KEY ("user_id") REFERENCES "demo_users" ("id")',
+  );
+
+  // 对象搜索（MOD-09）：Ctrl+Shift+F 打开搜索页签，按名称/定义搜索并打开定义。
+  await page.keyboard.press('Control+Shift+F');
+  await page.waitForSelector('.object-search-tab', { timeout: 5000 });
+  await page.locator('.object-search-query input').fill('demo_users');
+  await page.locator('.object-search-run').click();
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('.object-search-item')).some((item) =>
+        item.textContent?.includes('demo_users'),
+      ),
+    null,
+    { timeout: 15000 },
+  );
+  const searchGroups = await page.locator('.object-search-group-head').allInnerTexts();
+  assert(
+    searchGroups.some((text) => text.includes('视图')) &&
+      searchGroups.some((text) => text.includes('触发器')),
+    `object search groups missing expected types: ${searchGroups.join(' | ')}`,
+  );
+
+  // 表类型默认不勾选；勾选后应出现表分组。
+  await page.locator('.object-search-chip', { hasText: '表' }).click();
+  await page.locator('.object-search-run').click();
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('.object-search-group-head')).some((item) =>
+        item.textContent?.includes('表'),
+      ),
+    null,
+    { timeout: 15000 },
+  );
+
+  const viewResult = page.locator('.object-search-item', { hasText: 'active_users' }).first();
+  await viewResult.click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.object-search-code')?.textContent?.includes('CREATE VIEW') ??
+      false,
+    null,
+    { timeout: 5000 },
+  );
+  await viewResult.dblclick();
+  await page.waitForFunction(
+    () => document.querySelector('.cm-content')?.innerText?.includes('CREATE VIEW active_users') ?? false,
+    null,
+    { timeout: 10000 },
   );
 
   await page.screenshot({ path: screenshotPath });

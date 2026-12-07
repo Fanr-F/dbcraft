@@ -14,15 +14,17 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   'save',
   'history',
   'toggleResults',
+  'objectSearch',
 ];
 
 export const DEFAULT_SHORTCUTS: ShortcutMap = {
   run: 'Ctrl+Enter',
   complete: 'Ctrl+Space',
-  format: 'Ctrl+Shift+F',
+  format: 'Shift+Alt+F',
   save: 'Ctrl+S',
   history: 'Ctrl+E',
   toggleResults: 'Ctrl+R',
+  objectSearch: 'Ctrl+Shift+F',
 };
 
 /** 编辑器字号档位。 */
@@ -153,6 +155,17 @@ function normalizeShortcuts(raw: unknown): ShortcutMap {
     if (typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 40) {
       result[action] = value.trim();
     }
+  }
+  // 旧默认把 Ctrl+Shift+F 给格式化；新增对象搜索后按 PRD 口径迁移。
+  const hasExplicitObjectSearch =
+    typeof source.objectSearch === 'string' &&
+    source.objectSearch.trim().length > 0;
+  if (
+    !hasExplicitObjectSearch &&
+    typeof source.format === 'string' &&
+    source.format.trim() === 'Ctrl+Shift+F'
+  ) {
+    result.format = DEFAULT_SHORTCUTS.format;
   }
   return result;
 }

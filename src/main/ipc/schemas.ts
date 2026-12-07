@@ -155,7 +155,29 @@ export const schemaTableExtraDdlSchema = z.object({
 export const ddlGetSchema = z.object({
   sessionId: z.string().min(1).max(128),
   name: z.string().min(1).max(256),
-  kind: z.enum(['table', 'view', 'procedure']),
+  kind: z.enum(['table', 'view', 'procedure', 'function', 'trigger']),
+  database: z.string().min(1).max(256).optional(),
+});
+
+export const objectSearchSchema = z.object({
+  sessionId: z.string().min(1).max(128),
+  requestId: z.string().min(1).max(128),
+  query: z.string().trim().min(2).max(200),
+  scope: z.enum(['current-database', 'all-databases']),
+  types: z
+    .array(z.enum(['procedure', 'function', 'view', 'trigger', 'table']))
+    .min(1)
+    .max(5),
+  match: z.enum(['name', 'name-and-definition']),
+  includeSystemObjects: z.boolean().optional(),
+  currentDatabase: z.string().min(1).max(256).optional(),
+  limit: z.number().int().min(1).max(1000).optional().default(200),
+  connectionId: z.string().max(128).optional(),
+  connectionName: z.string().max(120).optional(),
+});
+
+export const objectSearchCancelSchema = z.object({
+  requestId: z.string().min(1).max(128),
 });
 
 export const schemaTableSchema = z.object({
@@ -311,6 +333,8 @@ export const settingsSaveSchema = z.object({
     format: z.string().min(1).max(40),
     save: z.string().min(1).max(40),
     history: z.string().min(1).max(40),
+    toggleResults: z.string().min(1).max(40),
+    objectSearch: z.string().min(1).max(40),
   }),
 });
 

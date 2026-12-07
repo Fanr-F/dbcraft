@@ -31,6 +31,7 @@ import {
   type ExportStreamResult,
   type HistoryListResult,
   type HistorySaveResult,
+  type ObjectSearchResult,
   type QueryResponse,
   type QueryScriptResponse,
   type SchemaGetResult,
@@ -69,6 +70,8 @@ import {
   historyListSchema,
   historySaveSchema,
   logWriteSchema,
+  objectSearchCancelSchema,
+  objectSearchSchema,
   queryExecuteSchema,
   queryExecuteScriptSchema,
   schemaDescribeSchema,
@@ -83,6 +86,7 @@ import {
 } from './schemas';
 import {
   applyTableEdits,
+  cancelObjectSearch,
   cancelQuery,
   closeAllSessions,
   closeSession,
@@ -98,6 +102,7 @@ import {
   getMssqlSession,
   listDatabases,
   openSessionById,
+  searchObjects,
   testConnection,
   useDatabase,
 } from '../services/ConnectionManager';
@@ -536,6 +541,31 @@ export function registerIpcHandlers(): void {
   );
 
   handle(
+    IPC_CHANNELS.searchObjects,
+    async (event, rawInput: unknown): Promise<ObjectSearchResult> => {
+      const parsed = objectSearchSchema.safeParse(rawInput);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          message: `对象搜索参数无效：${formatConnectionIssues(parsed.error)}`,
+        };
+      }
+
+      return searchObjects(parsed.data, (progress) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send(IPC_CHANNELS.searchProgress, progress);
+        }
+      });
+    },
+  );
+
+  handle(IPC_CHANNELS.searchCancel, (_event, rawInput: unknown): boolean => {
+    const parsed = objectSearchCancelSchema.safeParse(rawInput);
+    if (!parsed.success) return false;
+    return cancelObjectSearch(parsed.data.requestId);
+  });
+
+  handle(
     IPC_CHANNELS.tableApply,
     async (_event, rawInput: unknown): Promise<TableApplyResult> => {
       const parsed = tableApplySchema.safeParse(rawInput);
@@ -637,7 +667,9 @@ export function registerIpcHandlers(): void {
         return { ok: false, message: 'DDL 参数无效。' };
       }
 
-      return getDdl(parsed.data.sessionId, parsed.data.name, parsed.data.kind);
+      return getDdl(parsed.data.sessionId, parsed.data.name, parsed.data.kind, {
+        ...(parsed.data.database ? { database: parsed.data.database } : {}),
+      });
     },
   );
 

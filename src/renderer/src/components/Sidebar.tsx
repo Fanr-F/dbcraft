@@ -72,6 +72,10 @@ interface SidebarProps {
   ) => void;
   onOpenProcedureInBrowse: (connectionId: string, name: string, database?: string) => void;
   onEnsureConnectionTab: (connectionId: string) => Promise<boolean> | boolean;
+  /** 从对象树打开对象搜索页签；可带当前搜索关键字。 */
+  onOpenObjectSearch: (connectionId: string, query?: string) => void;
+  /** 先切到目标库，再打开对象搜索。 */
+  onSearchDatabase: (connectionId: string, database: string) => void;
   onNewConnection: () => void;
   onRefreshSchema: () => void;
   onToggleSystemObjects: (next: boolean) => void;
@@ -193,6 +197,8 @@ export function Sidebar({
   onOpenTableDataInBrowse,
   onOpenProcedureInBrowse,
   onEnsureConnectionTab,
+  onOpenObjectSearch,
+  onSearchDatabase,
   onNewConnection,
   onOpenTableData,
   onOpenProcedure,
@@ -933,6 +939,10 @@ export function Sidebar({
               onSelect: () => onNewQueryForConnection(connectionId, target.database),
             },
             {
+              label: '在数据库中搜索…',
+              onSelect: () => onSearchDatabase(connectionId, target.database),
+            },
+            {
               label: '新建表…',
               onSelect: () => onNewTable(undefined, target.database, connectionId),
             },
@@ -974,6 +984,10 @@ export function Sidebar({
             {
               label: '新建查询',
               onSelect: () => onNewQueryForConnection(connectionId, target.database),
+            },
+            {
+              label: '在数据库中搜索…',
+              onSelect: () => onSearchDatabase(connectionId, target.database),
             },
             {
               label: '刷新此库对象',
@@ -1138,9 +1152,15 @@ export function Sidebar({
             <Icon name="search" size={13} />
             <input
               value={treeQuery}
-              placeholder="搜索连接 / 表 / 视图 / 作业…"
+              placeholder="搜索连接 / 表 / 视图 / 作业…（Enter 搜定义）"
               aria-label="搜索连接和对象"
               onChange={(event) => setTreeQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                if (!activeConnectionId) return;
+                event.preventDefault();
+                onOpenObjectSearch(activeConnectionId, treeQuery.trim());
+              }}
             />
           </div>
 

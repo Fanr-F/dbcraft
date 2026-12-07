@@ -189,7 +189,7 @@ function sqlLanguage(dialect: DatabaseType | null | undefined) {
   }
 }
 
-/** 把设置里的快捷键（Ctrl+Shift+F）转成 CodeMirror 的 key 写法（Ctrl-Shift-f）。 */
+/** 把设置里的快捷键（Shift+Alt+F）转成 CodeMirror 的 key 写法（Shift-Alt-f）。 */
 function shortcutToKey(accelerator: string): string {
   const parts = normalizeShortcut(accelerator).split('+');
   const key = parts.pop() ?? '';
@@ -917,7 +917,7 @@ export function SqlEditor(props: SqlEditorProps) {
     view.focus();
   }, [insertRequest]);
 
-  // 工具栏「格式化」按钮：与 Ctrl+Shift+F / 右键菜单走同一套选区/全文逻辑。
+  // 工具栏「格式化」按钮：与 Shift+Alt+F / 右键菜单走同一套选区/全文逻辑。
   useEffect(() => {
     if (!formatRequest || lastFormatToken.current === formatRequest.token) return;
     lastFormatToken.current = formatRequest.token;

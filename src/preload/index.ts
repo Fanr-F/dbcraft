@@ -95,9 +95,22 @@ const api: DBCraftApi = {
     script: (sessionId: string, jobName: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.agentScript, { sessionId, jobName }),
   },
+  search: {
+    objects: (request) => ipcRenderer.invoke(IPC_CHANNELS.searchObjects, request),
+    cancel: (requestId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.searchCancel, { requestId }),
+    onProgress: (handler) => {
+      const listener = (
+        _event: IpcRendererEvent,
+        progress: Parameters<typeof handler>[0],
+      ) => handler(progress);
+      ipcRenderer.on(IPC_CHANNELS.searchProgress, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.searchProgress, listener);
+    },
+  },
   ddl: {
-    get: (sessionId: string, name: string, kind) =>
-      ipcRenderer.invoke(IPC_CHANNELS.ddlGet, { sessionId, name, kind }),
+    get: (sessionId: string, name: string, kind, options?) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ddlGet, { sessionId, name, kind, ...options }),
     execute: (sessionId: string, statements: string[], options?) =>
       ipcRenderer.invoke(IPC_CHANNELS.ddlExecute, { sessionId, statements, options }),
   },

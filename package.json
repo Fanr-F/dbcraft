@@ -47,6 +47,7 @@
     "test:mssql": "node --no-warnings --experimental-strip-types scripts/test-mssql.mjs",
     "test:table-paste": "node --no-warnings --experimental-strip-types scripts/test-table-paste.mjs",
     "test:table-extras": "node --no-warnings --experimental-strip-types scripts/test-table-extras.mjs",
+    "test:object-search": "node --no-warnings --experimental-strip-types scripts/test-object-search.mjs",
     "perf:baseline": "node --no-warnings --experimental-strip-types scripts/perf-baseline.mjs",
     "test:a11y": "npm run build && node scripts/a11y-check.mjs",
     "check:mssql": "node --no-warnings --env-file=.env.local scripts/check-mssql-session.mjs",

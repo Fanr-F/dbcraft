@@ -180,6 +180,25 @@ assert(
   }).shortcuts.run === DEFAULT_APP_SETTINGS.shortcuts.run,
   'invalid shortcut should fall back',
 );
+assert(
+  DEFAULT_APP_SETTINGS.shortcuts.format === 'Shift+Alt+F',
+  'format shortcut should default to Shift+Alt+F',
+);
+assert(
+  DEFAULT_APP_SETTINGS.shortcuts.objectSearch === 'Ctrl+Shift+F',
+  'object search shortcut should default to Ctrl+Shift+F',
+);
+assert(
+  normalizeAppSettings({ shortcuts: { format: 'Ctrl+Shift+F' } }).shortcuts
+    .format === 'Shift+Alt+F',
+  'legacy format shortcut should migrate',
+);
+assert(
+  normalizeAppSettings({
+    shortcuts: { format: 'Ctrl+Shift+F', objectSearch: 'Ctrl+Alt+F' },
+  }).shortcuts.format === 'Ctrl+Shift+F',
+  'explicit object search shortcut should keep format unchanged',
+);
 assert(normalizeShortcut('ctrl+enter') === 'Ctrl+Enter', 'shortcut normalization failed');
 assert(normalizeShortcut('shift+ctrl+f') === 'Ctrl+Shift+F', 'shortcut modifier order wrong');
 assert(

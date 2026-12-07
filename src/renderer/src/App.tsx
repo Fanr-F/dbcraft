@@ -9,6 +9,9 @@ import type {
   DdlObjectKind,
   DdlStatementResult,
   HistoryRecord,
+  ObjectSearchItem,
+  ObjectSearchProgress,
+  ObjectSearchType,
   QueryCell,
   QueryColumn,
   QueryError,
@@ -52,6 +55,11 @@ import {
   pastedValueError,
 } from '@shared/table-paste';
 import { serializeConnections } from '@shared/connection-export';
+import {
+  normalizeObjectSearchTypes,
+  objectSearchItemKey,
+  supportedObjectSearchTypes,
+} from '@shared/object-search';
 import type { GridPastePayload } from './features/grid/ResultGrid';
 import { ConnectionDialog } from './features/connections/ConnectionDialog';
 import { DangerConfirmDialog } from './components/DangerConfirmDialog';
@@ -64,6 +72,7 @@ import { IndexDialog, type IndexMode } from './components/IndexDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { HistoryDialog } from './components/HistoryDialog';
 import { Icon } from './components/Icon';
+import { ObjectSearchTab } from './components/ObjectSearchTab';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SqlScriptDialog } from './components/SqlScriptDialog';
 import { Sidebar } from './components/Sidebar';
@@ -73,6 +82,8 @@ import { Workspace } from './components/Workspace';
 import type {
   BrowseConnectionView,
   Notice,
+  ObjectSearchRuntime,
+  ObjectSearchState,
   QueryTab,
   RunState,
   RunStatement,
@@ -104,6 +115,83 @@ const DRAFT_VERSION = 1;
 const MAX_DRAFT_TABS = 20;
 const RECENT_SQL_KEY = 'dbcraft:recent-sql:v1';
 const MAX_RECENT_SQL = 10;
+const OBJECT_SEARCH_PREFS_KEY = 'dbcraft.objectSearch.prefs.v1';
+const OBJECT_SEARCH_DEFAULT_TYPES: ObjectSearchType[] = [
+  'procedure',
+  'function',
+  'view',
+  'trigger',
+];
+
+function defaultObjectSearchTypes(dialect: DatabaseType): ObjectSearchType[] {
+  const supported = supportedObjectSearchTypes(dialect);
+  return OBJECT_SEARCH_DEFAULT_TYPES.filter((type) => supported.includes(type));
+}
+
+interface ObjectSearchPrefs {
+  scope?: ObjectSearchState['scope'];
+  types?: ObjectSearchType[];
+  match?: ObjectSearchState['match'];
+  includeSystemObjects?: boolean;
+  limit?: number;
+}
+
+function loadObjectSearchPrefs(connectionId: string): ObjectSearchPrefs {
+  try {
+    const raw = window.localStorage.getItem(OBJECT_SEARCH_PREFS_KEY);
+    const all = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const value = all[connectionId];
+    if (!value || typeof value !== 'object') return {};
+    return value as ObjectSearchPrefs;
+  } catch {
+    return {};
+  }
+}
+
+function saveObjectSearchPrefs(connectionId: string, state: ObjectSearchState): void {
+  try {
+    const raw = window.localStorage.getItem(OBJECT_SEARCH_PREFS_KEY);
+    const all = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    all[connectionId] = {
+      scope: state.scope,
+      types: state.types,
+      match: state.match,
+      includeSystemObjects: state.includeSystemObjects,
+      limit: state.limit,
+    };
+    window.localStorage.setItem(OBJECT_SEARCH_PREFS_KEY, JSON.stringify(all));
+  } catch {
+    // 搜索偏好属于尽力而为。
+  }
+}
+
+function createObjectSearchState(
+  dialect: DatabaseType,
+  connectionId: string,
+  prefill?: Partial<ObjectSearchState>,
+): ObjectSearchState {
+  const prefs = loadObjectSearchPrefs(connectionId);
+  const prefsTypes = Array.isArray(prefs.types)
+    ? (prefs.types as ObjectSearchType[])
+    : [];
+  const types = normalizeObjectSearchTypes(dialect, prefsTypes);
+  const limit =
+    typeof prefs.limit === 'number' && [100, 200, 500, 1000].includes(prefs.limit)
+      ? prefs.limit
+      : 200;
+  return {
+    query: '',
+    scope: prefs.scope === 'all-databases' ? 'all-databases' : 'current-database',
+    types: types.length > 0 ? types : defaultObjectSearchTypes(dialect),
+    match:
+      prefs.match === 'name' || prefs.match === 'name-and-definition'
+        ? prefs.match
+        : 'name-and-definition',
+    includeSystemObjects: prefs.includeSystemObjects === true,
+    limit,
+    ...prefill,
+  };
+}
 
 function loadRecentSqlFiles(): string[] {
   try {
@@ -453,6 +541,9 @@ export default function App() {
   const [tableExtrasLoadingKey, setTableExtrasLoadingKey] = useState<string | null>(null);
   const [showSystemObjects, setShowSystemObjects] = useState<Record<string, boolean>>({});
   const [runs, setRuns] = useState<Record<string, RunState>>({});
+  const [objectSearchRuns, setObjectSearchRuns] = useState<
+    Record<string, ObjectSearchRuntime>
+  >({});
   const [runningTabs, setRunningTabs] = useState<Record<string, boolean>>({});
   const [tableMetas, setTableMetas] = useState<Record<string, TableMeta | null>>({});
   const [pendingTableEdits, setPendingTableEdits] = useState<Record<string, PendingTableEdits>>(
@@ -659,6 +750,7 @@ export default function App() {
     }
   };
   const tabsRef = useRef(tabs);
+  const connectionsRef = useRef(connections);
   const activeTabIdRef = useRef(activeTabId);
   /** 供异步流程读取最新会话状态（避免闭包里的旧快照）。 */
   const sessionsRef = useRef(sessions);
@@ -666,6 +758,10 @@ export default function App() {
   useEffect(() => {
     tabsRef.current = tabs;
   }, [tabs]);
+
+  useEffect(() => {
+    connectionsRef.current = connections;
+  }, [connections]);
 
   useEffect(() => {
     activeTabIdRef.current = activeTabId;
@@ -850,6 +946,35 @@ export default function App() {
     null;
   const activeConnection = connectionForTab(activeTab);
   const activeRuntime = sessions[activeTab.id] ?? null;
+  const activeSearchBrowseId =
+    activeTab.kind === 'object-search' && activeTab.connectionId
+      ? browseSessionId(activeTab.connectionId)
+      : '';
+  const activeSearchSession = activeSearchBrowseId
+    ? sessions[activeSearchBrowseId] ?? null
+    : null;
+  const activeSearchRuntime = objectSearchRuns[activeTab.id] ?? null;
+  const activeSearchDatabases = activeSearchBrowseId
+    ? databasesByTab[activeSearchBrowseId] ?? []
+    : [];
+  const activeSearchDatabase = activeSearchBrowseId
+    ? currentDatabaseByTab[activeSearchBrowseId] ??
+      (activeConnection?.input.type === 'sqlite'
+        ? 'main'
+        : activeConnection?.input.database || null)
+    : null;
+  const activeSearchState =
+    activeTab.kind === 'object-search'
+      ? activeTab.objectSearch ??
+        createObjectSearchState(
+          activeConnection?.input.type ?? 'sqlite',
+          activeTab.connectionId ?? '',
+        )
+      : null;
+  const activeSearchConnectionDeleted = Boolean(
+    activeTab.connectionId &&
+      !connections.some((connection) => connection.id === activeTab.connectionId),
+  );
   const activeSchema = schemas[activeTab.id] ?? [];
   const activeAgentJobs = agentJobsByTab[activeTab.id] ?? null;
   const activeAgentJob =
@@ -970,11 +1095,19 @@ export default function App() {
         connections.find((item) => item.id === tab.connectionId) ??
         tab.connectionSnapshot ??
         null;
+      const browseId =
+        tab.kind === 'object-search' && tab.connectionId
+          ? browseSessionId(tab.connectionId)
+          : tab.id;
       const database =
         tab.table?.database ??
-        currentDatabaseByTab[tab.id] ??
+        currentDatabaseByTab[browseId] ??
         (connection && connection.input.type !== 'sqlite' ? connection.input.database : '');
-      const base = tab.customTitle ?? tab.title;
+      const base =
+        tab.customTitle ??
+        (tab.kind === 'object-search' && tab.objectSearch?.query.trim()
+          ? `搜索 · ${tab.objectSearch.query.trim().slice(0, 40)}`
+          : tab.title);
       const prefix = connection
         ? `${connection.input.name}${database ? ` · ${database}` : ''} · `
         : '';
@@ -1000,7 +1133,12 @@ export default function App() {
       { running: boolean; error: boolean; dirty: boolean; connection: SessionStatus }
     > = {};
     for (const tab of tabs) {
-      const runtime = sessions[tab.id];
+      // 对象搜索页签没有自己的 SQL session，状态点跟随它使用的 browse 会话。
+      const sessionId =
+        tab.kind === 'object-search' && tab.connectionId
+          ? browseSessionId(tab.connectionId)
+          : tab.id;
+      const runtime = sessions[sessionId];
       statuses[tab.id] = {
         running: Boolean(runningTabs[tab.id]),
         // 查询失败只在结果面板/状态栏提示，不把标签连接点染红：
@@ -1529,22 +1667,25 @@ export default function App() {
     return promise;
   };
 
-  const openBrowseConnection = async (connectionId: string) => {
-    const connection = connections.find((item) => item.id === connectionId);
-    if (!connection) return;
+  const ensureBrowseSession = async (connectionId: string): Promise<boolean> => {
+    const connection = connectionsRef.current.find((item) => item.id === connectionId);
+    if (!connection) return false;
     const nextId = browseSessionId(connectionId);
-    // 同一时间只内联一个连接的对象树，但已建立的 browse 会话保留：
-    // 绿点继续表示“连接仍然打开”，切回时复用会话而不是重新建连。
-    setBrowseConnectionId(connectionId);
-    if (sessions[nextId]?.status === 'ready') return;
-
+    if (sessionsRef.current[nextId]?.status === 'ready') return true;
     const tab: QueryTab = {
       id: nextId,
       title: '',
       sql: '',
       connectionId,
     };
-    await openTabSession(tab, connectionId);
+    return ensureTabSession(tab, connectionId);
+  };
+
+  const openBrowseConnection = async (connectionId: string) => {
+    // 同一时间只内联一个连接的对象树，但已建立的 browse 会话保留：
+    // 绿点继续表示“连接仍然打开”，切回时复用会话而不是重新建连。
+    setBrowseConnectionId(connectionId);
+    await ensureBrowseSession(connectionId);
   };
 
   /** 收起对象树只清“焦点”，不关闭 browse 会话；多个连接可同时保持展开。 */
@@ -1770,6 +1911,395 @@ export default function App() {
     );
     await runQuery(query.sql, finalTab, query.params, { internal: true });
   };
+
+  const searchRequestCounter = useRef(0);
+
+  const openObjectSearch = async (
+    connectionId: string,
+    prefill?: Partial<ObjectSearchState>,
+  ) => {
+    const connection = connectionsRef.current.find((item) => item.id === connectionId);
+    if (!connection) {
+      showNotice('error', '请先选择一个连接。');
+      return;
+    }
+
+    const existing = tabsRef.current.find(
+      (tab) => tab.kind === 'object-search' && tab.connectionId === connectionId,
+    );
+    if (existing) {
+      const currentState =
+        existing.objectSearch ??
+        createObjectSearchState(connection.input.type, connectionId);
+      setTabs((current) =>
+        current.map((tab) =>
+          tab.id === existing.id
+            ? { ...tab, objectSearch: { ...currentState, ...prefill } }
+            : tab,
+        ),
+      );
+      if (prefill?.query !== undefined) {
+        const runningRuntime = objectSearchRuns[existing.id];
+        if (runningRuntime?.requestId) {
+          void window.dbcraft?.search.cancel(runningRuntime.requestId).catch(() => undefined);
+        }
+        setObjectSearchRuns((current) => {
+          const runtime = current[existing.id];
+          if (!runtime) return current;
+          return {
+            ...current,
+            [existing.id]: {
+              ...runtime,
+              status: 'idle',
+              result: null,
+              selectedKey: null,
+              progress: null,
+              requestId: null,
+              error: null,
+            },
+          };
+        });
+      }
+      setActiveTabId(existing.id);
+      await ensureBrowseSession(connectionId);
+      return;
+    }
+
+    const number = tabCounter.current;
+    tabCounter.current += 1;
+    const tab: QueryTab = {
+      id: `search-${number}`,
+      title: '对象搜索',
+      sql: '',
+      connectionId,
+      kind: 'object-search',
+      objectSearch: createObjectSearchState(connection.input.type, connectionId, prefill),
+    };
+    setTabs((current) => [...current, tab]);
+    setActiveTabId(tab.id);
+    await ensureBrowseSession(connectionId);
+  };
+
+  const updateObjectSearchState = (
+    tabId: string,
+    patch: Partial<ObjectSearchState>,
+  ) => {
+    setTabs((current) =>
+      current.map((tab) => {
+        if (tab.id !== tabId || tab.kind !== 'object-search') return tab;
+        const connection = connectionForTab(tab);
+        const base =
+          tab.objectSearch ??
+          createObjectSearchState(connection?.input.type ?? 'sqlite', tab.connectionId ?? '');
+        const next = { ...base, ...patch };
+        const shouldPersist = Object.keys(patch).some((key) => key !== 'query');
+        if (tab.connectionId && shouldPersist) {
+          saveObjectSearchPrefs(tab.connectionId, next);
+        }
+        return { ...tab, objectSearch: next };
+      }),
+    );
+  };
+
+  const runObjectSearch = async (
+    tabId: string,
+    overrides?: Partial<ObjectSearchState>,
+  ) => {
+    const api = window.dbcraft;
+    const tab = tabs.find((item) => item.id === tabId);
+    if (!api || !tab || tab.kind !== 'object-search' || !tab.connectionId) return;
+    const connection = connectionForTab(tab);
+    if (!connection) {
+      showNotice('error', '保存连接已删除，无法继续搜索。');
+      return;
+    }
+
+    const connectionId = tab.connectionId;
+    const state = {
+      ...(tab.objectSearch ??
+        createObjectSearchState(connection.input.type, connectionId)),
+      ...overrides,
+    };
+    if (overrides) updateObjectSearchState(tabId, overrides);
+    if (state.query.trim().length < 2) {
+      showNotice('info', '请至少输入 2 个字符。');
+      return;
+    }
+    if (state.types.length === 0) {
+      showNotice('info', '请至少选择一种对象类型。');
+      return;
+    }
+
+    const sessionId = browseSessionId(connectionId);
+    if (sessionsRef.current[sessionId]?.status !== 'ready') {
+      const ok = await ensureBrowseSession(connectionId);
+      if (!ok) {
+        showNotice('error', '对象树会话未连接，请先重新连接。');
+        return;
+      }
+    }
+
+    const previous = objectSearchRuns[tabId];
+    if (previous?.requestId) {
+      void api.search.cancel(previous.requestId).catch(() => undefined);
+    }
+
+    const requestId = `search-${Date.now()}-${searchRequestCounter.current}`;
+    searchRequestCounter.current += 1;
+    setObjectSearchRuns((current) => ({
+      ...current,
+      [tabId]: {
+        status: 'searching',
+        result: null,
+        selectedKey: null,
+        progress: null,
+        requestId,
+        error: null,
+      },
+    }));
+
+    try {
+      const result = await api.search.objects({
+        sessionId,
+        requestId,
+        query: state.query.trim(),
+        scope: state.scope,
+        types: state.types,
+        match: state.match,
+        includeSystemObjects: state.includeSystemObjects,
+        ...(currentDatabaseByTab[sessionId]
+          ? { currentDatabase: currentDatabaseByTab[sessionId] }
+          : connection.input.type === 'sqlite'
+            ? { currentDatabase: 'main' }
+            : connection.input.database
+              ? { currentDatabase: connection.input.database }
+              : {}),
+        limit: state.limit,
+        connectionId: connection.id,
+        connectionName: connection.input.name,
+      });
+
+      if (
+        result.ok &&
+        result.failures.some((failure) => failure.connectionClosed === true)
+      ) {
+        setSessions((current) => ({
+          ...current,
+          [sessionId]: {
+            status: 'error',
+            message: '搜索超时，对象树会话已失效，请重新连接。',
+          },
+        }));
+      }
+      setObjectSearchRuns((current) => {
+        const runtime = current[tabId];
+        // 旧请求的迟到结果不能覆盖新搜索。
+        if (!runtime || runtime.requestId !== requestId) return current;
+        const first = result.ok ? result.items[0] : null;
+        return {
+          ...current,
+          [tabId]: {
+            status: result.ok ? 'done' : 'error',
+            result,
+            selectedKey: first ? objectSearchItemKey(first) : null,
+            progress: null,
+            requestId: null,
+            error: result.ok ? null : result.message,
+          },
+        };
+      });
+    } catch (error) {
+      setObjectSearchRuns((current) => {
+        const runtime = current[tabId];
+        if (!runtime || runtime.requestId !== requestId) return current;
+        return {
+          ...current,
+          [tabId]: {
+            status: 'error',
+            result: null,
+            selectedKey: null,
+            progress: null,
+            requestId: null,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        };
+      });
+    }
+  };
+
+  const cancelObjectSearchTask = (tabId: string) => {
+    const runtime = objectSearchRuns[tabId];
+    if (!runtime?.requestId) return;
+    void window.dbcraft?.search.cancel(runtime.requestId).catch(() => undefined);
+  };
+
+  const fetchSearchDefinition = async (
+    connectionId: string,
+    item: ObjectSearchItem,
+  ): Promise<{ ok: boolean; ddl?: string; message?: string }> => {
+    const api = window.dbcraft;
+    if (!api) return { ok: false, message: '未检测到 Electron IPC 桥接。' };
+    const sessionId = browseSessionId(connectionId);
+    if (sessionsRef.current[sessionId]?.status !== 'ready') {
+      const ready = await ensureBrowseSession(connectionId);
+      if (!ready) return { ok: false, message: '对象树会话未连接，请重新连接。' };
+    }
+    const name = item.schema ? `${item.schema}.${item.name}` : item.name;
+    const result = await api.ddl.get(sessionId, name, item.type, {
+      database: item.database,
+    });
+    return result.ok
+      ? { ok: true, ddl: result.ddl }
+      : { ok: false, message: result.message };
+  };
+
+  const openSearchDefinition = async (connectionId: string, item: ObjectSearchItem) => {
+    const result = await fetchSearchDefinition(connectionId, item);
+    if (!result.ok || !result.ddl) {
+      showNotice('error', result.message ?? '无法读取对象定义。');
+      return;
+    }
+    await openQueryForConnection(
+      connectionId,
+      result.ddl,
+      `定义 · ${item.name}`,
+      item.database,
+    );
+  };
+
+  const openSearchData = (connectionId: string, item: ObjectSearchItem) => {
+    if (item.type !== 'table' && item.type !== 'view') return;
+    const connection = connections.find((entry) => entry.id === connectionId);
+    // SQLite 的表数据页只支持 main；附加库用带库名前缀的查询标签打开，避免查错库。
+    if (
+      connection?.input.type === 'sqlite' &&
+      item.database &&
+      item.database !== 'main'
+    ) {
+      const sql = `SELECT * FROM ${quoteIdent('sqlite', item.database)}.${quoteIdent(
+        'sqlite',
+        item.name,
+      )} LIMIT 200;`;
+      void openQueryForConnection(
+        connectionId,
+        sql,
+        `查询 · ${item.database}.${item.name}`,
+      );
+      return;
+    }
+    void openTableDataFromBrowse(connectionId, item.name, item.type, item.database);
+  };
+
+  const generateSearchCall = async (connectionId: string, item: ObjectSearchItem) => {
+    if (item.type !== 'procedure' && item.type !== 'function') return;
+    const connection = connections.find((entry) => entry.id === connectionId);
+    if (!connection) return;
+    const dialect = connection.input.type;
+    const target =
+      dialect === 'mssql'
+        ? item.schema
+          ? `${quoteIdent('mssql', item.schema)}.${quoteIdent('mssql', item.name)}`
+          : quoteIdent('mssql', item.name)
+        : `${quoteIdent(dialect, item.database)}.${quoteIdent(dialect, item.name)}`;
+    const sql =
+      item.type === 'procedure'
+        ? dialect === 'mssql'
+          ? `EXEC ${target};`
+          : `CALL ${target}();`
+        : `SELECT ${target}();`;
+    await openQueryForConnection(connectionId, sql, `调用 · ${item.name}`, item.database);
+  };
+
+  const copySearchDdl = async (connectionId: string, item: ObjectSearchItem) => {
+    const result = await fetchSearchDefinition(connectionId, item);
+    if (!result.ok || !result.ddl) {
+      showNotice('error', result.message ?? '无法读取对象定义。');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(result.ddl);
+      showNotice('info', `已复制 ${item.qualifiedName} 的 DDL。`);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = result.ddl;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      showNotice(
+        copied ? 'info' : 'error',
+        copied
+          ? `已复制 ${item.qualifiedName} 的 DDL。`
+          : '复制失败，请打开定义后手动复制。',
+      );
+    }
+  };
+
+  const copySearchName = async (item: ObjectSearchItem) => {
+    try {
+      await navigator.clipboard.writeText(item.qualifiedName);
+      showNotice('info', '已复制限定名。');
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = item.qualifiedName;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      showNotice(copied ? 'info' : 'error', copied ? '已复制限定名。' : '复制失败。');
+    }
+  };
+
+  const searchInDatabase = async (connectionId: string, database: string) => {
+    await ensureBrowseSession(connectionId);
+    const browseId = browseSessionId(connectionId);
+    if (currentDatabaseByTab[browseId] !== database) {
+      const switched = await switchDatabase(browseId, database);
+      if (!switched) return;
+    }
+    await openObjectSearch(connectionId, { scope: 'current-database' });
+  };
+
+  useEffect(() => {
+    const api = window.dbcraft;
+    if (!api) return;
+    return api.search.onProgress((progress: ObjectSearchProgress) => {
+      setObjectSearchRuns((current) => {
+        const match = Object.entries(current).find(
+          ([, runtime]) => runtime.requestId === progress.requestId,
+        );
+        if (!match) return current;
+        const [tabId, runtime] = match;
+        return {
+          ...current,
+          [tabId]: { ...runtime, status: 'searching', progress },
+        };
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (!matchesShortcut(event, settings.shortcuts.objectSearch)) return;
+      if (event.defaultPrevented) return;
+      if (document.querySelector('.modal-backdrop')) return;
+      event.preventDefault();
+      if (!activeConnection) {
+        showNotice('info', '请先选择一个连接。');
+        return;
+      }
+      void openObjectSearch(activeConnection.id);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // openObjectSearch 依赖当前 tabs/connections，由 activeConnection 变化触发重新注册。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.shortcuts.objectSearch, activeConnection?.id]);
 
   /** 为 browse-only 连接的对象操作准备一个活动 tab；返回是否可用。 */
   /**
@@ -3101,6 +3631,15 @@ export default function App() {
 
     // 关闭前先取消该标签正在执行的查询，避免关闭后查询仍在后台占锁/写历史。
     await cancelQueryForTab(id, true);
+    const searchRuntime = objectSearchRuns[id];
+    if (searchRuntime?.requestId) {
+      void window.dbcraft?.search.cancel(searchRuntime.requestId).catch(() => undefined);
+    }
+    setObjectSearchRuns((current) => {
+      const copy = { ...current };
+      delete copy[id];
+      return copy;
+    });
     rememberClosedTabSql(closing);
 
     const next = tabs.filter((tab) => tab.id !== id);
@@ -4862,6 +5401,52 @@ export default function App() {
     return { ok: true };
   };
 
+  const objectSearchContent =
+    activeTab.kind === 'object-search' && activeSearchState ? (
+      <ObjectSearchTab
+        dialect={activeConnection?.input.type ?? 'sqlite'}
+        connection={activeConnection}
+        connectionDeleted={activeSearchConnectionDeleted}
+        sessionStatus={activeSearchSession?.status ?? 'idle'}
+        sessionMessage={activeSearchSession?.message}
+        currentDatabase={activeSearchDatabase}
+        databases={activeSearchDatabases}
+        state={activeSearchState}
+        runtime={activeSearchRuntime}
+        onStateChange={(patch) => updateObjectSearchState(activeTab.id, patch)}
+        onRun={(overrides) => void runObjectSearch(activeTab.id, overrides)}
+        onCancel={() => cancelObjectSearchTask(activeTab.id)}
+        onReconnect={() => {
+          if (activeTab.connectionId) void openBrowseConnection(activeTab.connectionId);
+        }}
+        onSelectItem={(key) =>
+          setObjectSearchRuns((current) => {
+            const runtime = current[activeTab.id];
+            if (!runtime) return current;
+            return { ...current, [activeTab.id]: { ...runtime, selectedKey: key } };
+          })
+        }
+        onOpenDefinition={(item) => {
+          if (activeTab.connectionId) void openSearchDefinition(activeTab.connectionId, item);
+        }}
+        onOpenData={(item) => {
+          if (activeTab.connectionId) openSearchData(activeTab.connectionId, item);
+        }}
+        onGenerateCall={(item) => {
+          if (activeTab.connectionId) void generateSearchCall(activeTab.connectionId, item);
+        }}
+        onCopyDdl={(item) => {
+          if (activeTab.connectionId) void copySearchDdl(activeTab.connectionId, item);
+        }}
+        onCopyName={(item) => void copySearchName(item)}
+        onLoadDefinition={(item) =>
+          activeTab.connectionId
+            ? fetchSearchDefinition(activeTab.connectionId, item)
+            : Promise.resolve({ ok: false, message: '保存连接已删除。' })
+        }
+      />
+    ) : undefined;
+
   return (
     <main className="app-shell" data-testid="app-shell">
       <Toolbar
@@ -4869,6 +5454,10 @@ export default function App() {
         onReconnectAll={() => void reconnectAll()}
         onOpenHistory={() => setHistoryOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenObjectSearch={() => {
+          if (activeConnection) void openObjectSearch(activeConnection.id);
+        }}
+        searchDisabled={!activeConnection}
       />
 
       <div className="app-body">
@@ -4919,6 +5508,15 @@ export default function App() {
             openProcedureFromBrowse(connectionId, name, database)
           }
           onEnsureConnectionTab={(connectionId) => ensureConnectionTab(connectionId)}
+          onOpenObjectSearch={(connectionId, query) =>
+            void openObjectSearch(
+              connectionId,
+              query && query.trim() ? { query: query.trim() } : undefined,
+            )
+          }
+          onSearchDatabase={(connectionId, database) =>
+            void searchInDatabase(connectionId, database)
+          }
           onNewConnection={openCreateDialog}
           onRefreshSchema={refreshSchema}
           onToggleSystemObjects={toggleSystemObjects}
@@ -5015,6 +5613,7 @@ export default function App() {
         <Workspace
           tabs={tabs}
           activeTabId={activeTabId}
+          objectSearchContent={objectSearchContent}
           tabLabels={tabLabels}
           tabStatuses={tabStatuses}
           tabDialects={tabDialects}
@@ -5177,9 +5776,15 @@ export default function App() {
 
       <StatusBar
         activeConnection={activeConnection}
-        sessionRuntime={activeRuntime}
+        sessionRuntime={
+          activeTab.kind === 'object-search' ? activeSearchSession : activeRuntime
+        }
         sessionCount={activeSessionCount}
-        currentDatabase={currentDatabaseByTab[activeTab.id] ?? null}
+        currentDatabase={
+          activeTab.kind === 'object-search'
+            ? activeSearchDatabase
+            : currentDatabaseByTab[activeTab.id] ?? null
+        }
         transactionActive={activeTransaction.state === 'active'}
         run={activeRun}
         running={running}
