@@ -1281,6 +1281,10 @@ export function Sidebar({
               onSelect: () => onNewQueryForConnection(menu.connection.id),
             },
             {
+              label: '对象搜索…',
+              onSelect: () => onOpenObjectSearch(menu.connection.id),
+            },
+            {
               label: '刷新对象树',
               disabled: browseViews[menu.connection.id]?.status !== 'ready',
               onSelect: () => {

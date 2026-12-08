@@ -65,6 +65,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 ## 架构不变量
 
 - **保存连接只是配置**。每个 SQL 标签 = 一个 session = 一个物理连接；`sessionId` 就是标签 id。
+  对象搜索页签同样使用自己的 session，不与对象树 `browse-<connectionId>` 或查询标签共享。
   不要引入连接池，也不要按保存连接复用 session。
   PRD v0.20 起 v1.0 目标是「服务器 → 连接配置」模型；当前实现仍是扁平保存连接，
   在服务器实体完成前不要按服务器级 UI 验收；「一个标签一个物理连接」不变。
@@ -174,11 +175,18 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   不要把这些方言查询/拼装写回渲染层或 App；DDL 查询用 `database` 参数跨库，不能依赖会话当前库。
   SQLite 约束随 `CREATE TABLE` 定义，没有可执行的 `ALTER TABLE ADD CONSTRAINT`，查看时返回子句/重建脚手架而不是伪造 ALTER；MSSQL 的 XML/SPATIAL/HASH 索引无法可靠还原时只返回说明注释。
   MSSQL 的 `CREATE TRIGGER ... ON` 只能写 `[schema].[table]`（带数据库名非法）；外键 `REFERENCES` 不能跨库，也只能写 `[schema].[table]`。
-- 对象搜索（MOD-09）：搜索页签不是 SQL 标签，复用 `browse-<connectionId>` 会话，不额外建物理连接；
+- 对象搜索（MOD-09）：搜索页签（`search-<n>`）拥有自己的会话，`sessionId` 就是标签 id；
+  不要复用 `browse-<connectionId>` 会话，也不要为搜索打开/切换对象树。关闭搜索页签会关闭自己的物理连接。
   搜索 SQL 由 `DatabaseSession.searchObjects` + 各方言 `object-search.ts` 生成，渲染层不拼方言 SQL；
   只读元数据，不写查询历史，日志不记录关键字/SQL/定义；`DdlObjectKind` 含 `function`/`trigger`，
   `getDdl` 支持 `{ database }` 跨库读取。对象搜索是元数据检索，默认 200/最多 1000 条，和查询结果「不设行数上限」不冲突。
+  范围支持「单个数据库 / 所有可见库」：单库搜索用请求的 `currentDatabase` 指定目标库，
+  不要为此对搜索会话执行 `USE`，也不要改对象树当前库；数据库下拉选项来自该搜索会话的 `databases()`。
+  匹配默认忽略大小写（`ignoreCase`，缺省 true）；关闭时方言查询必须真正大小写敏感
+  （MSSQL `Latin1_General_100_BIN2`、MySQL `BINARY`、SQLite 默认 BINARY），
+  客户端 `rankObjectSearchItem` / `compareObjectSearchItems` 也要同步，不能只改 SQL。
   快捷键：格式化默认 `Shift+Alt+F`，`Ctrl+Shift+F` 为对象搜索；旧设置会自动迁移。
+  左侧连接右键「对象搜索…」和数据库右键「在数据库中搜索…」都走 `openObjectSearch`，不要另建入口或直接创建搜索 session。
 - 结果值保真：`dateStrings`、`bigNumberStrings`、`jsonStrings`；不要做时区转换，
   也不要把 DECIMAL 转成 number。
 - 结果集不设行数上限：查询与导出默认加载全部行，不要再引入 `maxRows`/`resolveRowLimit`/截断逻辑。

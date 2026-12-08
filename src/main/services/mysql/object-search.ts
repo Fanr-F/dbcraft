@@ -19,6 +19,8 @@ export interface MysqlObjectSearchOptions {
   query: string;
   types: ObjectSearchType[];
   match: ObjectSearchMatch;
+  /** 缺省 true；false 时用 BINARY 做大小写敏感比较。 */
+  ignoreCase?: boolean;
   includeSystemObjects: boolean;
   limit: number;
 }
@@ -29,6 +31,15 @@ export function buildMysqlObjectSearchQueries(
   const queries: MysqlObjectSearchQuery[] = [];
   const definitionFlag = options.match === 'name-and-definition' ? 1 : 0;
   const fetchLimit = Math.max(1, options.limit + 1);
+  const ignoreCase = options.ignoreCase !== false;
+  const nameHit = (column: string) =>
+    ignoreCase
+      ? `LOCATE(LOWER(?), LOWER(${column})) > 0`
+      : `LOCATE(BINARY ?, BINARY ${column}) > 0`;
+  const definitionPos = (column: string) =>
+    ignoreCase
+      ? `LOCATE(LOWER(?), LOWER(${column}))`
+      : `LOCATE(BINARY ?, BINARY ${column})`;
 
   const tableTypes: string[] = [];
   if (options.types.includes('table')) tableTypes.push('BASE TABLE');
@@ -44,18 +55,18 @@ export function buildMysqlObjectSearchQueries(
       key: 'tables',
       sql: `SELECT t.TABLE_NAME AS object_name,
        t.TABLE_TYPE AS object_type,
-       LOCATE(LOWER(?), LOWER(t.TABLE_NAME)) > 0 AS name_matched,
+       ${nameHit('t.TABLE_NAME')} AS name_matched,
        ? = 1
          AND t.TABLE_TYPE IN ${viewTypes}
          AND v.VIEW_DEFINITION IS NOT NULL
-         AND LOCATE(LOWER(?), LOWER(v.VIEW_DEFINITION)) > 0 AS definition_matched,
+         AND ${definitionPos('v.VIEW_DEFINITION')} > 0 AS definition_matched,
        CASE WHEN ? = 1
                   AND t.TABLE_TYPE IN ${viewTypes}
                   AND v.VIEW_DEFINITION IS NOT NULL
-                  AND LOCATE(LOWER(?), LOWER(v.VIEW_DEFINITION)) > 0
+                  AND ${definitionPos('v.VIEW_DEFINITION')} > 0
             THEN SUBSTRING(
                    v.VIEW_DEFINITION,
-                   GREATEST(LOCATE(LOWER(?), LOWER(v.VIEW_DEFINITION)) - 60, 1),
+                   GREATEST(${definitionPos('v.VIEW_DEFINITION')} - 60, 1),
                    240)
        END AS snippet,
        CASE WHEN t.TABLE_TYPE IN ${viewTypes} AND v.VIEW_DEFINITION IS NULL
@@ -66,11 +77,11 @@ LEFT JOIN information_schema.VIEWS v
 WHERE t.TABLE_SCHEMA = ?
   AND t.TABLE_TYPE IN (${tableTypes.map((type) => `'${type}'`).join(', ')})
   AND (
-    LOCATE(LOWER(?), LOWER(t.TABLE_NAME)) > 0
+    ${nameHit('t.TABLE_NAME')}
     OR (? = 1
         AND t.TABLE_TYPE IN ${viewTypes}
         AND v.VIEW_DEFINITION IS NOT NULL
-        AND LOCATE(LOWER(?), LOWER(v.VIEW_DEFINITION)) > 0)
+        AND ${definitionPos('v.VIEW_DEFINITION')} > 0)
   )
 ORDER BY name_matched DESC, object_name
 LIMIT ?`,
@@ -98,16 +109,16 @@ LIMIT ?`,
       key: 'routines',
       sql: `SELECT ROUTINE_NAME AS object_name,
        ROUTINE_TYPE AS object_type,
-       LOCATE(LOWER(?), LOWER(ROUTINE_NAME)) > 0 AS name_matched,
+       ${nameHit('ROUTINE_NAME')} AS name_matched,
        ? = 1
          AND ROUTINE_DEFINITION IS NOT NULL
-         AND LOCATE(LOWER(?), LOWER(ROUTINE_DEFINITION)) > 0 AS definition_matched,
+         AND ${definitionPos('ROUTINE_DEFINITION')} > 0 AS definition_matched,
        CASE WHEN ? = 1
                   AND ROUTINE_DEFINITION IS NOT NULL
-                  AND LOCATE(LOWER(?), LOWER(ROUTINE_DEFINITION)) > 0
+                  AND ${definitionPos('ROUTINE_DEFINITION')} > 0
             THEN SUBSTRING(
                    ROUTINE_DEFINITION,
-                   GREATEST(LOCATE(LOWER(?), LOWER(ROUTINE_DEFINITION)) - 60, 1),
+                   GREATEST(${definitionPos('ROUTINE_DEFINITION')} - 60, 1),
                    240)
        END AS snippet,
        ROUTINE_DEFINITION IS NULL AS definition_missing
@@ -115,10 +126,10 @@ FROM information_schema.ROUTINES
 WHERE ROUTINE_SCHEMA = ?
   AND ROUTINE_TYPE IN (${routineTypes.map((type) => `'${type}'`).join(', ')})
   AND (
-    LOCATE(LOWER(?), LOWER(ROUTINE_NAME)) > 0
+    ${nameHit('ROUTINE_NAME')}
     OR (? = 1
         AND ROUTINE_DEFINITION IS NOT NULL
-        AND LOCATE(LOWER(?), LOWER(ROUTINE_DEFINITION)) > 0)
+        AND ${definitionPos('ROUTINE_DEFINITION')} > 0)
   )
 ORDER BY name_matched DESC, object_name
 LIMIT ?`,
@@ -143,26 +154,26 @@ LIMIT ?`,
       key: 'triggers',
       sql: `SELECT TRIGGER_NAME AS object_name,
        EVENT_OBJECT_TABLE AS parent_table,
-       LOCATE(LOWER(?), LOWER(TRIGGER_NAME)) > 0 AS name_matched,
+       ${nameHit('TRIGGER_NAME')} AS name_matched,
        ? = 1
          AND ACTION_STATEMENT IS NOT NULL
-         AND LOCATE(LOWER(?), LOWER(ACTION_STATEMENT)) > 0 AS definition_matched,
+         AND ${definitionPos('ACTION_STATEMENT')} > 0 AS definition_matched,
        CASE WHEN ? = 1
                   AND ACTION_STATEMENT IS NOT NULL
-                  AND LOCATE(LOWER(?), LOWER(ACTION_STATEMENT)) > 0
+                  AND ${definitionPos('ACTION_STATEMENT')} > 0
             THEN SUBSTRING(
                    ACTION_STATEMENT,
-                   GREATEST(LOCATE(LOWER(?), LOWER(ACTION_STATEMENT)) - 60, 1),
+                   GREATEST(${definitionPos('ACTION_STATEMENT')} - 60, 1),
                    240)
        END AS snippet,
        ACTION_STATEMENT IS NULL AS definition_missing
 FROM information_schema.TRIGGERS
 WHERE TRIGGER_SCHEMA = ?
   AND (
-    LOCATE(LOWER(?), LOWER(TRIGGER_NAME)) > 0
+    ${nameHit('TRIGGER_NAME')}
     OR (? = 1
         AND ACTION_STATEMENT IS NOT NULL
-        AND LOCATE(LOWER(?), LOWER(ACTION_STATEMENT)) > 0)
+        AND ${definitionPos('ACTION_STATEMENT')} > 0)
   )
 ORDER BY name_matched DESC, object_name
 LIMIT ?`,

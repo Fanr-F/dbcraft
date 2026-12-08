@@ -1096,6 +1096,7 @@ export async function searchObjects(
           query,
           types,
           match: request.match,
+          ignoreCase: request.ignoreCase !== false,
           includeSystemObjects: request.includeSystemObjects === true,
           limit,
         });
@@ -1141,7 +1142,9 @@ export async function searchObjects(
     }
 
     if (entry.canceled) canceled = true;
-    items.sort((left, right) => compareObjectSearchItems(query, left, right));
+    items.sort((left, right) =>
+      compareObjectSearchItems(query, left, right, request.ignoreCase !== false),
+    );
     if (items.length > limit) truncated = true;
     const sliced = items.slice(0, limit);
     const elapsedMs = Date.now() - startedAt;

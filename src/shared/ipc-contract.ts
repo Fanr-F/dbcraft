@@ -352,6 +352,8 @@ export interface ObjectSearchRequest {
   scope: ObjectSearchScope;
   types: ObjectSearchType[];
   match: ObjectSearchMatch;
+  /** 是否忽略大小写；缺省 true（对象树/对象名检索默认不区分大小写）。 */
+  ignoreCase?: boolean;
   includeSystemObjects?: boolean;
   /** 当前库；不传时由主进程从 databases() 取 current。 */
   currentDatabase?: string;

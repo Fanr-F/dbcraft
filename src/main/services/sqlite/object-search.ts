@@ -16,6 +16,8 @@ export interface SqliteObjectSearchOptions {
   query: string;
   types: ObjectSearchType[];
   match: ObjectSearchMatch;
+  /** 缺省 true；false 时 SQLite 默认的 BINARY 比较就是大小写敏感。 */
+  ignoreCase?: boolean;
   includeSystemObjects: boolean;
   limit: number;
 }
@@ -47,18 +49,25 @@ export function buildSqliteObjectSearchQuery(
   const definitionFlag = options.match === 'name-and-definition' ? 1 : 0;
   const includeSystemFlag = options.includeSystemObjects ? 1 : 0;
   const fetchLimit = options.limit + 1;
+  const ignoreCase = options.ignoreCase !== false;
+  const nameHit = ignoreCase
+    ? 'instr(lower(name), lower(?)) > 0'
+    : 'instr(name, ?) > 0';
+  const definitionPos = ignoreCase
+    ? 'instr(lower(sql), lower(?))'
+    : 'instr(sql, ?)';
 
   const sql = `SELECT name AS object_name,
        type AS object_type,
        tbl_name AS parent_table,
-       instr(lower(name), lower(?)) > 0 AS name_matched,
+       ${nameHit} AS name_matched,
        ? = 1 AND type IN ('view', 'trigger')
-         AND instr(lower(sql), lower(?)) > 0 AS definition_matched,
+         AND ${definitionPos} > 0 AS definition_matched,
        CASE WHEN ? = 1 AND type IN ('view', 'trigger')
-                  AND instr(lower(sql), lower(?)) > 0
+                  AND ${definitionPos} > 0
             THEN substr(
                    sql,
-                   max(instr(lower(sql), lower(?)) - 60, 1),
+                   max(${definitionPos} - 60, 1),
                    240)
        END AS snippet,
        CASE WHEN type IN ('view', 'trigger') AND sql IS NULL THEN 1 ELSE 0 END
@@ -67,9 +76,9 @@ FROM ${prefix}sqlite_master
 WHERE type IN (${sqliteTypes.map((type) => `'${type}'`).join(', ')})
   AND (name NOT LIKE 'sqlite_%' OR ? = 1)
   AND (
-    instr(lower(name), lower(?)) > 0
+    ${nameHit}
     OR (? = 1 AND type IN ('view', 'trigger')
-              AND instr(lower(sql), lower(?)) > 0)
+              AND ${definitionPos} > 0)
   )
 ORDER BY name_matched DESC, object_type, object_name
 LIMIT ?`;

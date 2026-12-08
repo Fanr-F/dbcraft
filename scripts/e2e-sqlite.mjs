@@ -95,6 +95,10 @@ try {
     { timeout: 15000 },
   );
   await page.locator('.connection-item').first().click({ button: 'right' });
+  assert(
+    (await page.getByRole('menuitem', { name: '对象搜索…', exact: true }).count()) === 1,
+    'connection context menu should include object search',
+  );
   await page.getByRole('menuitem', { name: '查询', exact: true }).click();
   await page.waitForFunction(
     () => document.querySelector('.statusbar')?.textContent?.includes('SQLite 3'),
@@ -1611,7 +1615,21 @@ try {
   // 对象搜索（MOD-09）：Ctrl+Shift+F 打开搜索页签，按名称/定义搜索并打开定义。
   await page.keyboard.press('Control+Shift+F');
   await page.waitForSelector('.object-search-tab', { timeout: 5000 });
-  await page.locator('.object-search-query input').fill('demo_users');
+  // 范围默认“单个数据库”，数据库选择器应默认到当前库（SQLite 为 main）。
+  await page.waitForFunction(
+    () => {
+      const select = document.querySelector('.object-search-database select');
+      return select instanceof HTMLSelectElement && select.value === 'main';
+    },
+    null,
+    { timeout: 15000 },
+  );
+  const ignoreCaseToggle = page
+    .locator('.object-search-check', { hasText: '忽略大小写' })
+    .locator('input');
+  assert(await ignoreCaseToggle.isChecked(), 'object search should ignore case by default');
+  // 默认忽略大小写：大写关键字也应命中 demo_users 及其定义引用。
+  await page.locator('.object-search-query input').fill('DEMO_USERS');
   await page.locator('.object-search-run').click();
   await page.waitForFunction(
     () =>

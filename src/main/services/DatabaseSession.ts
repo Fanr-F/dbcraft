@@ -22,6 +22,8 @@ export interface ObjectSearchDatabaseOptions {
   query: string;
   types: ObjectSearchType[];
   match: ObjectSearchMatch;
+  /** 是否忽略大小写；各方言查询构造器必须遵守。 */
+  ignoreCase: boolean;
   includeSystemObjects: boolean;
   /** 本库最多返回多少条。 */
   limit: number;

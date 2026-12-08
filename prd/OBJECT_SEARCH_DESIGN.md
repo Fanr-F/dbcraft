@@ -16,11 +16,11 @@
 
 ## 0. 一句话方案
 
-> 实现状态（2026-12-07）：搜索页签、名称/定义搜索、跨库、预览、打开定义、复制 DDL、生成调用、查看数据、进度/取消/失败降级已落地；SQLite E2E、MySQL 8.0.44 与 MSSQL 2016 SP2 真实实例 SQL 验证通过。MariaDB/Percona 真实实例、MySQL/MSSQL UI 人工验收与大实例性能仍待补。
+> 实现状态（2026-12-07）：搜索页签、名称/定义搜索、跨库、预览、打开定义、复制 DDL、生成调用、查看数据、进度/取消/失败降级已落地；SQLite E2E、MySQL 8.0.44 与 MSSQL 2016 SP2 真实实例 SQL 验证通过。搜索页签已改为独立会话（W-20261207-12），不再复用对象树 browse 会话。MariaDB/Percona 真实实例、MySQL/MSSQL UI 人工验收与大实例性能仍待补。
 
 在**当前连接**内新增一个独立的「对象搜索」页签：按**对象名称**或**定义文本**搜索存储过程、函数、视图、触发器、表，默认只搜当前库，可切换所有可见库；结果按类型分组，选中后预览定义，并可**在编辑器中打开、复制 DDL、生成调用 SQL、查看表/视图数据**。
 
-搜索只读元数据，不执行用户 SQL、不写查询历史、不记录关键字或定义；搜索复用该连接的 `browse-<connectionId>` 会话，不额外建立物理连接，也不阻塞正在执行 SQL 的标签。
+搜索只读元数据，不执行用户 SQL、不写查询历史、不记录关键字或定义；搜索页签拥有自己的会话（`sessionId` 就是标签 id），不复用对象树的 `browse-<connectionId>` 会话，也不阻塞正在执行 SQL 的标签。
 
 ---
 
@@ -49,7 +49,7 @@
 | **先定位，后编辑** | 搜索结果只负责找到对象；修改仍回到编辑器（打开定义、复制 DDL、生成调用 SQL），不新增对象管理向导。 |
 | **方言封装在主进程** | 搜索 SQL 由 `DatabaseSession.searchObjects()` 的方言实现生成；渲染层不拼方言 SQL，也不解析数据库元数据。 |
 | **不依赖对象树缓存** | 直接查数据库，结果完整；对象树缓存可能只加载了部分库或已过期，不能作为搜索数据源。 |
-| **复用 browse 会话** | 搜索使用该连接的 `browse-<connectionId>` 会话，不新增物理连接；不占用正在执行 SQL 的标签会话。 |
+| **独立搜索会话** | 搜索页签使用自己的会话（`sessionId` 就是标签 id），不复用 `browse-<connectionId>`，也不占用正在执行 SQL 的标签会话；关闭页签即关闭该连接。 |
 | **默认收敛** | 默认当前库、默认代码对象（存储过程/函数/视图/触发器）、默认不包含系统对象；避免大实例上第一次搜索就扫全库。 |
 | **不制造假结果** | 定义读不到就明确标记「无权限或已加密」，不显示空定义、不伪造 DDL；单库失败返回部分结果并列出失败原因。 |
 
@@ -147,13 +147,13 @@
 - 搜索页签不渲染 SQL 编辑器、不渲染结果网格；`Workspace` 增加 `kind === 'object-search'` 分支。
 - 页签标题：有关键字时为 `搜索 · <关键字>`（截断 40 字符），无关键字时为 `对象搜索`。
 - 搜索页签不进入崩溃恢复草稿（与 Agent 详情、表设计页签一致）；重启后需要重新打开。
-- 关闭页签时取消正在执行的搜索；不关闭该连接的 browse 会话（对象树继续可用）。
+- 关闭页签时取消正在执行的搜索，并关闭搜索页签自己的会话；对象树会话不受影响。
 
 ### 3.3 搜索页签生命周期
 
-1. 打开时解析当前连接，取 `browseSessionId(connectionId)`。
-2. 若 browse 会话不存在，先调用 `ensureBrowseSession(connectionId)`（从现有 `openBrowseConnection` 抽取，返回是否 ready）；连接期间页面显示「正在连接对象树…」。
-3. browse 会话失败时，不显示假空态；显示原生错误 +「重新连接」按钮。
+1. 打开时解析当前连接，创建/复用搜索页签自己的会话（`sessionId` 就是标签 id），不读取 `browseSessionId(connectionId)`。
+2. 会话不存在时调用 `openTabSession(tab, connectionId)`（或 `ensureTabSession`）；连接期间页面显示连接状态。
+3. 会话失败时，不显示假空态；显示原生错误 +「重新连接」按钮，重连只重建搜索页签自己的会话。
 4. 搜索页签保存自己的表单状态（关键字、范围、类型、匹配方式、是否含系统对象）；不写入崩溃恢复草稿。
 5. 搜索结果、选中项、进度和预览缓存提升到 App 的按标签运行时状态（类似现有 `runs`），切换标签再回来不丢失；关闭标签时清理。
 6. 连接被删除时，页签保留并标记「连接已删除」，结果与预览仍可查看（来自内存），但搜索/重新搜索/打开编辑器禁用。
@@ -165,9 +165,10 @@
 | 字段 | 默认值 | 规则 |
 |---|---|---|
 | 关键字 | 空 | 必填；去首尾空白后长度 2–200；按**字面子串**匹配，`%`、`_`、`[`、`'` 等不解释为通配符或语法。 |
-| 范围 | 当前库 | `current-database` / `all-databases`；当前库名在表单中显示。 |
+| 范围 | 单个数据库 | 两个选项：`current-database`（单个数据库，可在下方数据库下拉中选择任意可见库，默认搜索页签会话当前库）/ `all-databases`（所有可见库）。选择单个库时请求带 `currentDatabase`，主进程只扫描该库；不要求会话执行 `USE`。 |
 | 对象类型 | 代码对象 | 存储过程、函数、视图、触发器默认勾选；表默认不勾选（表名已有对象树搜索，避免结果被表淹没）。用户可手动勾选表。类型选择按连接记住。 |
 | 匹配方式 | 名称+定义 | `name` / `name-and-definition`；表的定义匹配不适用，始终只按名称。 |
+| 忽略大小写 | 是 | 默认开启；关闭后名称和定义都按大小写精确比较（MSSQL `BIN2`、MySQL `BINARY`、SQLite 默认 `BINARY`），客户端排序/排名同步按原始大小写。 |
 | 包含系统对象 | 否 | 关闭时跳过系统库/系统对象；打开时才进入 `master/msdb/model/tempdb`、`mysql/performance_schema/sys/information_schema`、`sqlite_%` 等。 |
 | 结果上限 | 200 | 可选 100/200/500/1000；默认 200。 |
 
@@ -329,7 +330,7 @@
 
 - 数据源：`sys.all_objects` + `sys.schemas` + `sys.sql_modules`；`sys.all_objects` 能包含 `sys` schema 下的系统对象，但搜索默认用 `is_ms_shipped = 0` 和 schema 过滤排除它们。
 - 对象类型映射：`U`→表，`V`→视图，`P`/`PC`→存储过程，`FN`/`IF`/`TF`→函数，`FS`/`FT`/`AF`→函数（CLR，无 SQL 定义），`TR`→触发器（v1 仅 DML）。
-- 跨库：为每个数据库生成一条查询，使用 `[db].sys.all_objects`、`[db].sys.sql_modules`；查询结果不依赖 `USE`，不改变 browse 会话当前库。
+- 跨库：为每个数据库生成一条查询，使用 `[db].sys.all_objects`、`[db].sys.sql_modules`；查询结果不依赖 `USE`，不改变对象树会话当前库。
 - 匹配：使用 `CHARINDEX(@query, name/definition)`，不解释通配符；大小写/重音遵循列的排序规则。
 - 定义：`sys.sql_modules.definition` 为 `NULL` 时标记 `unavailable`（无 `VIEW DEFINITION` 权限或加密），不做“加密/权限”二选一猜测。
 - 扩展存储过程 `X`：名称搜索可命中，标记 `no-definition`；默认 `is_ms_shipped=0` 时通常只剩用户创建的扩展过程。
@@ -380,7 +381,7 @@ Preload / IPC (search:objects, search:cancel, search:progress)
   │
   ▼
 ConnectionManager.searchObjects(request)
-  │ 1. 取 browse 会话，校验 alive
+  │ 1. 取搜索页签自己的会话，校验 alive
   │ 2. 解析数据库列表、过滤系统库、上限 100
   │ 3. 逐库调用 session.searchObjects({ database, ... })
   │ 4. 合并、排序、截断、收集失败
@@ -395,14 +396,14 @@ DatabaseSession.searchObjects(options)
 
 ### 8.2 会话选择
 
-- 搜索页签绑定 `connectionId`，使用 `browseSessionId(connectionId)` 的会话。它不是 SQL 标签，不创建自己的 SQL session；「一个 SQL 标签 = 一个物理连接」的约束不变。
+- 搜索页签绑定 `connectionId`，并拥有自己的会话：`sessionId` 就是页签 id（`search-<n>`），与查询标签一致，遵循「一个页签一个物理连接」。
 - 原因：
-  1. 不额外建立物理连接，符合“一个标签一个物理连接”的会话模型；
+  1. 不共享对象树 `browse-<connectionId>` 会话，搜索不会占用树的连接；
   2. 不阻塞正在执行 SQL 的标签会话；
-  3. 搜索/对象树元数据查询天然属于 browse 会话。
-- 搜索前确保 browse 会话 ready；从现有 `openBrowseConnection` 抽取 `ensureBrowseSession(connectionId): Promise<boolean>`，搜索页签和对象树共用。建立 browse 会话时沿用现有行为（会展开该连接的对象树），不新增第三种会话；这是可接受的副作用，避免为搜索再加一条物理连接。
-- 搜索不改变 browse 会话的当前库：所有查询都带 `database` 参数或三段名，不执行 `USE`。
-- 如果 browse 会话不存在、失败或已失效：搜索页签显示连接状态与「重新连接」，不自动批量建连（遵循 W-20261118-05 的启动恢复规则）。
+  3. 关闭搜索页签只关闭自己的连接，不影响对象树和其他标签。
+- 搜索前确保页签会话 ready（`ensureTabSession`）；会话不存在时 `openTabSession` 建立，不自动批量建连。
+- 搜索不改变对象树会话的当前库：所有查询都带 `database` 参数或三段名；单库搜索的 `currentDatabase` 来自搜索状态（可选任意可见库），从树上「在数据库中搜索…」只是写入该状态，不执行 `USE`。
+- 如果搜索页签会话不存在、失败或已失效：显示连接状态与「重新连接」，只重建该页签的会话（不展开对象树）。
 
 ### 8.3 DatabaseSession 接口
 
@@ -432,6 +433,7 @@ export interface ObjectSearchDatabaseOptions {
   query: string;
   types: ObjectSearchType[];
   match: ObjectSearchMatch;
+  ignoreCase: boolean;
   includeSystemObjects: boolean;
   /** 本库最多返回多少条；调用方用 limit+1 或 SQL LIMIT 判断截断。 */
   limit: number;
@@ -492,7 +494,7 @@ export function cancelObjectSearch(requestId: string): boolean;
 超时：
 
 - 每个库的搜索查询沿用连接的查询超时设置（默认 30 秒，0 表示不自动取消）。
-- 超时后记录该库失败；MSSQL/MySQL 可通过会话取消中断当前查询；SQLite 取消会终止 Worker 并使 browse 会话失效，搜索立即停止，由 UI 提示重连（与普通查询取消的现有行为一致）。
+- 超时后记录该库失败；MSSQL/MySQL 可通过会话取消中断当前查询；SQLite 取消会终止 Worker 并使搜索页签的会话失效，搜索立即停止，由 UI 提示重连（与普通查询取消的现有行为一致）。
 - 用户点击「停止」时，先设置取消标记；在途查询未返回时显示「正在停止…」，返回后不再启动下一个库。不为了“立即停止”而无条件终止 SQLite Worker。
 
 ### 8.5 IPC 契约
@@ -518,6 +520,8 @@ export interface ObjectSearchRequest {
   scope: ObjectSearchScope;
   types: ObjectSearchType[];
   match: ObjectSearchMatch;
+  /** 是否忽略大小写；缺省 true。 */
+  ignoreCase?: boolean;
   includeSystemObjects?: boolean;
   /** 当前库；不传时由主进程从 databases() 取 current。 */
   currentDatabase?: string;
@@ -612,7 +616,7 @@ search: {
 
 新增 `src/renderer/src/components/ObjectSearchTab.tsx`：
 
-- Props：连接信息、方言、`sessionId`（browse）、会话状态、当前库、数据库列表、受控运行时状态（表单、结果、选中项、进度、状态）、执行搜索/取消搜索回调、打开定义/查看数据/生成调用/复制 DDL 回调、重连回调、运行时状态变更回调。
+- Props：连接信息、方言、`sessionId`（搜索页签约会话）、会话状态、当前库、数据库列表、受控运行时状态（表单、结果、选中项、进度、状态）、执行搜索/取消搜索回调、打开定义/查看数据/生成调用/复制 DDL 回调、重连回调、运行时状态变更回调。
 - App 持有 `objectSearchRuns: Record<tabId, ObjectSearchRuntime>`（结果、选中项、进度、状态、requestId），**并负责发起搜索请求、订阅进度、取消**；组件只负责渲染与交互。这样切换标签导致组件卸载时，搜索仍能完成并写回运行时，不会丢结果或卡在「搜索中」。
 - 组件内部保留短生命周期的预览加载标记/请求序号；预览结果可放回运行时缓存。
 - 负责：表单校验、触发 `onRunSearch(state)` / `onCancelSearch()`、结果排序展示、预览加载、键盘导航。
@@ -635,8 +639,11 @@ objectSearch?: ObjectSearchState;
 export interface ObjectSearchState {
   query: string;
   scope: ObjectSearchScope;
+  /** 单库搜索时指定的数据库；空值回退到会话当前库。 */
+  database?: string;
   types: ObjectSearchType[];
   match: ObjectSearchMatch;
+  ignoreCase: boolean;
   includeSystemObjects: boolean;
 }
 ```
@@ -657,18 +664,19 @@ interface ObjectSearchRuntime {
 
   搜索页签切换、隐藏时不卸载运行时；关闭标签时删除对应项并取消在途请求。
 
-- 新增 `openObjectSearch(connectionId, prefill?)`：
+- 新增 `openObjectSearch(connectionId, prefill?, database?)`：
   - 查找同连接已有 `kind === 'object-search'` 的标签；有则更新/聚焦，无则创建；
-  - 确保 browse 会话 ready；
+  - 确保搜索页签自己的会话 ready（`openTabSession` / `ensureTabSession`），不打开对象树；
+  - 从树上指定库发起搜索时，把目标库写入搜索状态的 `database`，执行时随 `currentDatabase` 下发，不对会话执行 `USE`；
   - 设置活动标签。
 - 新增 `runObjectSearch(tabId, state)` / `cancelObjectSearch(tabId)`：
   - 生成 `requestId`，调用 `window.dbcraft.search.objects`；
   - 全局订阅一次 `search.onProgress`，按 `requestId` 更新对应标签的运行时；
   - 结果/失败写回 `objectSearchRuns[tabId]`；请求结束清空 `requestId`；
   - 关闭标签或重新搜索前取消旧请求。
-- 新增 `ensureBrowseSession(connectionId)`（从 `openBrowseConnection` 抽取，返回 boolean）。
+- 搜索页签复用现有标签的按需建连逻辑（`openTabSession` / `ensureTabSession`），不借用 `ensureBrowseSession`。
 - 搜索页签的 `connectionSnapshot` 沿用现有标签快照逻辑；连接删除后保留展示。
-- 关闭搜索页签时调用 `search.cancel(currentRequestId)`；不关闭 browse 会话。
+- 关闭搜索页签时调用 `search.cancel(currentRequestId)`，并 `session:close` 关闭搜索页签自己的会话；对象树会话不受影响。
 - 全局快捷键监听 `objectSearch`，打开/聚焦搜索页签。
 - 提供 `openSearchDefinition(item)`、`openSearchData(item)`、`generateSearchCall(item)`、`copySearchDdl(item)` 等回调，复用现有 `openQueryForConnection` / `openTableDataFromBrowse` / `ddl:get`。
 
@@ -793,8 +801,8 @@ get: (
 
 - 每个库查询使用连接的查询超时设置（默认 30 秒）。
 - 搜索中允许「停止」；停止在库批次之间生效，已返回结果保留。
-- 超时/取消的会话副作用与现有普通查询一致：MSSQL/MySQL 取消当前请求；SQLite 终止 Worker，browse 会话失效，UI 显示重连入口。
-- 搜索与对象树刷新共用 browse 会话，二者可能排队；不要让搜索期间自动刷新对象树。
+- 超时/取消的会话副作用与现有普通查询一致：MSSQL/MySQL 取消当前请求；SQLite 终止 Worker，搜索页签的会话失效，UI 显示重连入口。
+- 搜索使用独立会话，不再与对象树刷新排队；对象树浏览和搜索可以并行。
 
 ### 10.4 权限
 
@@ -862,7 +870,7 @@ get: (
 - **AC-12 取消与部分结果**：Given 跨库搜索进行中，When 点击「停止」，Then 停止后续库、保留已返回结果、标记已取消；未扫描库不显示为「0 条」。
 - **AC-13 单库失败**：Given 某个库无权限或查询失败，When 搜索完成，Then 其他库的结果正常展示，失败库在「N 个数据库搜索失败」中列出原生错误，UI 不崩溃、不假空。
 - **AC-14 上限与加载更多**：Given 结果超过默认 200 条，When 搜索完成，Then 显示截断提示；点击「加载更多」后上限增加并重新搜索，最多 1000。
-- **AC-15 会话与连接**：Given browse 会话未连接/已失效，When 打开搜索页签，Then 显示连接状态与「重新连接」，不自动批量建连；搜索不占用/不阻塞正在执行 SQL 的标签。
+- **AC-15 会话与连接**：Given 搜索页签的会话未连接/已失效，When 打开搜索页签，Then 显示连接状态与「重新连接」，不自动批量建连；搜索使用自己的会话，不占用对象树 browse 会话，也不阻塞正在执行 SQL 的标签。
 - **AC-16 只读与历史**：Given 生产或只读连接，When 搜索/预览/打开定义，Then 不触发危险语句确认、不执行 SQL、不写查询历史；日志中不出现关键字、SQL 文本或定义。
 - **AC-17 快捷键冲突**：Given 旧设置中 `format=Ctrl+Shift+F`，When 升级后首次启动，Then `format` 迁移为 `Shift+Alt+F`，`objectSearch=Ctrl+Shift+F`；设置面板可改且冲突检测生效。
 - **AC-18 空态与校验**：Given 关键字少于 2 字符或未选任何类型，When 点击搜索，Then 不发起请求并提示原因；无结果时显示建议而不是空白。
@@ -943,9 +951,9 @@ get: (
 | 定义扫描慢 | 大实例首次搜索等待长 | 默认当前库、类型收敛、结果上限、进度与取消；文档说明。 |
 | MySQL 定义权限 | 结果为 `unavailable` | 不伪造定义；预览走 `SHOW CREATE`；原样提示权限。 |
 | MSSQL 跨库 DDL | 三段名/`sys.sql_modules` 用错库 | 单测覆盖 `[db].sys.sql_modules`；真机跨库用例。 |
-| SQLite 取消副作用 | 终止 Worker 使 browse 会话失效 | 停止按钮优先在库批次间生效；仅超时/强制取消才终止；UI 提供重连。 |
+| SQLite 取消副作用 | 终止 Worker 使搜索页签会话失效 | 停止按钮优先在库批次间生效；仅超时/强制取消才终止；UI 提供重连。 |
 | 快捷键迁移 | 用户习惯的格式化键变化 | 仅迁移旧默认值；设置面板可改；变更记录说明。 |
-| browse 会话排队 | 搜索与树刷新互相等待 | 搜索期间避免树自动刷新；进度提示；单连接一次搜索。 |
+| 搜索页签多一条连接 | 每个搜索页签一个物理连接 | 与「一个页签一个物理连接」一致；关闭页签即释放；不共享对象树连接。 |
 | 排序规则差异 | 同一关键字在不同库命中不同 | 明确遵循数据库排序规则；应用层排序只影响展示。 |
 | 结果上限偏置 | 某库 200 条占满全局 | 每库独立上限 + 全局排序；截断提示引导缩小范围。 |
 | 触发器类型混淆 | DDL 触发器/CLR 触发器定义差异 | v1 仅 DML `TR`；CLR/扩展标记无定义；父表为空时如实展示。 |

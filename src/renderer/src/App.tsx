@@ -132,6 +132,7 @@ interface ObjectSearchPrefs {
   scope?: ObjectSearchState['scope'];
   types?: ObjectSearchType[];
   match?: ObjectSearchState['match'];
+  ignoreCase?: boolean;
   includeSystemObjects?: boolean;
   limit?: number;
 }
@@ -156,6 +157,7 @@ function saveObjectSearchPrefs(connectionId: string, state: ObjectSearchState): 
       scope: state.scope,
       types: state.types,
       match: state.match,
+      ignoreCase: state.ignoreCase,
       includeSystemObjects: state.includeSystemObjects,
       limit: state.limit,
     };
@@ -187,6 +189,7 @@ function createObjectSearchState(
       prefs.match === 'name' || prefs.match === 'name-and-definition'
         ? prefs.match
         : 'name-and-definition',
+    ignoreCase: prefs.ignoreCase !== false,
     includeSystemObjects: prefs.includeSystemObjects === true,
     limit,
     ...prefill,
@@ -951,23 +954,17 @@ export default function App() {
     null;
   const activeConnection = connectionForTab(activeTab);
   const activeRuntime = sessions[activeTab.id] ?? null;
-  const activeSearchBrowseId =
-    activeTab.kind === 'object-search' && activeTab.connectionId
-      ? browseSessionId(activeTab.connectionId)
-      : '';
-  const activeSearchSession = activeSearchBrowseId
-    ? sessions[activeSearchBrowseId] ?? null
+  // 对象搜索页签拥有自己的会话（sessionId 就是 tab id），
+  // 不读取对象树 browse 会话的数据库/状态，避免与左侧树共享物理连接。
+  const activeSearchSessionId =
+    activeTab.kind === 'object-search' ? activeTab.id : '';
+  const activeSearchSession = activeSearchSessionId
+    ? sessions[activeSearchSessionId] ?? null
     : null;
   const activeSearchRuntime = objectSearchRuns[activeTab.id] ?? null;
-  const activeSearchDatabases = activeSearchBrowseId
-    ? databasesByTab[activeSearchBrowseId] ?? []
+  const activeSearchDatabases = activeSearchSessionId
+    ? databasesByTab[activeSearchSessionId] ?? []
     : [];
-  const activeSearchDatabase = activeSearchBrowseId
-    ? currentDatabaseByTab[activeSearchBrowseId] ??
-      (activeConnection?.input.type === 'sqlite'
-        ? 'main'
-        : activeConnection?.input.database || null)
-    : null;
   const activeSearchState =
     activeTab.kind === 'object-search'
       ? activeTab.objectSearch ??
@@ -976,6 +973,18 @@ export default function App() {
           activeTab.connectionId ?? '',
         )
       : null;
+  // 单库搜索时优先显示用户在“范围”里选中的库。
+  const activeSearchDatabase = activeSearchSessionId
+    ? (activeSearchState?.scope === 'current-database'
+        ? activeSearchState.database?.trim()
+        : '') ||
+      currentDatabaseByTab[activeSearchSessionId] ||
+      activeSearchDatabases[0]?.name ||
+      (activeConnection?.input.type === 'sqlite'
+        ? 'main'
+        : activeConnection?.input.database) ||
+      null
+    : null;
   const activeSearchConnectionDeleted = Boolean(
     activeTab.connectionId &&
       !connections.some((connection) => connection.id === activeTab.connectionId),
@@ -1137,12 +1146,8 @@ export default function App() {
       { running: boolean; error: boolean; dirty: boolean; connection: SessionStatus }
     > = {};
     for (const tab of tabs) {
-      // 对象搜索页签没有自己的 SQL session，状态点跟随它使用的 browse 会话。
-      const sessionId =
-        tab.kind === 'object-search' && tab.connectionId
-          ? browseSessionId(tab.connectionId)
-          : tab.id;
-      const runtime = sessions[sessionId];
+      // 每个页签（含对象搜索）都使用自己的会话；sessionId 就是 tab id。
+      const runtime = sessions[tab.id];
       statuses[tab.id] = {
         running: Boolean(runningTabs[tab.id]),
         // 查询失败只在结果面板/状态栏提示，不把标签连接点染红：
@@ -1343,10 +1348,14 @@ export default function App() {
       // 伪造当前库会让下拉框显示已选中，但服务器端仍报 1046。
       // 但连接配置里填了数据库时，会话就是用它连上的；服务器没回报当前库时用它兜底。
       const reported = result.databases.find((database) => database.current)?.name ?? '';
+      // 新建标签时 setTabs 尚未落到闭包，用 ref 读取最新绑定关系，
+      // 否则刚打开的对象搜索/查询标签拿不到连接配置里的默认库。
       const connectionId = tabId.startsWith('browse-')
         ? tabId.slice('browse-'.length)
-        : tabs.find((tab) => tab.id === tabId)?.connectionId;
-      const connection = connections.find((item) => item.id === connectionId);
+        : tabsRef.current.find((tab) => tab.id === tabId)?.connectionId;
+      const connection = connectionsRef.current.find(
+        (item) => item.id === connectionId,
+      );
       const configured =
         connection && connection.input.type !== 'sqlite'
           ? connection.input.database.trim()
@@ -1928,12 +1937,19 @@ export default function App() {
   const openObjectSearch = async (
     connectionId: string,
     prefill?: Partial<ObjectSearchState>,
+    database?: string,
   ) => {
     const connection = connectionsRef.current.find((item) => item.id === connectionId);
     if (!connection) {
       showNotice('error', '请先选择一个连接。');
       return;
     }
+    const targetDatabase = database?.trim() || undefined;
+    // 从树上的库发起搜索时只记录目标库：搜索请求本身带 database，
+    // 不需要对搜索页签的会话执行 USE，也不改变会话当前库。
+    const nextPrefill: Partial<ObjectSearchState> | undefined = targetDatabase
+      ? { ...prefill, scope: 'current-database', database: targetDatabase }
+      : prefill;
 
     const existing = tabsRef.current.find(
       (tab) => tab.kind === 'object-search' && tab.connectionId === connectionId,
@@ -1945,11 +1961,11 @@ export default function App() {
       setTabs((current) =>
         current.map((tab) =>
           tab.id === existing.id
-            ? { ...tab, objectSearch: { ...currentState, ...prefill } }
+            ? { ...tab, objectSearch: { ...currentState, ...nextPrefill } }
             : tab,
         ),
       );
-      if (prefill?.query !== undefined) {
+      if (nextPrefill?.query !== undefined) {
         const runningRuntime = objectSearchRuns[existing.id];
         if (runningRuntime?.requestId) {
           void window.dbcraft?.search.cancel(runningRuntime.requestId).catch(() => undefined);
@@ -1972,7 +1988,8 @@ export default function App() {
         });
       }
       setActiveTabId(existing.id);
-      await ensureBrowseSession(connectionId);
+      // 搜索页签复用自己上次的会话；目标库只记录在搜索状态里。
+      await ensureTabSession(existing, connectionId);
       return;
     }
 
@@ -1984,11 +2001,16 @@ export default function App() {
       sql: '',
       connectionId,
       kind: 'object-search',
-      objectSearch: createObjectSearchState(connection.input.type, connectionId, prefill),
+      objectSearch: createObjectSearchState(
+        connection.input.type,
+        connectionId,
+        nextPrefill,
+      ),
     };
     setTabs((current) => [...current, tab]);
     setActiveTabId(tab.id);
-    await ensureBrowseSession(connectionId);
+    // 对象搜索标签拥有独立物理连接，不占用/不打开对象树 browse 会话。
+    await openTabSession(tab, connectionId);
   };
 
   const updateObjectSearchState = (
@@ -2003,7 +2025,10 @@ export default function App() {
           tab.objectSearch ??
           createObjectSearchState(connection?.input.type ?? 'sqlite', tab.connectionId ?? '');
         const next = { ...base, ...patch };
-        const shouldPersist = Object.keys(patch).some((key) => key !== 'query');
+        // 选中的数据库不写进本地偏好：库可能已删除，重新打开时回退到会话当前库。
+        const shouldPersist = Object.keys(patch).some(
+          (key) => key !== 'query' && key !== 'database',
+        );
         if (tab.connectionId && shouldPersist) {
           saveObjectSearchPrefs(tab.connectionId, next);
         }
@@ -2041,11 +2066,26 @@ export default function App() {
       return;
     }
 
-    const sessionId = browseSessionId(connectionId);
+    // 搜索使用该页签自己的会话，和对象树 browse 会话完全独立。
+    const sessionId = tab.id;
+    // 单库搜索优先用用户在“范围”里指定的库；未指定时回退到会话当前库。
+    const selectedDatabase =
+      state.scope === 'current-database' ? state.database?.trim() ?? '' : '';
+    const targetDatabase =
+      selectedDatabase ||
+      currentDatabaseByTab[sessionId] ||
+      databasesByTab[sessionId]?.[0]?.name ||
+      (connection.input.type === 'sqlite' ? 'main' : connection.input.database) ||
+      '';
+    if (state.scope === 'current-database' && !targetDatabase) {
+      showNotice('info', '请选择要搜索的数据库。');
+      return;
+    }
+
     if (sessionsRef.current[sessionId]?.status !== 'ready') {
-      const ok = await ensureBrowseSession(connectionId);
+      const ok = await ensureTabSession(tab, connectionId);
       if (!ok) {
-        showNotice('error', '对象树会话未连接，请先重新连接。');
+        showNotice('error', '对象搜索会话未连接，请先重新连接。');
         return;
       }
     }
@@ -2077,14 +2117,9 @@ export default function App() {
         scope: state.scope,
         types: state.types,
         match: state.match,
+        ignoreCase: state.ignoreCase,
         includeSystemObjects: state.includeSystemObjects,
-        ...(currentDatabaseByTab[sessionId]
-          ? { currentDatabase: currentDatabaseByTab[sessionId] }
-          : connection.input.type === 'sqlite'
-            ? { currentDatabase: 'main' }
-            : connection.input.database
-              ? { currentDatabase: connection.input.database }
-              : {}),
+        ...(targetDatabase ? { currentDatabase: targetDatabase } : {}),
         limit: state.limit,
         connectionId: connection.id,
         connectionName: connection.input.name,
@@ -2098,7 +2133,7 @@ export default function App() {
           ...current,
           [sessionId]: {
             status: 'error',
-            message: '搜索超时，对象树会话已失效，请重新连接。',
+            message: '搜索超时，对象搜索会话已失效，请重新连接。',
           },
         }));
       }
@@ -2147,13 +2182,20 @@ export default function App() {
   const fetchSearchDefinition = async (
     connectionId: string,
     item: ObjectSearchItem,
+    sessionId: string,
   ): Promise<{ ok: boolean; ddl?: string; message?: string }> => {
     const api = window.dbcraft;
     if (!api) return { ok: false, message: '未检测到 Electron IPC 桥接。' };
-    const sessionId = browseSessionId(connectionId);
+    // 搜索页签的读取动作也走它自己的会话，不借用对象树 browse 会话。
     if (sessionsRef.current[sessionId]?.status !== 'ready') {
-      const ready = await ensureBrowseSession(connectionId);
-      if (!ready) return { ok: false, message: '对象树会话未连接，请重新连接。' };
+      const tab = tabsRef.current.find((entry) => entry.id === sessionId) ?? {
+        id: sessionId,
+        title: '',
+        sql: '',
+        connectionId,
+      };
+      const ready = await ensureTabSession(tab, connectionId);
+      if (!ready) return { ok: false, message: '对象搜索会话未连接，请重新连接。' };
     }
     const name = item.schema ? `${item.schema}.${item.name}` : item.name;
     const result = await api.ddl.get(sessionId, name, item.type, {
@@ -2164,8 +2206,12 @@ export default function App() {
       : { ok: false, message: result.message };
   };
 
-  const openSearchDefinition = async (connectionId: string, item: ObjectSearchItem) => {
-    const result = await fetchSearchDefinition(connectionId, item);
+  const openSearchDefinition = async (
+    connectionId: string,
+    item: ObjectSearchItem,
+    sessionId: string,
+  ) => {
+    const result = await fetchSearchDefinition(connectionId, item, sessionId);
     if (!result.ok || !result.ddl) {
       showNotice('error', result.message ?? '无法读取对象定义。');
       return;
@@ -2221,8 +2267,12 @@ export default function App() {
     await openQueryForConnection(connectionId, sql, `调用 · ${item.name}`, item.database);
   };
 
-  const copySearchDdl = async (connectionId: string, item: ObjectSearchItem) => {
-    const result = await fetchSearchDefinition(connectionId, item);
+  const copySearchDdl = async (
+    connectionId: string,
+    item: ObjectSearchItem,
+    sessionId: string,
+  ) => {
+    const result = await fetchSearchDefinition(connectionId, item, sessionId);
     if (!result.ok || !result.ddl) {
       showNotice('error', result.message ?? '无法读取对象定义。');
       return;
@@ -2266,13 +2316,8 @@ export default function App() {
   };
 
   const searchInDatabase = async (connectionId: string, database: string) => {
-    await ensureBrowseSession(connectionId);
-    const browseId = browseSessionId(connectionId);
-    if (currentDatabaseByTab[browseId] !== database) {
-      const switched = await switchDatabase(browseId, database);
-      if (!switched) return;
-    }
-    await openObjectSearch(connectionId, { scope: 'current-database' });
+    // 从树上的库发起搜索：打开/复用搜索页签，把目标库写入搜索状态。
+    await openObjectSearch(connectionId, { scope: 'current-database' }, database);
   };
 
   useEffect(() => {
@@ -3871,6 +3916,11 @@ export default function App() {
     let nextActive = activeTabId;
     for (const tab of closing) {
       await cancelQueryForTab(tab.id, true);
+      // 对象搜索页签现在有自己的会话，关闭前先取消在途搜索，避免关连接后还在查。
+      const searchRuntime = objectSearchRuns[tab.id];
+      if (searchRuntime?.requestId) {
+        void window.dbcraft?.search.cancel(searchRuntime.requestId).catch(() => undefined);
+      }
       rememberClosedTabSql(tab);
     }
     if (next.length === 0) {
@@ -3883,6 +3933,11 @@ export default function App() {
     setTabs(next);
     setActiveTabId(nextActive);
     persistDraftTabs(next, nextActive);
+    setObjectSearchRuns((current) => {
+      const copy = { ...current };
+      for (const tab of closing) delete copy[tab.id];
+      return copy;
+    });
     for (const tab of closing) {
       void closeTabSession(tab.id);
       clearTabRuntimeState(tab.id);
@@ -5460,7 +5515,9 @@ export default function App() {
         onRun={(overrides) => void runObjectSearch(activeTab.id, overrides)}
         onCancel={() => cancelObjectSearchTask(activeTab.id)}
         onReconnect={() => {
-          if (activeTab.connectionId) void openBrowseConnection(activeTab.connectionId);
+          if (activeTab.connectionId) {
+            void ensureTabSession(activeTab, activeTab.connectionId, { force: true });
+          }
         }}
         onSelectItem={(key) =>
           setObjectSearchRuns((current) => {
@@ -5470,7 +5527,9 @@ export default function App() {
           })
         }
         onOpenDefinition={(item) => {
-          if (activeTab.connectionId) void openSearchDefinition(activeTab.connectionId, item);
+          if (activeTab.connectionId) {
+            void openSearchDefinition(activeTab.connectionId, item, activeTab.id);
+          }
         }}
         onOpenData={(item) => {
           if (activeTab.connectionId) openSearchData(activeTab.connectionId, item);
@@ -5479,12 +5538,14 @@ export default function App() {
           if (activeTab.connectionId) void generateSearchCall(activeTab.connectionId, item);
         }}
         onCopyDdl={(item) => {
-          if (activeTab.connectionId) void copySearchDdl(activeTab.connectionId, item);
+          if (activeTab.connectionId) {
+            void copySearchDdl(activeTab.connectionId, item, activeTab.id);
+          }
         }}
         onCopyName={(item) => void copySearchName(item)}
         onLoadDefinition={(item) =>
           activeTab.connectionId
-            ? fetchSearchDefinition(activeTab.connectionId, item)
+            ? fetchSearchDefinition(activeTab.connectionId, item, activeTab.id)
             : Promise.resolve({ ok: false, message: '保存连接已删除。' })
         }
       />

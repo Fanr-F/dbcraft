@@ -121,6 +121,16 @@ assertEqual(
   3,
   'definition rank',
 );
+assertEqual(
+  rankObjectSearchItem('P1', { name: 'p1', definitionMatched: false }, true),
+  0,
+  'ignore case rank',
+);
+assertEqual(
+  rankObjectSearchItem('P1', { name: 'p1', definitionMatched: false }, false),
+  4,
+  'case-sensitive rank',
+);
 
 const sorted = [
   { ...mysqlItem, name: 'v1', qualifiedName: 'db1.v1', type: 'view', definitionMatched: true, nameMatched: false },
@@ -143,13 +153,33 @@ const mssqlOptions = {
   query: 'Order',
   types: ['procedure', 'function', 'view', 'trigger', 'table'],
   match: 'name-and-definition',
+  ignoreCase: true,
   includeSystemObjects: false,
   limit: 20,
 };
 const mssqlQuery = buildMssqlObjectSearchQuery(mssqlOptions);
 assert(mssqlQuery.sql.includes('[Demo].sys.all_objects'), 'mssql 3-part metadata');
-assert(mssqlQuery.sql.includes('CHARINDEX(@p1, o.name)'), 'mssql name match');
+assert(
+  mssqlQuery.sql.includes('CHARINDEX(LOWER(@p1), LOWER(o.name))'),
+  'mssql name match ignores case by default',
+);
+assert(
+  mssqlQuery.sql.includes('CHARINDEX(LOWER(@p1), LOWER(m.definition))'),
+  'mssql definition match ignores case',
+);
 assert(mssqlQuery.sql.includes('ORDER BY name_matched DESC'), 'mssql order');
+const mssqlCaseSensitive = buildMssqlObjectSearchQuery({
+  ...mssqlOptions,
+  ignoreCase: false,
+});
+assert(
+  mssqlCaseSensitive.sql.includes('COLLATE Latin1_General_100_BIN2'),
+  'mssql case-sensitive uses BIN2',
+);
+assert(
+  !mssqlCaseSensitive.sql.includes('LOWER('),
+  'mssql case-sensitive does not lower',
+);
 assertEqual(mssqlQuery.params.length, 3, 'mssql params');
 assertEqual(mssqlQuery.params[2], 21, 'mssql fetch limit+1');
 
@@ -172,6 +202,7 @@ const mysqlOptions = {
   query: 'Order',
   types: ['procedure', 'function', 'view', 'trigger', 'table'],
   match: 'name-and-definition',
+  ignoreCase: true,
   includeSystemObjects: false,
   limit: 20,
 };
@@ -184,6 +215,21 @@ for (const query of mysqlQueries) {
     `mysql ${query.key} placeholder count`,
   );
   assert(query.sql.includes('LOCATE(LOWER(?), LOWER('), 'mysql case-insensitive locate');
+}
+const mysqlCaseSensitive = buildMysqlObjectSearchQueries({
+  ...mysqlOptions,
+  ignoreCase: false,
+});
+for (const query of mysqlCaseSensitive) {
+  assertEqual(
+    countPlaceholders(query.sql),
+    query.params.length,
+    `mysql case-sensitive ${query.key} placeholder count`,
+  );
+  assert(
+    query.sql.includes('LOCATE(BINARY ?, BINARY '),
+    'mysql case-sensitive uses binary',
+  );
 }
 assert(mysqlQueries[0].sql.includes("'BASE TABLE'"), 'mysql table type');
 assert(mysqlQueries[1].sql.includes("'PROCEDURE'"), 'mysql procedure type');
@@ -220,11 +266,28 @@ const sqliteOptions = {
   query: 'demo',
   types: ['table', 'view', 'trigger'],
   match: 'name-and-definition',
+  ignoreCase: true,
   includeSystemObjects: false,
   limit: 20,
 };
 const sqliteQuery = buildSqliteObjectSearchQuery(sqliteOptions);
 assert(sqliteQuery.sql.includes('FROM sqlite_master'), 'sqlite main no prefix');
+assert(
+  sqliteQuery.sql.includes('instr(lower(name), lower(?))'),
+  'sqlite ignores case by default',
+);
+const sqliteCaseSensitive = buildSqliteObjectSearchQuery({
+  ...sqliteOptions,
+  ignoreCase: false,
+});
+assert(
+  sqliteCaseSensitive.sql.includes('instr(name, ?)'),
+  'sqlite case-sensitive name match',
+);
+assert(
+  !sqliteCaseSensitive.sql.includes('lower('),
+  'sqlite case-sensitive does not lower',
+);
 assertEqual(
   countPlaceholders(sqliteQuery.sql),
   sqliteQuery.params.length,

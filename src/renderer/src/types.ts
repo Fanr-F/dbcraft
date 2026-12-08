@@ -36,8 +36,12 @@ export interface BrowseConnectionView {
 export interface ObjectSearchState {
   query: string;
   scope: ObjectSearchScope;
+  /** 单库搜索时指定的数据库；空值时回退到搜索页签会话的当前库。 */
+  database?: string;
   types: ObjectSearchType[];
   match: ObjectSearchMatch;
+  /** 关键字是否忽略大小写；默认 true。 */
+  ignoreCase: boolean;
   includeSystemObjects: boolean;
   limit: number;
 }

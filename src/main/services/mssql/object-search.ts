@@ -15,6 +15,8 @@ export interface MssqlObjectSearchOptions {
   query: string;
   types: ObjectSearchType[];
   match: ObjectSearchMatch;
+  /** 缺省 true；false 时用 BIN2 做大小写敏感的逐字符比较。 */
+  ignoreCase?: boolean;
   includeSystemObjects: boolean;
   limit: number;
 }
@@ -45,6 +47,15 @@ export function buildMssqlObjectSearchQuery(
   const prefix = `${quoteMssql(options.database)}.`;
   const definitionFlag = options.match === 'name-and-definition' ? 1 : 0;
   const fetchLimit = options.limit + 1;
+  const ignoreCase = options.ignoreCase !== false;
+  // 忽略大小写用 LOWER 两端归一化；关闭时用 BIN2 强制逐字符比较，
+  // 避免数据库本身是 CI 排序规则时“大小写敏感”开关不起作用。
+  const nameHit = ignoreCase
+    ? 'CHARINDEX(LOWER(@p1), LOWER(o.name))'
+    : 'CHARINDEX(@p1 COLLATE Latin1_General_100_BIN2, o.name COLLATE Latin1_General_100_BIN2)';
+  const definitionHit = ignoreCase
+    ? 'CHARINDEX(LOWER(@p1), LOWER(m.definition))'
+    : 'CHARINDEX(@p1 COLLATE Latin1_General_100_BIN2, m.definition COLLATE Latin1_General_100_BIN2)';
   const filters: string[] = [];
   if (!options.includeSystemObjects) {
     filters.push('o.is_ms_shipped = 0');
@@ -55,18 +66,18 @@ export function buildMssqlObjectSearchQuery(
        o.name AS object_name,
        o.type AS object_type,
        o.is_ms_shipped AS is_ms_shipped,
-       CASE WHEN CHARINDEX(@p1, o.name) > 0 THEN 1 ELSE 0 END AS name_matched,
+       CASE WHEN ${nameHit} > 0 THEN 1 ELSE 0 END AS name_matched,
        CASE WHEN @p2 = 1
                  AND m.definition IS NOT NULL
-                 AND CHARINDEX(@p1, m.definition) > 0
+                 AND ${definitionHit} > 0
             THEN 1 ELSE 0 END AS definition_matched,
        CASE WHEN @p2 = 1
                  AND m.definition IS NOT NULL
-                 AND CHARINDEX(@p1, m.definition) > 0
+                 AND ${definitionHit} > 0
             THEN SUBSTRING(
                    m.definition,
-                   CASE WHEN CHARINDEX(@p1, m.definition) > 60
-                        THEN CHARINDEX(@p1, m.definition) - 60
+                   CASE WHEN ${definitionHit} > 60
+                        THEN ${definitionHit} - 60
                         ELSE 1 END,
                    240)
        END AS snippet,
@@ -81,8 +92,8 @@ WHERE ${filters.length > 0 ? `${filters.join(' AND ')} AND ` : ''}o.type IN (${c
     .join(', ')})
   AND (o.type <> 'TR' OR o.parent_object_id <> 0)
   AND (
-    CHARINDEX(@p1, o.name) > 0
-    OR (@p2 = 1 AND m.definition IS NOT NULL AND CHARINDEX(@p1, m.definition) > 0)
+    ${nameHit} > 0
+    OR (@p2 = 1 AND m.definition IS NOT NULL AND ${definitionHit} > 0)
   )
 ORDER BY name_matched DESC, o.type, s.name, o.name
 OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY`;

@@ -56,14 +56,19 @@ export function objectSearchQualifiedName(
   return `${item.database}.${item.name}`;
 }
 
-/** 名称精确 > 名称前缀 > 名称包含 > 仅定义包含。 */
+/**
+ * 名称精确 > 名称前缀 > 名称包含 > 仅定义包含。
+ * ignoreCase=false 时按原始大小写比较，与数据库端查询保持一致。
+ */
 export function rankObjectSearchItem(
   query: string,
   item: Pick<ObjectSearchItem, 'name' | 'definitionMatched'>,
+  ignoreCase = true,
 ): number {
-  const needle = normalizeObjectSearchQuery(query).toLowerCase();
-  if (!needle) return 0;
-  const name = item.name.toLowerCase();
+  const rawNeedle = normalizeObjectSearchQuery(query);
+  if (!rawNeedle) return 0;
+  const needle = ignoreCase ? rawNeedle.toLowerCase() : rawNeedle;
+  const name = ignoreCase ? item.name.toLowerCase() : item.name;
   if (name === needle) return 0;
   if (name.startsWith(needle)) return 1;
   if (name.includes(needle)) return 2;
@@ -75,9 +80,11 @@ export function compareObjectSearchItems(
   query: string,
   left: ObjectSearchItem,
   right: ObjectSearchItem,
+  ignoreCase = true,
 ): number {
   const rankDiff =
-    rankObjectSearchItem(query, left) - rankObjectSearchItem(query, right);
+    rankObjectSearchItem(query, left, ignoreCase) -
+    rankObjectSearchItem(query, right, ignoreCase);
   if (rankDiff !== 0) return rankDiff;
 
   const typeDiff =

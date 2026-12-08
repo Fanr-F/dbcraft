@@ -170,6 +170,7 @@ export const objectSearchSchema = z.object({
     .min(1)
     .max(5),
   match: z.enum(['name', 'name-and-definition']),
+  ignoreCase: z.boolean().optional().default(true),
   includeSystemObjects: z.boolean().optional(),
   currentDatabase: z.string().min(1).max(256).optional(),
   limit: z.number().int().min(1).max(1000).optional().default(200),

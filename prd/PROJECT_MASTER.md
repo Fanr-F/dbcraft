@@ -535,9 +535,11 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 
 #### 3.4.10 MOD-09 数据库对象搜索
 
-- 入口：工具栏搜索按钮、`Ctrl+Shift+F`、对象树搜索框 `Enter`、数据库/文件夹右键「在数据库中搜索…」。
+- 入口：工具栏搜索按钮、`Ctrl+Shift+F`、对象树搜索框 `Enter`、连接右键「对象搜索…」、数据库/文件夹右键「在数据库中搜索…」。
 - 实现：`DatabaseSession.searchObjects` + 方言查询构造器（MSSQL/MySQL/SQLite）、`ConnectionManager.searchObjects` 编排、`search:objects/cancel/progress` IPC、`ObjectSearchTab` 页面、`DdlObjectKind` 扩展至 function/trigger、`getDdl(database)`。
-- 搜索复用 `browse-<connectionId>` 会话；只读元数据，不写查询历史，日志不记录关键字/SQL/定义。
+- 搜索页签拥有自己的会话（`sessionId` 就是页签 id，`search-<n>`），不复用对象树 `browse-<connectionId>`；关闭页签只关闭自己的物理连接。只读元数据，不写查询历史，日志不记录关键字/SQL/定义。
+- 范围支持「单个数据库」和「所有可见库」：单个数据库时可在下拉中选择任意可见库（默认搜索页签会话当前库），请求用 `currentDatabase` 指定目标库，主进程只扫描该库；不需要会话执行 `USE`（W-20261207-13）。
+- 匹配默认忽略大小写，可在表单关闭「忽略大小写」：开启时 MSSQL 用 `LOWER`、MySQL 用 `LOWER`、SQLite 用 `lower()`；关闭时 MSSQL 用 `Latin1_General_100_BIN2`、MySQL 用 `BINARY`、SQLite 用默认 BINARY 比较，客户端排序同步切换（W-20261208-01）。
 - 已验证：`typecheck`、`test:object-search`、`test:settings`、`build`、`e2e:sqlite`（含搜索页签/预览/打开定义）；MySQL 8.0.44 与 MSSQL 2016 SP2 用临时库验证了搜索 SQL 与跨库 DDL 读取。
 - 待补：MariaDB/Percona 真实实例回归、MySQL/MSSQL UI 人工验收、大实例性能/取消体验；搜索结果导出、正则、跨连接为 v1.x。
 
@@ -1365,6 +1367,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 记住每个连接的树展开状态：展开状态按连接保存并写入 localStorage，收起连接/重启后保留（W-20261118-06；Playwright 验证收起再展开）
 - [~] 连接节点显示健康状态（已连接/连接中/失败），失败悬停显示原因（W-20261118-06；Playwright 验证错误连接的状态点 title 与树内文案）
 - [~] 对象树节点悬停/选中态：单击表/视图/存储过程后高亮当前节点（W-20261118-06）
+- [~] 连接节点右键新增「对象搜索…」，直接打开/聚焦该连接的对象搜索页签（W-20261208-02；typecheck/e2e:sqlite 通过，待人工验收）
 - [~] SQLite 文件拖入连接（App 全局 drag/drop，只接受 `.db/.sqlite/.sqlite3`；W-20261111-111）
 
 ### 5.3 主框架 / 标签栏 / 工具栏
@@ -1525,15 +1528,20 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 | 2026-12-07 | W-20261207-09 执行中状态与取消语句上限 | typecheck/test:sql-script/build/e2e:sqlite 通过，人工待验收 | 首次 e2e 在既有分隔条拖动断言上偶发失败，重跑通过；执行中占位需人工查看深色/浅色主题 |
 | 2026-12-07 | W-20261207-10 无查询标签也可查看 Agent | typecheck/test:mssql/build/e2e:sqlite/e2e:mssql 通过，人工待验收 | 真实 SQL Server 2016 + Electron 验证「无查询标签 → 展开连接 → 显示 Agent → 展开作业」；树内启停未在 UI 中点击 |
 | 2026-12-07 | W-20261207-11 跨库表页恢复正常执行 | typecheck/build/e2e:mssql 通过 | `switchDatabase` 改用 `tabsRef`/`connectionsRef`；`e2e:mssql` 从失败恢复到通过 |
+| 2026-12-07 | W-20261207-12 对象搜索使用独立连接 | typecheck/build/e2e:sqlite 通过，待真机验收 | 搜索页签改为自己的 `search-<n>` 会话，不再复用 browse；需人工确认真机连接数、关闭页签释放连接与并发搜索 |
+| 2026-12-07 | W-20261207-13 对象搜索可选单个数据库 | typecheck/e2e:sqlite 通过，待真机验收 | 范围改为“单个数据库/所有可见库”，新增数据库下拉；请求用 `currentDatabase` 指定目标库，不执行 `USE`；需人工验收多库切换 |
+| 2026-12-08 | W-20261208-01 对象搜索忽略大小写开关 | typecheck/test:object-search/e2e:sqlite 通过，待真机验收 | 默认忽略大小写；关闭后 MSSQL BIN2 / MySQL BINARY / SQLite BINARY 精确匹配，排序同步；E2E 用大写关键字验证默认行为 |
+| 2026-12-08 | W-20261208-02 连接右键对象搜索入口 | typecheck/e2e:sqlite 通过，待人工验收 | 左侧连接右键菜单新增「对象搜索…」，复用现有 `openObjectSearch`；E2E 断言菜单项存在 |
 
 ### 5.10 对象搜索（MOD-09）
 
 - [x] 工具栏搜索按钮 / `Ctrl+Shift+F` 打开独立搜索页签（SQLite E2E 已覆盖）
-- [x] 当前库 / 所有可见库、代码对象 / 表类型、名称 + 定义 / 仅名称、包含系统对象（SQLite E2E 覆盖类型切换）
+- [x] 单个数据库（可选择任意可见库）/ 所有可见库、代码对象 / 表类型、名称 + 定义 / 仅名称、包含系统对象（SQLite E2E 覆盖类型切换与默认库选择，W-20261207-13）
+- [x] 忽略大小写开关（默认开启；关闭后名称/定义按大小写精确匹配，排序同步；SQLite E2E 用大写关键字验证默认忽略大小写，W-20261208-01）
 - [x] 结果按类型分组、名称/定义标记、片段高亮、定义不可读标记（SQLite E2E 覆盖视图/触发器分组）
 - [x] 定义预览、在编辑器中打开、复制 DDL、生成调用 SQL、查看数据（SQLite E2E 覆盖预览与打开定义）
 - [x] 进度、停止、单库失败降级、结果上限/加载更多（代码路径；未构造真实失败库）
-- [x] 搜索复用 browse 会话、不阻塞 SQL 标签、不写查询历史（代码走查；未做并发压力验收）
+- [~] 搜索页签使用自己的会话、不共享对象树 browse 会话、不阻塞 SQL 标签、不写查询历史（W-20261207-12；typecheck/build/e2e:sqlite 通过，待真机验收并发/关闭页签释放连接）
 - [ ] MySQL / MariaDB / Percona / MSSQL UI 人工验收（MSSQL/MySQL SQL 已用真实实例验证）
 - [ ] 大实例（多库/大定义）性能与取消体验
 
@@ -1927,6 +1935,14 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261207-10 无查询标签也可查看 SQL Server Agent**：诉求是 MSSQL 连接后，在没有创建查询标签的情况下左侧对象树看不到 `SQL Server Agent`。原因：`Sidebar` 只在 `browseCanManage`（展开且该连接是当前活动标签的连接）时渲染 Agent 节点，`agentAvailable` 又依赖 `activeConnection`；没有查询标签时 `activeTab` 为空，节点整段消失。作业列表与动作也只使用 `activeTab.id` 的会话，无法脱离查询标签工作。变更：对象树里的 Agent 改为按连接渲染——`canShowAgent(connection)` 判断连接已展开、MSSQL 且 browse 会话就绪，不再要求活动标签；作业缓存 `agentJobsByConnection`、加载态 `agentJobsLoadingByConnection` 按保存连接 id 区分，Agent 折叠/作业展开状态也按连接 key 保存；`loadAgentJobs(connectionId)`、`runAgentJobActionFromTree(connectionId, ...)` 走 `browse-<connectionId>` 会话（未就绪时 `ensureBrowseSession`），`openAgentJobDetail(connectionId, jobName)` 仍打开独立详情页签；对象树刷新按钮联动该连接的 Agent 刷新；关闭 browse 会话时清理对应缓存。涉及 `src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/App.tsx`、`scripts/e2e-mssql.mjs`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§3.4.8/§5.2/§5.9/§6）。验证：`npm run typecheck`、`npm run test:mssql`、`npm run build`、`npm run e2e:sqlite`、`npm run e2e:mssql` 通过；`e2e:mssql` 在真实 SQL Server 2016 上新增断言——保存连接并展开对象树、尚未创建查询标签时 `SQL Server Agent` 节点可见，点击「作业」后通过 browse 会话完成加载。遗留/风险：树内「启动/停止/启用/禁用」尚未在 UI E2E 中点击（避免在用户实例上创建测试作业），仍待人工验收；树内 Agent 动作现在写 browse 会话的 agent-control 历史，与详情页签（独立会话）来源一致但会话 id 不同；多连接同时展开时每个 Agent 节点独立请求作业列表，暂无跨连接分页/合并优化。
 
 - **W-20261207-11 修复 MSSQL 跨库表数据页不执行查询**：在跑 `e2e:mssql` 验证 Agent 时发现，双击 tempdb 里的表后表数据页停在「尚未执行」，网格不出现数据（HEAD 同样可复现，与本轮 Agent 改动无关）。原因：`openTableDataFromBrowse` 创建新标签后立即调用 `loadTableMeta` / `runQuery`，二者最终进入 `switchDatabase(tabId, database)`；`switchDatabase` 从当前异步流程的旧闭包里查 `tabs.find(...)` 和 `connections.find(...)`，看不到刚 `setTabs` 的新标签，`sessionTab` 为 null，直接返回 false，`runQuery` 在 `ensureDatabase` 处静默退出。变更：`switchDatabase` 改用 `tabsRef.current` / `connectionsRef.current` 读取最新标签与连接（与 W-20261207-05 的 `sessionsRef` 同一思路）。涉及 `src/renderer/src/App.tsx`、`prd/PROJECT_MASTER.md`（§3.5.2/§5.9/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite`、`npm run e2e:mssql` 通过；修复前 `e2e:mssql` 稳定卡在跨库表 `cross-alpha` 断言，修复后完整通过（含 Agent 新断言）。遗留/风险：`ensureDatabase` 仍读渲染闭包里的 `currentDatabaseByTab`，会多执行一次 `USE`/库对象加载（幂等，不影响结果）；未做人工真机点验。
+
+- **W-20261207-12 对象搜索改用独立物理连接**：诉求是“任何页签都必须有自己的连接，不与其他 UI 实体共享”，对象搜索页签原先复用对象树 `browse-<connectionId>` 会话，会与左侧树共用一条物理连接。变更：搜索页签创建/复用时不再调用 `ensureBrowseSession`，改为与普通标签一致走 `openTabSession` / `ensureTabSession`，`sessionId` 就是页签 id（`search-<n>`）；`runObjectSearch`、定义读取/复制 DDL 等搜索动作都使用页签自己的会话；状态点、数据库下拉、当前库与状态栏都读取该会话自己的状态（不再读 browse 的 `databasesByTab` / `currentDatabaseByTab`）；从树上「在数据库中搜索…」时把搜索页签自己的会话切到目标库，不再切换 browse 会话；页签“重新连接”只重建自己的会话，关闭页签时取消搜索并关闭该连接；批量关闭标签也会取消搜索页签的在途搜索并清理运行时。顺带把 `loadDatabases` 查连接配置改用 `tabsRef` / `connectionsRef`，避免刚创建的对象搜索标签读不到连接配置里的默认库；`ObjectSearchTab` 的提示文案从“对象树会话”改为“搜索会话”。涉及 `src/renderer/src/App.tsx`、`src/renderer/src/components/ObjectSearchTab.tsx`、`AGENTS.md`、`prd/OBJECT_SEARCH_DESIGN.md`、`prd/PROJECT_MASTER.md`（§3.4.10/§5.9/§5.10/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过；未在真实 MySQL/MSSQL 实例核对连接数与关闭页签释放。遗留/风险：每个打开的搜索页签会多一条物理连接（符合“一页签一连接”，但连接数会比之前多）；树上「在数据库中搜索…」不再切换对象树当前库，搜索范围以搜索页签自己的当前库为准；`reconnectAll` 仍只重连普通 SQL 标签，搜索页签需用页签内“重新连接”。
+
+- **W-20261207-13 对象搜索支持选择单个数据库**：诉求是搜索范围不要只能搜“当前库”，要能选择一个具体的数据库。变更：`ObjectSearchState` 增加 `database?`；`ObjectSearchTab` 的“范围”改为「单个数据库 / 所有可见库」，选单个数据库时显示数据库下拉，选项来自当前搜索会话的 `databases()`，默认选中会话当前库，会话没有当前库时回退到第一个可见库；切换“所有可见库”会清空单库选择。`runObjectSearch` 在单库模式把选中的库作为 `currentDatabase` 随请求下发，主进程 `ConnectionManager.searchObjects` 按 `scope=current-database` 只扫描该库（原有 IPC/主进程逻辑已支持指定 `currentDatabase`，本次不改契约）；从树上的库「在数据库中搜索…」把目标库写入搜索状态，不再对搜索会话执行 `USE`。选中的库不写入本地偏好，重新打开时回退到会话当前库。E2E 增加默认数据库选择断言。涉及 `src/renderer/src/types.ts`、`src/renderer/src/App.tsx`、`src/renderer/src/components/ObjectSearchTab.tsx`、`scripts/e2e-sqlite.mjs`、`prd/OBJECT_SEARCH_DESIGN.md`、`prd/PROJECT_MASTER.md`（§3.4.10/§5.9/§5.10/§6）。验证：`npm run typecheck`、`npm run e2e:sqlite` 通过；未在真实 MySQL/MSSQL 多库环境人工切换数据库验收。遗留/风险：数据库下拉只展示 `databases()` 返回的可见库，权限/离线库不会出现；单库选择不持久化；目标库在加载后被删除时，搜索会返回主进程的“没有可搜索的当前数据库”提示；范围与数据库选择只在当前搜索页签内保持。
+
+- **W-20261208-01 对象搜索支持忽略大小写开关**：诉求是对象搜索需要忽略大小写，或至少提供忽略大小写选项。变更：`ObjectSearchState` 增加 `ignoreCase`（默认 true，按连接写入本地偏好）；`ObjectSearchRequest` 增加可选 `ignoreCase`（zod 默认 true），`ConnectionManager.searchObjects` 向 `DatabaseSession.searchObjects` 透传并传给客户端排序。方言查询：MSSQL 开启时用 `CHARINDEX(LOWER(@p1), LOWER(...))`，关闭时用 `COLLATE Latin1_General_100_BIN2` 强制逐字符比较；MySQL/MariaDB 开启时保持 `LOCATE(LOWER(?), LOWER(...))`，关闭时用 `LOCATE(BINARY ?, BINARY ...)`；SQLite 开启时保持 `instr(lower(...), lower(?))`，关闭时用默认 BINARY 的 `instr(...)`。`rankObjectSearchItem` / `compareObjectSearchItems` 增加 `ignoreCase` 参数，排序与数据库匹配保持一致。`ObjectSearchTab` 在「包含系统对象」旁新增「忽略大小写」复选框。涉及 `src/shared/object-search.ts`、`src/shared/ipc-contract.ts`、`src/main/ipc/schemas.ts`、`src/main/services/DatabaseSession.ts`、`ConnectionManager.ts`、`services/{mssql,mysql,sqlite}/object-search.ts`、`src/renderer/src/types.ts`、`src/renderer/src/App.tsx`、`src/renderer/src/components/ObjectSearchTab.tsx`、`scripts/test-object-search.mjs`、`scripts/e2e-sqlite.mjs`、`prd/OBJECT_SEARCH_DESIGN.md`、`prd/PROJECT_MASTER.md`（§3.4.10/§5.9/§5.10/§6）。验证：`npm run typecheck`、`npm run test:object-search`（覆盖三方言开启/关闭 SQL 与大小写排序）、`npm run e2e:sqlite`（默认勾选「忽略大小写」，用大写 `DEMO_USERS` 命中 `demo_users` 及其定义引用）通过。遗留/风险：MSSQL `BIN2` 与 MySQL `BINARY` 分支未在真实实例回归；关闭忽略大小写后，数据库排序规则对排序的影响仍可能存在；旧偏好没有 `ignoreCase` 时按开启处理。
+
+- **W-20261208-02 左侧连接右键增加对象搜索入口**：诉求是在左侧树结构的连接节点上右击也能直接进入搜索。变更：`Sidebar` 的连接右键菜单在「查询」后新增「对象搜索…」，调用现有 `onOpenObjectSearch(connectionId)`，打开/聚焦该连接的对象搜索页签（已有页签会复用，不重复创建）；搜索仍使用该页签自己的会话，不要求先展开对象树。E2E 在连接右键菜单中新增菜单项存在性断言。涉及 `src/renderer/src/components/Sidebar.tsx`、`scripts/e2e-sqlite.mjs`、`prd/PROJECT_MASTER.md`（§3.4.10/§5.2/§5.9/§6）。验证：`npm run typecheck`、`npm run e2e:sqlite` 通过。遗留/风险：菜单项不预填搜索关键字；从连接右键打开时默认范围/数据库沿用该页签上次状态或会话当前库。
 
 ## 7. 附录：旧文档合并映射
 

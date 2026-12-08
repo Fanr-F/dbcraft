@@ -154,12 +154,26 @@ export function ObjectSearchTab({
   const searching = runtime?.status === 'searching';
   const ready = sessionStatus === 'ready';
   const queryLength = state.query.trim().length;
+  // 单库搜索：用户选中的库优先，未选时用搜索页签会话当前库。
+  const selectedDatabase =
+    (state.scope === 'current-database' ? state.database : undefined)?.trim() ||
+    (currentDatabase ?? '').trim();
+  const databaseNames = useMemo(() => {
+    const names = databases.map((database) => database.name);
+    if (selectedDatabase && !names.includes(selectedDatabase)) {
+      names.unshift(selectedDatabase);
+    }
+    return names;
+  }, [databases, selectedDatabase]);
+  // 会话没有当前库时，默认选中列表里的第一个可见库；与 App 的请求兜底保持一致。
+  const effectiveDatabase = selectedDatabase || databaseNames[0] || '';
   const canSearch =
     ready &&
     !connectionDeleted &&
     !searching &&
     queryLength >= 2 &&
-    state.types.length > 0;
+    state.types.length > 0 &&
+    (state.scope !== 'current-database' || Boolean(effectiveDatabase));
 
   const groups = useMemo(
     () =>
@@ -273,9 +287,6 @@ export function ObjectSearchTab({
     onOpenDefinition(item);
   };
 
-  const currentDatabaseLabel =
-    currentDatabase || (dialect === 'sqlite' ? 'main' : '未选择数据库');
-
   const previewText =
     preview?.status === 'ok' && preview.ddl
       ? preview.ddl.length > 200_000
@@ -297,18 +308,54 @@ export function ObjectSearchTab({
             <span>范围</span>
             <select
               value={state.scope}
-              onChange={(event) =>
-                onStateChange({ scope: event.target.value as ObjectSearchState['scope'] })
-              }
+              onChange={(event) => {
+                const scope = event.target.value as ObjectSearchState['scope'];
+                // 切到“所有可见库”时清掉单库选择，避免隐藏的旧库影响请求。
+                onStateChange(
+                  scope === 'all-databases'
+                    ? { scope, database: undefined }
+                    : { scope },
+                );
+              }}
               disabled={searching || !ready || connectionDeleted}
             >
-              <option value="current-database">
-                当前库（{currentDatabaseLabel}）
-              </option>
+              <option value="current-database">单个数据库</option>
               <option value="all-databases">
                 {dialect === 'sqlite' ? '所有附加库' : '所有可见库'}
               </option>
             </select>
+          </label>
+          {state.scope === 'current-database' && (
+            <label className="object-search-field object-search-database">
+              <span>数据库</span>
+              <select
+                value={effectiveDatabase}
+                onChange={(event) =>
+                  onStateChange({ database: event.target.value })
+                }
+                disabled={
+                  searching || !ready || connectionDeleted || databaseNames.length === 0
+                }
+              >
+                {databaseNames.length === 0 && (
+                  <option value="">未选择数据库</option>
+                )}
+                {databaseNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="object-search-check">
+            <input
+              type="checkbox"
+              checked={state.ignoreCase}
+              onChange={(event) => onStateChange({ ignoreCase: event.target.checked })}
+              disabled={searching || !ready || connectionDeleted}
+            />
+            <span>忽略大小写</span>
           </label>
           <label className="object-search-check">
             <input
@@ -429,8 +476,8 @@ export function ObjectSearchTab({
         <div className="session-alert session-alert-warn" role="status">
           <span className="session-alert-text">
             {sessionStatus === 'opening'
-              ? '正在连接对象树会话…'
-              : sessionMessage ?? '对象树会话未连接。'}
+              ? '正在连接搜索会话…'
+              : sessionMessage ?? '搜索会话未连接。'}
           </span>
           {sessionStatus !== 'opening' && (
             <button type="button" className="btn" onClick={onReconnect}>
