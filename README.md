@@ -102,6 +102,7 @@ resources/                  # 应用图标与构建资源
 - `prd/PROJECT_MASTER.md`：项目主文档（模型、现状、验收与变更记录）
 - `prd/PRD.md`：需求基线
 - `prd/OBJECT_SEARCH_DESIGN.md`：数据库对象搜索设计（MOD-09，设计稿）
+- `prd/GO_TO_DEFINITION_DESIGN.md`：编辑器 F12「转到定义」设计（W-20261208-03）
 - `prd/TECH_DESIGN.md`：技术设计
 
 ## 许可证

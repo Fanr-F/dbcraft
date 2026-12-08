@@ -39,6 +39,13 @@ import {
 } from './utils/sql-completion';
 import { analyzeStatement } from './utils/sql-analysis';
 import { MetadataStore } from './utils/metadata-store';
+import {
+  chooseDefinitionCandidate,
+  definitionObjectBaseName,
+  qualifiedDefinitionName,
+  resolveDefinitionQuery,
+  type DefinitionTarget,
+} from './utils/sql-definition';
 import { splitSqlStatements } from './utils/sql-script';
 import { formatSql } from './utils/sql-format';
 import { buildTablePageQuery, buildTablePreviewSql, quoteIdent } from '@shared/dialect/identifiers';
@@ -651,6 +658,8 @@ export default function App() {
   /** 正在打开中的会话：并发按需建连时复用同一个 Promise，避免同一 id 重复建连。 */
   const openingSessions = useRef<Record<string, Promise<boolean>>>({});
   const metadataStores = useRef<Record<string, MetadataStore>>({});
+  /** 正在按 F12 解析定义的标签，避免连按重复发起元数据查询。 */
+  const definitionLookups = useRef<Set<string>>(new Set());
   const completionServices = useRef<
     Record<string, { dialect: DatabaseType; service: CompletionService }>
   >({});
@@ -4732,6 +4741,194 @@ export default function App() {
     return result.ddl;
   };
 
+  /**
+   * 编辑器 F12「转到定义」：把光标处的限定名解析成对象，读取 DDL 并在新标签打开。
+   * 只读元数据；不复用对象搜索页签，也不改动对象树当前库。
+   */
+  const openDefinitionAtCursor = async (target: DefinitionTarget | null) => {
+    if (!target) {
+      showNotice('info', '光标不在可识别的对象名上。');
+      return;
+    }
+
+    const tab = activeTab;
+    const connection = activeConnection;
+    if (!connection) {
+      showNotice('error', '当前标签没有绑定连接，请先选择连接。');
+      return;
+    }
+    if (tab.kind || tab.table) return;
+    if (runningTabs[tab.id]) {
+      showNotice('info', '当前标签正在执行查询，请稍后再查看定义。');
+      return;
+    }
+    if (definitionLookups.current.has(tab.id)) return;
+
+    const api = window.dbcraft;
+    if (!api) {
+      showNotice('error', '未检测到 Electron IPC 桥接。');
+      return;
+    }
+
+    const dialect = connection.input.type;
+    const configuredDatabase =
+      connection.input.type === 'sqlite' ? 'main' : connection.input.database.trim();
+    const defaultDatabase =
+      currentDatabaseByTab[tab.id] || configuredDatabase || undefined;
+    const query = resolveDefinitionQuery(target, dialect, defaultDatabase);
+    if (!query) {
+      showNotice('info', `不支持解析「${target.raw}」：名称段数超出当前方言。`);
+      return;
+    }
+
+    definitionLookups.current.add(tab.id);
+    try {
+      if (!(await ensureTabSession(tab, connection.id))) return;
+
+      // 用户输入的大小写可能和服务器实际库名不同；按会话库列表归一再查询。
+      const database = query.database
+        ? (databasesByTab[tab.id] ?? []).find(
+            (item) => item.name.toLowerCase() === query.database!.toLowerCase(),
+          )?.name ?? query.database
+        : query.database;
+      const schema = query.schema?.toLowerCase();
+      const wantsSystemObjects =
+        (dialect === 'mssql' &&
+          (schema === 'sys' || schema === 'information_schema')) ||
+        (dialect === 'sqlite' && query.name.startsWith('sqlite_'));
+      const needle = query.name.toLowerCase();
+
+      let candidate: {
+        name: string;
+        type: DdlObjectKind;
+        database?: string;
+        extended?: boolean;
+      } | null = null;
+
+      // 先查本标签已有的元数据缓存（与补全共用）；覆盖表/视图/存储过程，
+      // MSSQL 还包含表值函数。MySQL 函数/触发器与 MSSQL 系统对象走搜索兜底。
+      const store = metadataStoreFor(tab.id);
+      const objects =
+        (await store.loadObjects(
+          wantsSystemObjects ? 'system' : 'user',
+          database ?? '',
+          async () => {
+            const result = await api.schema.get(tab.id, {
+              ...(database ? { database } : {}),
+              includeSystemObjects: wantsSystemObjects,
+            });
+            if (!result.ok) throw new Error(result.message);
+            return result.objects;
+          },
+        )) ?? [];
+      const matchedObjects = objects.filter((object) => {
+        if (
+          definitionObjectBaseName(dialect, object).toLowerCase() !== needle
+        ) {
+          return false;
+        }
+        if (!schema) return true;
+        return (object.schema ?? 'dbo').toLowerCase() === schema;
+      });
+      const chosen = chooseDefinitionCandidate(matchedObjects, target.hint, dialect);
+      if (chosen) {
+        candidate = {
+          // MSSQL dbo 对象的 name 是短名；跨库读取 DDL 必须补回 schema。
+          name: qualifiedDefinitionName(dialect, chosen),
+          type: chosen.type,
+          ...(database ? { database } : {}),
+          ...(chosen.extended ? { extended: true } : {}),
+        };
+      } else if (query.name.length >= 2) {
+        const result = await api.search.objects({
+          sessionId: tab.id,
+          requestId: `definition-${tab.id}-${Date.now()}-${Math.random()
+            .toString(36)
+            .slice(2, 8)}`,
+          query: query.name,
+          scope: 'current-database',
+          types: supportedObjectSearchTypes(dialect),
+          match: 'name',
+          ignoreCase: true,
+          includeSystemObjects: true,
+          ...(database ? { currentDatabase: database } : {}),
+          limit: 50,
+        });
+        if (!result.ok) {
+          showNotice('error', result.message);
+          return;
+        }
+        const exact = result.items.filter((item) => {
+          if (item.name.toLowerCase() !== needle) return false;
+          if (!schema) return true;
+          return (item.schema ?? '').toLowerCase() === schema;
+        });
+        const picked = chooseDefinitionCandidate(exact, target.hint, dialect);
+        if (picked) {
+          if (picked.definitionUnavailable === 'no-definition') {
+            showNotice('info', `「${picked.qualifiedName}」没有 SQL 定义。`);
+            return;
+          }
+          candidate = {
+            name: qualifiedDefinitionName(dialect, picked),
+            type: picked.type,
+            database: picked.database || database,
+            ...(picked.extended ? { extended: true } : {}),
+          };
+        }
+      }
+
+      if (!candidate) {
+        showNotice(
+          'info',
+          `未找到「${target.raw}」对应的表、视图、存储过程或函数。`,
+        );
+        return;
+      }
+      if (candidate.extended) {
+        showNotice('info', `「${candidate.name}」是扩展存储过程，没有 SQL 定义。`);
+        return;
+      }
+
+      // MSSQL 表 DDL 不接受 database 参数（跨库表 DDL 明确不支持）；
+      // 目标就是会话当前库时省略它，跨库时才传，由主进程给出明确提示。
+      const sessionDatabase =
+        currentDatabaseByTab[tab.id] || configuredDatabase;
+      const sameAsSessionDatabase = Boolean(
+        candidate.database &&
+          sessionDatabase &&
+          candidate.database.toLowerCase() === sessionDatabase.toLowerCase(),
+      );
+      const ddlDatabase =
+        dialect === 'mssql' && sameAsSessionDatabase
+          ? undefined
+          : candidate.database;
+      const result = await api.ddl.get(
+        tab.id,
+        candidate.name,
+        candidate.type,
+        ddlDatabase ? { database: ddlDatabase } : {},
+      );
+      if (!result.ok) {
+        showNotice('error', result.message);
+        return;
+      }
+      await openQueryForConnection(
+        connection.id,
+        result.ddl,
+        `定义 · ${candidate.name}`,
+        candidate.database,
+      );
+    } catch (error) {
+      showNotice(
+        'error',
+        error instanceof Error ? error.message : '读取对象定义失败。',
+      );
+    } finally {
+      definitionLookups.current.delete(tab.id);
+    }
+  };
+
   const copyDdl = async (name: string, kind: DdlObjectKind) => {
     const ddl = await fetchDdl(name, kind);
     if (ddl === null) return;
@@ -5796,6 +5993,7 @@ export default function App() {
           editorTabSize={settings.editorTabSize}
           shortcuts={settings.shortcuts}
           onRequestCompletion={requestCompletion}
+          onOpenDefinition={(target) => void openDefinitionAtCursor(target)}
           onCancel={() => void cancelQuery()}
           onReconnect={() => void reconnectActive()}
           focusedCell={focusedCells[activeTab.id] ?? null}

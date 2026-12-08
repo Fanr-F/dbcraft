@@ -10,6 +10,7 @@ import { DEFAULT_SQL_SNIPPETS } from './snippet-defaults.ts';
 export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   'run',
   'complete',
+  'definition',
   'format',
   'save',
   'history',
@@ -20,6 +21,7 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
 export const DEFAULT_SHORTCUTS: ShortcutMap = {
   run: 'Ctrl+Enter',
   complete: 'Ctrl+Space',
+  definition: 'F12',
   format: 'Shift+Alt+F',
   save: 'Ctrl+S',
   history: 'Ctrl+E',

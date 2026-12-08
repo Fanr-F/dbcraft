@@ -46,6 +46,7 @@ const logicTests = [
   'test:table-paste',
   'test:table-extras',
   'test:object-search',
+  'test:sql-definition',
 ];
 
 const steps = [

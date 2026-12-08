@@ -57,6 +57,7 @@ const SETTINGS_CATEGORIES: Array<{ id: SettingsCategory; label: string }> = [
 const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   run: '执行 SQL',
   complete: '触发补全',
+  definition: '转到定义',
   format: '格式化 SQL',
   save: '保存 SQL 文件',
   history: '打开查询历史',

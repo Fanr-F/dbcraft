@@ -332,6 +332,7 @@ export const settingsSaveSchema = z.object({
   shortcuts: z.object({
     run: z.string().min(1).max(40),
     complete: z.string().min(1).max(40),
+    definition: z.string().min(1).max(40),
     format: z.string().min(1).max(40),
     save: z.string().min(1).max(40),
     history: z.string().min(1).max(40),

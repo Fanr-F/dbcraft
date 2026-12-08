@@ -43,6 +43,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - Excel/TSV 粘贴测试：`npm run test:table-paste`（纯 Node，不启动 Electron）
 - 表子对象模板/创建 SQL 测试：`npm run test:table-extras`（纯 Node，不启动 Electron）
 - 对象搜索测试：`npm run test:object-search`（纯 Node，覆盖类型/排序/片段与 MSSQL/MySQL/SQLite 查询构造器）
+- 转到定义解析测试：`npm run test:sql-definition`（纯 Node，覆盖标识符提取、方言拆分与候选选择）
 - MSSQL 真实实例联调：`npm run check:mssql`（读取 `.env.local`，建删临时表，需 SQL Server）
 - MSSQL Agent 联调：`npm run check:mssql-agent`（读取 `.env.local`，创建/启动/停止/删除测试作业，需 Agent 服务）
 - MSSQL 多库联调：`npm run check:mssql-multidb`（列出数据库、跨库对象、切换库、约束/触发器/索引，需 SQL Server）
@@ -96,6 +97,16 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   补全元数据缓存统一走 `utils/metadata-store.ts`：用户/系统分区、loading Promise 合并、错误退避、
   generation 失效；通过 `CompletionMetadataProvider` 注入引擎，不要在 `App.tsx` 里重新建列/对象/外键缓存。
   系统分区懒加载，DDL 只失效用户分区。
+  F12「转到定义」：词法提取在 `utils/sql-definition.ts`（纯逻辑，覆盖裸标识符、`[]`/`""`/反引号、
+  多段限定名、字符串/注释/变量/临时表过滤）；App 侧先复用补全元数据缓存，缺失时走
+  `search:objects`（MySQL 函数/触发器、MSSQL 标量函数/系统对象）再 `ddl:get`，在新标签打开，
+  不要新增 IPC 或在渲染层拼方言 SQL。执行中的标签拒绝解析；不写历史、不切对象树当前库。
+  默认快捷键 F12（`AppSettings.shortcuts.definition`，可在设置改键）；编辑器右键「转到定义」用
+  `posAtCoords` 取右键落点后走同一入口，不要另写一套解析。开发期 DevTools 用 Ctrl+Shift+I。
+  MSSQL `schema()` 对 dbo 返回短名；传给 `ddl:get` 前必须用 `qualifiedDefinitionName` 补回 schema
+  （`EXEC fanr.dbo.sp_aaa` 要构造 `[fanr].[dbo].[sp_aaa]`，否则 `OBJECT_ID('[fanr].[sp_aaa]')`
+  会把库名当 schema）。MSSQL `database..name` 的空 schema 按 `dbo` 处理；末尾空段（`a.`）不跳转，
+  MySQL/SQLite 拒绝空段。
   SQL 片段是补全的一类候选：默认集在 `src/shared/snippet-defaults.ts`（由本机 Redgate 片段转换、按方言拆分，不要改成运行时导入第三方目录）；
   候选生成用 `completionSnippetCandidates` / `findSnippetForPrefix`（`packages/sql-completion`），
   编辑器负责合并候选、`$CURSOR$` 定位与弹层关闭时的直接 Tab；片段存 `AppSettings.snippets`，
@@ -273,7 +284,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 
 ## 构建 / 测试细节
 
-- 没有 CI、lint；现有门槛是 `typecheck` + `test:safety` + `test:groups` + `test:ddl` + `test:dml` + `test:export` + `test:history` + `test:errors` + `test:connection-export` + `test:timeouts` + `test:pagination` + `test:settings` + `test:snippets` + `test:sql-highlight` + `test:sql-format` + `test:sql-completion` + `test:completion-core` + `typecheck:completion` + `test:metadata` + `test:sql-brackets` + `test:sql-mask` + `test:sql-script` + `test:xlsx` + `test:sqlite-rebuild` + `test:checks` + `test:mssql` + `test:table-paste` + `test:table-extras` + `test:object-search` + `build` + `e2e:sqlite`。
+- 没有 CI、lint；现有门槛是 `typecheck` + `test:safety` + `test:groups` + `test:ddl` + `test:dml` + `test:export` + `test:history` + `test:errors` + `test:connection-export` + `test:timeouts` + `test:pagination` + `test:settings` + `test:snippets` + `test:sql-highlight` + `test:sql-format` + `test:sql-completion` + `test:completion-core` + `typecheck:completion` + `test:metadata` + `test:sql-brackets` + `test:sql-mask` + `test:sql-script` + `test:xlsx` + `test:sqlite-rebuild` + `test:checks` + `test:mssql` + `test:table-paste` + `test:table-extras` + `test:object-search` + `test:sql-definition` + `build` + `e2e:sqlite`。
 - 纯逻辑模块（`shared/dialect/safety.ts`、`shared/dialect/ddl.ts`、`shared/table-paste.ts`、`renderer/src/utils/groups.ts`）
   由 Node 类型剥离直接跑测试；这些模块内部 import 其他 `.ts` 文件时要写显式 `.ts` 后缀
   （`tsconfig.json` 已开启 `allowImportingTsExtensions`）。

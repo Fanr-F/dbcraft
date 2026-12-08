@@ -399,6 +399,7 @@ npm run test:checks
 npm run test:mssql
 npm run test:table-paste
 npm run test:object-search
+npm run test:sql-definition
 ```
 
 真实实例（按环境可用性）：

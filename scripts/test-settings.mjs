@@ -189,6 +189,19 @@ assert(
   'object search shortcut should default to Ctrl+Shift+F',
 );
 assert(
+  DEFAULT_APP_SETTINGS.shortcuts.definition === 'F12',
+  'definition shortcut should default to F12',
+);
+assert(
+  normalizeAppSettings({ shortcuts: { definition: 'Shift+F12' } }).shortcuts
+    .definition === 'Shift+F12',
+  'custom definition shortcut rejected',
+);
+assert(
+  normalizeAppSettings({ shortcuts: {} }).shortcuts.definition === 'F12',
+  'missing definition shortcut should default',
+);
+assert(
   normalizeAppSettings({ shortcuts: { format: 'Ctrl+Shift+F' } }).shortcuts
     .format === 'Shift+Alt+F',
   'legacy format shortcut should migrate',

@@ -22,6 +22,7 @@ import type {
   CompletionContext,
   CompletionGroups,
 } from '../utils/sql-completion';
+import type { DefinitionTarget } from '../utils/sql-definition';
 import type { TableFilter, TableFilterOperator } from '@shared/dialect/identifiers';
 import { SqlEditor } from '../features/editor/SqlEditor';
 import { ResultGrid, type GridPastePayload } from '../features/grid/ResultGrid';
@@ -242,6 +243,8 @@ interface WorkspaceProps {
   editorTabSize: number;
   shortcuts: ShortcutMap;
   onRequestCompletion: (context: CompletionContext) => Promise<CompletionCandidate[]>;
+  /** 编辑器 F12「转到定义」；target 为 null 表示光标不在对象名上。 */
+  onOpenDefinition: (target: DefinitionTarget | null) => void;
   onCancel: () => void;
   onReconnect: () => void;
   focusedCell: { rowIndex: number; columnIndex: number } | null;
@@ -362,6 +365,7 @@ export function Workspace({
   editorTabSize,
   shortcuts,
   onRequestCompletion,
+  onOpenDefinition,
   onCancel,
   onReconnect,
   focusedCell,
@@ -1159,8 +1163,8 @@ export function Workspace({
           )}
           <span className="chip">{connectionType ? DIALECT_LABELS[connectionType] : 'SQL'}</span>
           <span className="pane-hint">
-            F5 执行/取消；Ctrl+Enter 当前语句；Ctrl+Space 补全；Ctrl+R 显示/隐藏结果；
-            Tab 缩进/接受补全；有选区只处理选区
+            F5 执行/取消；Ctrl+Enter 当前语句；Ctrl+Space 补全；{shortcuts.definition}{' '}
+            查看对象定义；Ctrl+R 显示/隐藏结果；Tab 缩进/接受补全；有选区只处理选区
           </span>
           <span className="spacer" />
           <span className={`badge ${badge.tone}`}>{badge.text}</span>
@@ -1187,6 +1191,7 @@ export function Workspace({
           editorTabSize={editorTabSize}
           shortcuts={shortcuts}
           onRequestCompletion={onRequestCompletion}
+          onOpenDefinition={onOpenDefinition}
           dialect={connectionType}
           snippets={snippets}
         />

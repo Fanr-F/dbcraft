@@ -724,6 +724,62 @@ try {
     { timeout: 15000 },
   );
 
+  // F12 转到定义：光标放在对象名上，读取 DDL 并在新标签打开（不自动执行）。
+  await page.locator('.cm-content').fill('SELECT * FROM active_users;');
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('F12');
+  await page.waitForFunction(
+    () => {
+      const activeTab = document.querySelector('.tab.is-active');
+      return Boolean(
+        activeTab?.textContent?.includes('定义 · active_users') &&
+          document.querySelector('.cm-content')?.innerText?.includes('CREATE VIEW active_users'),
+      );
+    },
+    null,
+    { timeout: 15000 },
+  );
+  await page.locator('.tab.is-active .tab-close').click();
+  await page.waitForFunction(
+    () => !(document.querySelector('.tab.is-active')?.textContent ?? '').includes('定义 · active_users'),
+    null,
+    { timeout: 5000 },
+  );
+
+  // 右键「转到定义」与 F12 共用同一解析入口，按右键落点取对象名。
+  await page.locator('.cm-content').fill('active_users');
+  const lineBox = await page.locator('.cm-line').first().boundingBox();
+  assert(lineBox, 'editor line box missing');
+  await page.mouse.click(lineBox.x + 20, lineBox.y + lineBox.height / 2, {
+    button: 'right',
+  });
+  const definitionItem = page.getByRole('menuitem', { name: '转到定义', exact: true });
+  await definitionItem.waitFor({ state: 'visible', timeout: 5000 });
+  assert(
+    await definitionItem.isEnabled(),
+    'right-click definition should be enabled on an object name',
+  );
+  await definitionItem.click();
+  await page.waitForFunction(
+    () => {
+      const activeTab = document.querySelector('.tab.is-active');
+      return Boolean(
+        activeTab?.textContent?.includes('定义 · active_users') &&
+          document.querySelector('.cm-content')?.innerText?.includes('CREATE VIEW active_users'),
+      );
+    },
+    null,
+    { timeout: 15000 },
+  );
+  await page.locator('.tab.is-active .tab-close').click();
+  await page.waitForFunction(
+    () => !(document.querySelector('.tab.is-active')?.textContent ?? '').includes('定义 · active_users'),
+    null,
+    { timeout: 5000 },
+  );
+
   // 选区格式化：只重排选中语句，未选中的语句保持原样。
   await page.locator('.cm-content').fill('select a from t;\nselect b from u;');
   await page.keyboard.press('Control+Home');
@@ -1060,6 +1116,11 @@ try {
     (await page.locator('.cm-content').innerText()).trim() === '',
     'new query tab should start with an empty editor',
   );
+  // 标签序号受此前 F12 定义标签影响，不写死「查询 N」。
+  const newTabLabel = /查询 \d+/.exec(
+    await page.locator('.tab.is-active').innerText(),
+  )?.[0];
+  assert(newTabLabel, 'new query tab label missing');
   try {
     await page.waitForFunction(
       () => document.querySelector('.statusbar')?.textContent?.includes('SQLite 3'),
@@ -1088,7 +1149,7 @@ try {
   await page.getByRole('button', { name: '执行', exact: true }).click();
   await page.waitForTimeout(300);
 
-  await page.locator('.tab', { hasText: '查询 3' }).click();
+  await page.locator('.tab', { hasText: newTabLabel }).click();
   const secondStarted = Date.now();
   await page.locator('.cm-content').fill('SELECT 3 AS ok;');
   await page.getByRole('button', { name: '执行', exact: true }).click();
@@ -1106,7 +1167,7 @@ try {
   assert(secondElapsed < 3000, `tab 2 was blocked by tab 1 (${secondElapsed}ms)`);
   console.log('[e2e:sqlite] independent session query ms:', secondElapsed);
 
-  await page.locator('.tab', { hasText: '查询 3' }).click();
+  await page.locator('.tab', { hasText: newTabLabel }).click();
   await page.locator('.cm-content').fill('SELECT 4 AS ok;');
   await page.getByRole('button', { name: '执行', exact: true }).click();
   await page.waitForFunction(

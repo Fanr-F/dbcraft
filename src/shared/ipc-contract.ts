@@ -746,6 +746,7 @@ export interface AppInfo {
 export type ShortcutAction =
   | 'run'
   | 'complete'
+  | 'definition'
   | 'format'
   | 'save'
   | 'history'

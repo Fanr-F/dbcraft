@@ -57,6 +57,10 @@ import type { DatabaseType, ShortcutMap, SqlSnippet } from '@shared/ipc-contract
 import { DEFAULT_SHORTCUTS } from '@shared/settings';
 import { normalizeShortcut } from '../../utils/shortcuts';
 import { warmUpSqlAnalysis } from '../../utils/sql-analysis';
+import {
+  extractDefinitionTarget,
+  type DefinitionTarget,
+} from '../../utils/sql-definition';
 import { statementAtCursor } from '../../utils/sql-script';
 import {
   completionCandidatesForContext,
@@ -117,6 +121,8 @@ interface SqlEditorProps {
   completionDelayMs?: number;
   /** 按光标上下文异步补充列/别名等候选。 */
   onRequestCompletion?: (context: CompletionContext) => Promise<CompletionCandidate[]>;
+  /** F12 / 自定义快捷键：在光标处解析对象名并打开定义；无法识别时传 null。 */
+  onOpenDefinition?: (target: DefinitionTarget | null) => void;
   /** 当前连接的方言；用于语法高亮、分句与函数签名提示。 */
   dialect?: DatabaseType | null;
   /** SQL 片段；补全候选与直接 Tab 展开共用。 */
@@ -133,6 +139,8 @@ interface MenuState {
   y: number;
   hasSelection: boolean;
   canPaste: boolean;
+  /** 右键位置下的对象名；不在对象名上时为 null（「转到定义」禁用）。 */
+  definition: DefinitionTarget | null;
 }
 
 /** 补全项类型的中文标签，显示在候选右侧。 */
@@ -736,6 +744,18 @@ export function SqlEditor(props: SqlEditorProps) {
           key: shortcutToKey(shortcuts.complete),
           run: (view) => startCompletion(view),
         },
+        {
+          key: shortcutToKey(shortcuts.definition),
+          run: (view) => {
+            latest.current.onOpenDefinition?.(
+              extractDefinitionTarget(
+                view.state.doc.toString(),
+                view.state.selection.main.head,
+              ),
+            );
+            return true;
+          },
+        },
       ]),
     );
   };
@@ -761,8 +781,15 @@ export function SqlEditor(props: SqlEditorProps) {
     const { from, to } = view.state.selection.main;
     const x = event.clientX;
     const y = event.clientY;
+    // 右键位置用于「转到定义」，不移动已有选区。
+    const pointerPos =
+      view.posAtCoords({ x, y }) ?? view.state.selection.main.head;
+    const definition = extractDefinitionTarget(
+      view.state.doc.toString(),
+      pointerPos,
+    );
     const openMenu = (canPaste: boolean) =>
-      setMenu({ x, y, hasSelection: from !== to, canPaste });
+      setMenu({ x, y, hasSelection: from !== to, canPaste, definition });
     if (!navigator.clipboard?.readText) {
       openMenu(true);
       return true;
@@ -1025,6 +1052,15 @@ export function SqlEditor(props: SqlEditorProps) {
               label: '格式化 SQL',
               disabled: !props.onFormat && !props.formatSql,
               onSelect: formatFromView,
+            },
+            {
+              label: '转到定义',
+              disabled: !props.onOpenDefinition || !menu.definition,
+              onSelect: () => {
+                if (menu.definition) {
+                  latest.current.onOpenDefinition?.(menu.definition);
+                }
+              },
             },
             {
               label: '复制',

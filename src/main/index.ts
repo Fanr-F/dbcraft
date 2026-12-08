@@ -90,7 +90,13 @@ function createWindow(): BrowserWindow {
 
   if (isDev) {
     window.webContents.on('before-input-event', (event, input) => {
-      if (input.type === 'keyDown' && input.key === 'F12') {
+      // F12 留给渲染层「转到定义」；开发期 DevTools 改用 Ctrl+Shift+I。
+      if (
+        input.type === 'keyDown' &&
+        input.key.toLowerCase() === 'i' &&
+        input.control &&
+        input.shift
+      ) {
         window.webContents.toggleDevTools();
         event.preventDefault();
       }
