@@ -124,6 +124,32 @@ function normalizeValue(value: unknown): QueryCell {
   return String(value);
 }
 
+/** 双击列头右边界自适应列宽：最短 60px，上限参考 Excel 的 255 字符列宽（约 1800px）。 */
+const AUTO_FIT_MIN_WIDTH = 60;
+const AUTO_FIT_MAX_WIDTH = 1800;
+
+let measureContext: CanvasRenderingContext2D | null | undefined;
+
+/** 用 canvas 按单元格实际字体测量文本宽度，避免按字符数估算导致中文/长文本仍被省略。 */
+function measureTextWidth(text: string, font: string): number {
+  if (measureContext === undefined) {
+    measureContext = document.createElement('canvas').getContext('2d');
+  }
+  if (!measureContext) return text.length * 8;
+  measureContext.font = font;
+  return measureContext.measureText(text).width;
+}
+
+function cssFont(style: CSSStyleDeclaration | null): string {
+  if (!style) return '12px system-ui, sans-serif';
+  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+}
+
+function horizontalPadding(style: CSSStyleDeclaration | null): number {
+  if (!style) return 0;
+  return (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+}
+
 /** 单元格展示：NULL 灰斜体、数字右对齐、长文本悬停查看完整值。 */
 function cellProperties(
   props: { model?: Record<string, unknown>; prop?: string },
@@ -561,6 +587,29 @@ export function ResultGrid({
     updateLayout({ ...layout, hidden });
   };
 
+  /** 列头排序标记（表数据页服务端排序时显示）。 */
+  const sortLabelByColumn = useMemo(() => {
+    const labels = new Map<string, string>();
+    sorts.forEach((item, index) => {
+      labels.set(
+        item.column,
+        `${item.direction === 'desc' ? '↓' : '↑'}${sorts.length > 1 ? String(index + 1) : ''}`,
+      );
+    });
+    return labels;
+  }, [sorts]);
+
+  /** 与网格列头完全一致的显示文案（排序箭头、必填星号）。 */
+  const headerLabelFor = useCallback(
+    (column: QueryColumn) => {
+      const sortLabel = sortLabelByColumn.get(column.name);
+      return `${sortLabel ? `${column.name} ${sortLabel}` : column.name}${
+        requiredSet.has(column.name) ? ' *' : ''
+      }`;
+    },
+    [sortLabelByColumn, requiredSet],
+  );
+
   const gridColumns = useMemo(() => {
     const sample = rows.slice(0, 50);
     let visibleIndex = 0;
@@ -573,16 +622,7 @@ export function ResultGrid({
       );
       const autoSize = Math.min(360, Math.max(120, column.name.length * 9 + 56, contentWidth));
       const size = layout.widths[column.name] ?? autoSize;
-      const sortIndex = sorts.findIndex((item) => item.column === column.name);
-      const sorted = sortIndex >= 0;
-      const sortLabel = sorted
-        ? `${sorts[sortIndex]!.direction === 'desc' ? '↓' : '↑'}${
-            sorts.length > 1 ? String(sortIndex + 1) : ''
-          }`
-        : '';
-      const label = `${sorted ? `${column.name} ${sortLabel}` : column.name}${
-        requiredSet.has(column.name) ? ' *' : ''
-      }`;
+      const label = headerLabelFor(column);
       const dateLike = /date|time|year/i.test(column.declaredType ?? '');
       const pinned = visibleIndex < layout.pinned;
       const editor = typedEditor(column.declaredType);
@@ -640,7 +680,7 @@ export function ResultGrid({
     editable,
     readOnlySet,
     editableFromRow,
-    sorts,
+    headerLabelFor,
     layout.hidden,
     layout.widths,
     layout.pinned,
@@ -712,9 +752,12 @@ export function ResultGrid({
         event as CustomEvent<{ prop?: string; originalEvent?: MouseEvent }>
       ).detail;
       if (!column || typeof column.prop !== 'string' || !column.prop.startsWith('c')) return;
-      // 过滤按钮不是列头点击。
+      // 过滤按钮和列宽拖拽手柄都不是列头点击。
       const origin = column.originalEvent?.target;
-      if (origin instanceof Element && origin.closest('.rv-filter, .filter-button-wrapper')) {
+      if (
+        origin instanceof Element &&
+        origin.closest('.rv-filter, .filter-button-wrapper, .resizable')
+      ) {
         return;
       }
 
@@ -985,6 +1028,89 @@ export function ResultGrid({
     element.addEventListener('keydown', handler);
     return () => element.removeEventListener('keydown', handler);
   }, [editable, focusedCell, onDeleteRow]);
+
+  // Excel 习惯：双击列头右边界，按列头与当前数据内容自适应列宽。
+  // RevoGrid 在 resize 手柄上派发 `headerdblclick`，这里自行计算宽度并写回布局，
+  // 不启用内置 autoSizeColumn（它按字符数估算且不会写回我们的持久化布局）。
+  const fitColumnWidth = useCallback(
+    (columnIndex: number) => {
+      const element = gridRef.current;
+      const column = columns[columnIndex];
+      if (!element || !column) return;
+
+      // 字体与内边距直接取已渲染单元格的样式，避免与主题、字号设置不一致。
+      // 排除行号列（.rowHeaders 的字号/内边距与数据单元格不同）。
+      const dataCell =
+        Array.from(element.querySelectorAll<HTMLElement>('revogr-data .rgCell')).find(
+          (cell) => !cell.closest('.rowHeaders'),
+        ) ?? null;
+      const headerCell = element.querySelector<HTMLElement>('revogr-header .rgHeaderCell');
+      // 列头文案的内边距在 `.header-content` 上（浅色/material 主题是 0 15px），
+      // 深色主题才与 `.rgHeaderCell` 一致；按内容元素测量才不会少算。
+      const headerContent = headerCell?.querySelector<HTMLElement>('.header-content') ?? null;
+      const dataStyle = dataCell ? window.getComputedStyle(dataCell) : null;
+      const headerStyle = headerCell ? window.getComputedStyle(headerCell) : null;
+      const headerContentStyle = headerContent ? window.getComputedStyle(headerContent) : null;
+      // 列头右侧的筛选按钮：悬停时展开为 24px，`.header-content` 同时让出 24px；
+      // 未悬停时量到的 min-width 只有 15px，不能直接照搬，否则悬停后列名会被省略。
+      const headerControlsWidth = Math.max(
+        24,
+        headerCell?.querySelector<HTMLElement>('.header-controls')?.getBoundingClientRect()
+          .width ?? 0,
+      );
+
+      const rawLabel = headerLabelFor(column);
+      // RevoGrid 的深色/默认主题对列头做了 text-transform: uppercase。
+      const label =
+        (headerContentStyle ?? headerStyle)?.textTransform === 'uppercase'
+          ? rawLabel.toUpperCase()
+          : rawLabel;
+      let width =
+        measureTextWidth(label, cssFont(headerStyle)) +
+        horizontalPadding(headerContentStyle ?? headerStyle) +
+        headerControlsWidth +
+        4;
+
+      const dataFont = cssFont(dataStyle);
+      const dataPadding = horizontalPadding(dataStyle);
+      for (const row of rows) {
+        const value = row[columnIndex];
+        if (value === null || value === undefined) continue;
+        // 单元格按单行展示，制表符/换行显示时折叠为空格。
+        const text = String(value).replace(/[\t\r\n]+/g, ' ');
+        if (!text) continue;
+        // +6 补偿 font-variant-numeric: tabular-nums 等 canvas 无法表达的字形差异。
+        width = Math.max(width, measureTextWidth(text, dataFont) + dataPadding + 6);
+      }
+
+      const size = Math.min(
+        AUTO_FIT_MAX_WIDTH,
+        Math.max(AUTO_FIT_MIN_WIDTH, Math.ceil(width)),
+      );
+      updateLayout({
+        ...layout,
+        widths: { ...layout.widths, [column.name]: size },
+      });
+    },
+    [columns, rows, layout, headerLabelFor],
+  );
+
+  useEffect(() => {
+    const element = gridRef.current;
+    if (!element) return;
+
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ column?: { prop?: string } }>).detail;
+      const prop = detail?.column?.prop;
+      if (typeof prop !== 'string' || !prop.startsWith('c')) return;
+      const columnIndex = Number(prop.slice(1));
+      if (!Number.isInteger(columnIndex) || columnIndex < 0) return;
+      fitColumnWidth(columnIndex);
+    };
+
+    element.addEventListener('headerdblclick', handler);
+    return () => element.removeEventListener('headerdblclick', handler);
+  }, [fitColumnWidth]);
 
   // 列宽拖动结束后按表记忆。
   useEffect(() => {

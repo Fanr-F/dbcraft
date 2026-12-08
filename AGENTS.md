@@ -270,6 +270,14 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   只在自动填充路径发出，鼠标拖选收不到；网格右键菜单必须先 `stopPropagation`，
   否则会被菜单挂载的 `window` contextmenu 监听立即关闭；右键落在已选区域内时保留多格选区。
   空结果时组件只渲染占位、没有 `revo-grid`，绑定网格 DOM 监听器的 effect 要有 `columns` 依赖。
+- 列宽自适应按 Excel 习惯：双击列头右边界（RevoGrid 的 `.resizable-r`，事件 `headerdblclick`）
+  按列头与当前数据内容测量宽度，查询结果和表数据页都生效；测量在 `ResultGrid`
+  里用 canvas + 已渲染数据单元格的字体/内边距，不要启用 RevoGrid 内置 `autoSizeColumn`——
+  它按字符数估算，且 `setCustomSizes` 不触发 `aftercolumnresize`，不会写回本地布局记忆。
+  列头测量要按 `text-transform` 处理大小写，并按悬停时筛选按钮展开的 24px 让位预留
+  （`.header-content` 的 `margin-right: 24px`），否则列名在悬停时仍会被省略；列头内边距要取
+  `.header-content` 而不是 `.rgHeaderCell`（浅色/material 主题的 `0 15px` 内边距在内容元素上）；
+  列头点击处理要忽略 `.resizable` 手柄，避免双击自适应被当成排序/选列。
 - 普通查询结果取消 RevoGrid 本地排序：单击列头选中整列（`selectColumn` → `setCellsFocus` 覆盖全部行，
   同步 `selectedRange`），右键「复制区域（TSV）」/「导出选中区域…」即可复制或导出整列；
   表数据页仍由 `onHeaderClick` 触发服务端 `ORDER BY`、支持 Shift 多列排序。`Workspace` 只在

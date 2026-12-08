@@ -185,6 +185,25 @@ try {
   );
   assert((await page.locator('revo-grid').innerText()).includes('User 1'), 'result grid missing User 1');
 
+  // Excel 式列宽自适应：双击列头右边界后按内容收紧，且单元格内容不再被省略。
+  const noteHeader = page.locator('revogr-header .rgHeaderCell', { hasText: 'note' }).first();
+  const noteHeaderBefore = await noteHeader.boundingBox();
+  assert(noteHeaderBefore, 'note header not rendered');
+  await noteHeader.locator('.resizable-r').dblclick();
+  await page.waitForTimeout(250);
+  const noteHeaderAfter = await noteHeader.boundingBox();
+  assert(
+    noteHeaderAfter && noteHeaderAfter.width < noteHeaderBefore.width - 10,
+    `double click header resize should autofit note column: ${noteHeaderBefore.width} -> ${noteHeaderAfter?.width}`,
+  );
+  const noteCellFits = await page.evaluate(() => {
+    const cell = document.querySelector(
+      'revogr-data[type="rgRow"][col-type="rgCol"] [data-rgrow="0"][data-rgcol="6"]',
+    );
+    return cell ? cell.scrollWidth <= cell.clientWidth + 1 : null;
+  });
+  assert(noteCellFits === true, 'autofit column should not truncate note content');
+
   // 左上角行号表头（第一行上方、第一列左侧）点击 = 全选整表。
   const gridBox = await page.locator('revo-grid').boundingBox();
   assert(gridBox, 'result grid bounding box missing');
@@ -1912,6 +1931,31 @@ try {
     null,
     { timeout: 10000 },
   );
+
+  // 短数据 + 长列名：双击自适应时列名本身也要完整显示（悬停时筛选按钮让出 24px）。
+  await page.locator('.cm-content').fill('SELECT 1 AS a_very_long_column_name_for_autofit;');
+  await page.getByRole('button', { name: '执行', exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('revo-grid')?.textContent?.includes(
+        'a_very_long_column_name_for_autofit',
+      ) ?? false,
+    null,
+    { timeout: 15000 },
+  );
+  const longHeader = page
+    .locator('revogr-header .rgHeaderCell', { hasText: 'a_very_long_column_name_for_autofit' })
+    .first();
+  await longHeader.locator('.resizable-r').dblclick();
+  await page.waitForTimeout(250);
+  const longHeaderFits = await page.evaluate(() => {
+    const header = Array.from(document.querySelectorAll('revogr-header .rgHeaderCell')).find(
+      (element) => element.textContent?.includes('a_very_long_column_name_for_autofit'),
+    );
+    const content = header?.querySelector('.header-content');
+    return content ? content.scrollWidth <= content.clientWidth + 1 : null;
+  });
+  assert(longHeaderFits === true, 'autofit should not truncate long column header');
 
   await page.screenshot({ path: screenshotPath });
   console.log('[e2e:sqlite] passed');
