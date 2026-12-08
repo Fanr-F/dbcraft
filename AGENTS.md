@@ -174,6 +174,12 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   `SchemaObject.type` 含 `procedure`。UI 入口是 `components/ObjectTree.tsx`，数据库/表子对象按需加载；
   单击表仍填入 SELECT 查询、双击表打开表数据；单击视图/存储过程直接读取 DDL 打开「定义 · 名称」，
   单击约束/触发器/索引等同右键「查看 SQL」；不要把这些点击改回生成 SELECT/EXEC（W-20261208-07）。
+  连接节点下不再显示「新建表 / 新建视图 / 执行 SQL 脚本 / 刷新对象」快捷图标行；新建表、刷新对象树走连接右键，
+  新建视图走数据库/文件夹右键；连接右键的「执行 SQL 脚本…」「复制连接名」已按用户要求删除（W-20261208-19）；
+  「导出连接配置 / 导出全部连接 / 导入连接…」已移到侧栏顶部新建连接旁的配置菜单（W-20261208-20/21），
+  连接右键不再保留连接配置导入/导出；该按钮的 click 必须 `stopPropagation`，否则同一次点击会冒泡到
+  `ContextMenu` 的 window click 监听并立即关闭；单连接导出是二级菜单，`ContextMenu` 会先 `onClose` 再
+  `onSelect`，要用绝对坐标重新 set state，不能依赖当时已置空的 state。不要把这一行图标或这些旧菜单项加回来。
   展开状态由 `Sidebar` 受控并按连接存 `localStorage`（表子对象展开键不跨重启），不要在 `ObjectTree` 内改回组件局部状态；
   表数据页把所属库写入 `QueryTab.table.database`，查询/元数据/DML 前用 `ensureDatabase` 切回该库。
   对象树刷新（顶部「刷新对象」、DDL 成功后的自动刷新、重新展开连接/库节点）必须重载会话**已加载的所有库**，
@@ -189,8 +195,11 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   不要把这些方言查询/拼装写回渲染层或 App；DDL 查询用 `database` 参数跨库，不能依赖会话当前库。
   SQLite 约束随 `CREATE TABLE` 定义，没有可执行的 `ALTER TABLE ADD CONSTRAINT`，查看时返回子句/重建脚手架而不是伪造 ALTER；MSSQL 的 XML/SPATIAL/HASH 索引无法可靠还原时只返回说明注释。
   MSSQL 的 `CREATE TRIGGER ... ON` 只能写 `[schema].[table]`（带数据库名非法）；外键 `REFERENCES` 不能跨库，也只能写 `[schema].[table]`。
-- 数据库导出（结构 / 数据）：入口是非 SQLite 的数据库右键「导出数据库…」，SQLite 从连接右键进入（库固定 `main`）；
-  不要再把入口放回连接右键的「生成库级 DDL」。
+- 数据库导出（结构 / 数据）：入口是非 SQLite 的数据库右键「导出数据库…」，以及连接右键同名入口
+  （非 SQLite 先选择数据库，SQLite 直接 `main`）；不要再把入口放回连接右键的「生成库级 DDL」。
+  连接级入口由 `openDatabaseExport(connectionId, database?)` 处理：不带库时先建临时会话并
+  `schema:databases` 列出可见库，单库自动选中，多库在 `DatabaseExportDialog` 的 `selecting` 状态里选择，
+  选中后 `USE` 再进入 `ready`；读取库列表/`USE` 失败要关闭临时会话并显示错误。
   导出弹窗使用自己的临时会话 `export-<connectionId>-<n>`，不复用 tab 或 browse 会话；非 SQLite 建连后先 `USE` 目标库，
   MSSQL 跨库表 DDL 因此不触发 `ddl.get` 的跨库限制；SQLite 通过 `database` 参数访问 `main`/ATTACH 库；关闭弹窗时关闭会话。
   结构导出 = 用户勾选的表 / 视图 / 存储过程 +（可选）所选表的触发器；默认全选，跳过表值函数/DMF 与扩展存储过程；

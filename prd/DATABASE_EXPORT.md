@@ -14,7 +14,7 @@
 
 本次重新定义：
 
-1. 非 SQLite 连接：数据库节点右键新增「导出数据库…」。
+1. 非 SQLite 连接：数据库节点右键新增「导出数据库…」；连接右键也可进入，但先选择目标数据库。
 2. SQLite 连接：只有一个数据库，入口放在连接右键「导出数据库…」（数据库固定为 `main`）。
 3. 导出分为「结构」和「数据」两类。
 4. 数据导出支持全部表、勾选部分表、或一条自定义 SQL。
@@ -28,12 +28,17 @@
 | --- | --- | --- |
 | SQLite | 连接右键 →「导出数据库…」 | `main` |
 | MySQL / Percona / MariaDB / MSSQL | 数据库节点右键 →「导出数据库…」 | 被右键的数据库 |
+| MySQL / Percona / MariaDB / MSSQL | 连接右键 →「导出数据库…」 | 弹窗内选择（列出该会话可见库） |
 
-对象树右键菜单只在 browse 会话 `ready` 后出现，因此导出入口天然要求对象树已连接。导出本身不复用 browse 会话，见 §4。
+对象树右键菜单只在 browse 会话 `ready` 后出现，因此数据库节点入口天然要求对象树已连接；连接右键入口不依赖对象树，
+但会先打开临时导出会话读取可见库。导出本身不复用 browse 会话，见 §4。
 
 ### 2.2 弹窗
 
 标题：`导出数据库`，右侧显示数据库名胶囊；副标题：连接名 + 方言。
+
+从连接右键进入且连接有多个可见库时，弹窗先显示「选择要导出的数据库」列表（标记当前库），选中后才切换到导出配置；
+只有一个可见库时直接进入。数据库节点右键仍直接带入被右键的库。
 
 弹窗采用「左侧模式导航 + 右侧配置 + 底部操作栏」：
 
@@ -115,7 +120,9 @@
 
 - `sessionId` 形如 `export-<connectionId>-<序号>`。
 - 打开方式与普通标签一致：`connection.open(sessionId, connectionId)`。
-- 非 SQLite：打开后立即 `schema.useDatabase(sessionId, database)`，后续 `schema.get` / `ddl.get` / 数据查询都不再传 `database`。
+- 连接右键入口：建连后调用 `schema.databases` 列出可见库；单库直接选中，多库等待用户在弹窗中选库；
+  选择完成后才执行 `USE`，因此建连后到选库之间不会读取任何库对象。
+- 非 SQLite：选定后立即 `schema.useDatabase(sessionId, database)`，后续 `schema.get` / `ddl.get` / 数据查询都不再传 `database`。
   - 这避开了 MSSQL 跨库表 DDL 的已知限制（`ddl.get` 带 `database` 时拒绝表结构）。
 - SQLite：不切库；`schema.get` / `ddl.get` / `tableExtras` 显式传 `database`，数据查询按 `main` / ATTACH 库限定。
 - 关闭弹窗时调用 `session.close(sessionId)`。
@@ -206,8 +213,8 @@
 - `prd/DATABASE_EXPORT.md`：本文件。
 - `src/shared/export/database.ts`：结构脚本包裹、限定表名、文件名清理等纯逻辑。
 - `src/renderer/src/components/DatabaseExportDialog.tsx`：导出弹窗。
-- `src/renderer/src/components/Sidebar.tsx`：数据库 / SQLite 连接右键入口，移除「生成库级 DDL」。
-- `src/renderer/src/App.tsx`：临时导出会话生命周期、弹窗挂载、移除旧函数。
+- `src/renderer/src/components/Sidebar.tsx`：数据库右键、连接右键（非 SQLite 先选库，SQLite 直接 `main`）入口，移除「生成库级 DDL」。
+- `src/renderer/src/App.tsx`：临时导出会话生命周期、连接级选库（`schema:databases` → `USE`）、弹窗挂载、移除旧函数。
 - `src/renderer/src/styles.css`：弹窗与表列表样式。
 - `scripts/test-database-export.mjs`、`package.json`：纯逻辑测试。
 - `prd/PROJECT_MASTER.md`、`prd/FEATURE_MATRIX.md`、`README.md`、`AGENTS.md`：文档同步。
@@ -226,6 +233,7 @@
 待人工：
 - 人工（真实 Electron）：
   - SQLite 连接右键导出结构 / 数据 / 结构 + 数据。
+  - 非 SQLite 连接右键导出：多库连接先出现选库列表（当前库有标记），选库后结构与数据来自目标库；单库连接直接进入。
   - MSSQL 或 MySQL 多库连接：在两个数据库节点分别导出，确认不互相污染、不改对象树当前库。
   - 全表 / 部分表 / 自定义 SQL 三种数据来源。
   - 多表时 CSV / JSON / Excel 置灰。

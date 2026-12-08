@@ -17,6 +17,7 @@ export type IconName =
   | 'filter'
   | 'folder'
   | 'chevron'
+  | 'transfer'
   | 'plug';
 
 const PATHS: Record<IconName, ReactNode> = {
@@ -83,6 +84,12 @@ const PATHS: Record<IconName, ReactNode> = {
   filter: <path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z" />,
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
   chevron: <path d="m9 6 6 6-6 6" />,
+  transfer: (
+    <>
+      <path d="M8 4v13M8 4 5 7M8 4l3 3" />
+      <path d="M16 20V7M16 20l-3-3M16 20l3-3" />
+    </>
+  ),
   plug: (
     <>
       <path d="M9 3v5M15 3v5" />

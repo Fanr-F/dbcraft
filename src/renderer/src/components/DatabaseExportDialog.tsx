@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DATABASE_TYPE_LABELS,
+  type DatabaseInfo,
   type DatabaseType,
   type QueryCell,
   type QueryColumn,
@@ -21,17 +22,22 @@ import { Icon, type IconName } from './Icon';
 type ExportTab = 'structure' | 'data' | 'combined';
 type DataSourceMode = 'all' | 'selected' | 'sql';
 type DataFormat = 'sql' | 'csv' | 'json' | 'xlsx';
-type ExportStatus = 'opening' | 'ready' | 'error';
+type ExportStatus = 'opening' | 'selecting' | 'ready' | 'error';
 
 interface DatabaseExportDialogProps {
   connectionId: string;
   connectionName: string;
+  /** 已选目标库；连接级入口选择前为空字符串。 */
   database: string;
+  /** 连接级入口读取到的可见库，用于选择步骤。 */
+  databases: DatabaseInfo[];
   dialect: DatabaseType;
   sessionId: string;
   status: ExportStatus;
   statusMessage?: string;
   onNotice: (kind: 'info' | 'error', text: string) => void;
+  /** 连接级入口选中目标库后由 App 执行 USE 并进入 ready。 */
+  onSelectDatabase: (database: string) => void;
   onClose: () => void;
 }
 
@@ -83,11 +89,13 @@ export function DatabaseExportDialog({
   connectionId,
   connectionName,
   database,
+  databases,
   dialect,
   sessionId,
   status,
   statusMessage,
   onNotice,
+  onSelectDatabase,
   onClose,
 }: DatabaseExportDialogProps) {
   const [tab, setTab] = useState<ExportTab>('structure');
@@ -928,7 +936,7 @@ export function DatabaseExportDialog({
               <h2 id="database-export-title">导出数据库</h2>
               <span className="database-export-db-chip">
                 <Icon name="database" size={12} />
-                {database}
+                {database || '选择数据库'}
               </span>
             </div>
             <p>
@@ -964,7 +972,7 @@ export function DatabaseExportDialog({
                 className={`database-export-mode ${
                   tab === mode.key ? 'is-active' : ''
                 }`}
-                disabled={busy}
+                disabled={busy || status !== 'ready'}
                 onClick={() => selectTab(mode.key)}
               >
                 <span className="database-export-mode-icon">
@@ -991,13 +999,50 @@ export function DatabaseExportDialog({
           >
             {status === 'opening' && (
               <div className="database-export-state">
-                <p className="pane-hint">正在建立导出会话…</p>
+                <p className="pane-hint">
+                  {database
+                    ? `正在切换到数据库 ${database}…`
+                    : '正在建立导出会话…'}
+                </p>
               </div>
             )}
 
             {status === 'error' && (
               <div className="form-error">
                 {statusMessage ?? '导出会话不可用，请关闭后重试。'}
+              </div>
+            )}
+
+            {status === 'selecting' && (
+              <div className="database-export-panel">
+                <section className="database-export-section">
+                  <div className="database-export-section-title">
+                    选择要导出的数据库
+                  </div>
+                  <div className="database-export-section-hint">
+                    已连接到 {connectionName}；选择后会切换到该库并读取对象。
+                  </div>
+                  <div className="database-export-list database-export-db-list">
+                    {databases.map((item) => (
+                      <button
+                        key={item.name}
+                        type="button"
+                        className="database-export-db-row"
+                        onClick={() => onSelectDatabase(item.name)}
+                      >
+                        <Icon name="database" size={13} />
+                        <span className="database-export-object-name">
+                          {item.name}
+                        </span>
+                        {item.current && (
+                          <span className="database-export-db-current">
+                            当前库
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </section>
               </div>
             )}
 
@@ -1192,15 +1237,17 @@ export function DatabaseExportDialog({
 
         <footer className="modal-footer database-export-footer">
           <span className="database-export-footer-summary">
-            {status === 'ready'
-              ? busy && progress
-                ? `${progress.label}${
-                    progress.total > 0
-                      ? `（${Math.min(progress.current + 1, progress.total)}/${progress.total}）`
-                      : ''
-                  }`
-                : exportSummary
-              : ''}
+            {status === 'selecting'
+              ? '请选择要导出的数据库'
+              : status === 'ready'
+                ? busy && progress
+                  ? `${progress.label}${
+                      progress.total > 0
+                        ? `（${Math.min(progress.current + 1, progress.total)}/${progress.total}）`
+                        : ''
+                    }`
+                  : exportSummary
+                : ''}
           </span>
           <div className="database-export-footer-actions">
             {busy && (

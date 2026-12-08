@@ -405,6 +405,12 @@ button:disabled {
   text-transform: uppercase;
 }
 
+.sidebar-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .connection-list {
   max-height: 42%;
   padding: 6px;
@@ -521,13 +527,6 @@ button:disabled {
   margin: 0 0 6px 12px;
   padding-left: 2px;
   border-left: 1px solid var(--border);
-}
-
-.connection-object-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 8px 0 22px;
 }
 
 .sidebar-tree-scroll {
@@ -2871,6 +2870,43 @@ body.is-resizing-panes {
 .database-export-object-row svg {
   flex: 0 0 auto;
   color: var(--faint);
+}
+
+.database-export-db-list {
+  max-height: 320px;
+  gap: 4px;
+}
+
+.database-export-db-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 12px;
+  text-align: left;
+}
+
+.database-export-db-row:hover {
+  border-color: var(--border);
+  background: var(--panel-soft);
+}
+
+.database-export-db-row svg {
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+
+.database-export-db-current {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel-soft);
+  color: var(--faint);
+  font-size: 10px;
 }
 
 .database-export-object-name {

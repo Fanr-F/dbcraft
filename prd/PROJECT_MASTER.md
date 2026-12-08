@@ -360,11 +360,11 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 - 系统对象开关（SQLite、MSSQL；其他方言禁用并提示）；MSSQL 可浏览 `master` / `msdb` 中 `is_ms_shipped = 1` 的表/视图。
 - 生产连接危险语句拦截（`DROP` / `TRUNCATE` / 无顶层 `WHERE` 的 `UPDATE`、`DELETE`）。
 - SQLite 锁/权限错误回退只读，UI 横幅提示并禁用建表。
-- 数据库导出：非 SQLite 数据库右键 / SQLite 连接右键「导出数据库…」，支持结构脚本与数据（全部表、勾选表、自定义 SQL）；使用独立临时导出会话（W-20261208-10）。连接配置 JSON 导入/导出（永不含密码）。
+- 数据库导出：非 SQLite 数据库右键 / 连接右键「导出数据库…」（连接级先选择库），SQLite 连接右键直接导出 `main`；支持结构脚本与数据（全部表、勾选表、自定义 SQL）；使用独立临时导出会话（W-20261208-10/18）。连接配置 JSON 导入/导出（永不含密码）。
 - 字符集配置；自签名/过期/主机名不匹配/证书链不完整四类中文提示。
 - 会话打开/关闭、对象树、失败原因与重连入口；TLS 回退明文警告条；未就绪时只显示“未连接/正在连接”提示。
 - 多数据库对象树（MSSQL / MySQL 系）：列出有权限的数据库、切换当前库、库下表/视图/存储过程、表下约束/触发器/索引（懒加载）；SQLite 单库树。
-- 对象树交互：数据库/文件夹/schema/表子对象右键菜单（新建查询、新建表/视图、设为当前库、刷新此库、复制名称）；键盘上下移动、左右展开/收起、Home/End、Enter；按连接保存展开状态并跨重启保留；系统库默认收起并标记；连接失败时状态点与树内显示失败原因；单击表/视图/存储过程显示选中态（W-20261118-06）。单击表填入 SELECT 查询、双击表打开表数据；单击视图/存储过程直接读取 DDL 打开「定义 · 名称」标签，不再生成 SELECT/EXEC；单击约束/触发器/索引等同右键「查看 SQL」（W-20261208-07）。表/视图/存储过程右键可复制 DDL，存储过程还可生成调用 SQL、编辑定义、删除；约束/触发器/索引文件夹可刷新、打开表结构详情；索引项可预填删除，触发器项可删除并在 MSSQL 上启用/禁用（W-20261118-09/10）。约束/触发器/索引文件夹右键「新建」会打开仅含创建模板的查询（不自动执行）；具体项右键「查看 SQL」由主进程按方言生成创建 SQL 后打开新查询标签（W-20261130-06）。
+- 对象树交互：数据库/文件夹/schema/表子对象右键菜单（新建查询、新建表/视图、设为当前库、刷新此库、复制名称）；键盘上下移动、左右展开/收起、Home/End、Enter；按连接保存展开状态并跨重启保留；系统库默认收起并标记；连接失败时状态点与树内显示失败原因；单击表/视图/存储过程显示选中态（W-20261118-06）。单击表填入 SELECT 查询、双击表打开表数据；单击视图/存储过程直接读取 DDL 打开「定义 · 名称」标签，不再生成 SELECT/EXEC；单击约束/触发器/索引等同右键「查看 SQL」（W-20261208-07）。表/视图/存储过程右键可复制 DDL，存储过程还可生成调用 SQL、编辑定义、删除；约束/触发器/索引文件夹可刷新、打开表结构详情；索引项可预填删除，触发器项可删除并在 MSSQL 上启用/禁用（W-20261118-09/10）。约束/触发器/索引文件夹右键「新建」会打开仅含创建模板的查询（不自动执行）；具体项右键「查看 SQL」由主进程按方言生成创建 SQL 后打开新查询标签（W-20261130-06）。连接节点下不再显示「新建表 / 新建视图 / 执行 SQL 脚本 / 刷新对象」快捷图标：新建表、刷新对象树走连接右键，新建视图走数据库/文件夹右键；连接右键的「执行 SQL 脚本…」与「复制连接名」已删除（W-20261208-17/19）。
 
 主要缺口：
 
@@ -771,7 +771,7 @@ npm run e2e:mssql    # 需 .env.local 与可连的 SQL Server
 6. 重命名列/修改列：在「编辑表结构…」页签内改列名/类型 → 预览 → 执行后查询新列。
 7. 新建视图：名称与 SELECT → 预览 → 执行；对象树出现视图，双击可查数据。
 8. 修改列（MySQL 系）：类型/非空/默认值自动回填，改类型 → 预览 `MODIFY COLUMN` → 执行；SQLite 生成多语句重建预览，执行后数据/索引保留、列类型更新；复合主键表也能重建，外键悬空时整体回滚。
-9. 数据库右键（SQLite 连接右键）→「导出数据库…」：结构页签导出表/视图/存储过程（可含触发器），数据页签支持全部表、勾选表与自定义 SQL；导出会话在关闭弹窗后回收。
+9. 数据库右键（非 SQLite 连接右键「导出数据库…」先选择库；SQLite 连接右键直接 `main`）→ 结构页签导出表/视图/存储过程（可含触发器），数据页签支持全部表、勾选表与自定义 SQL；导出会话在关闭弹窗后回收。
 10. 执行后对象树刷新。
 11. 多语句脚本：粘贴两条 `ALTER TABLE ...` 或 `CREATE INDEX` → 显示「识别到 N 条」→ 逐条结果与对象树刷新；字符串中的 `';'` 仍只识别为对应语句。
 12. 表结构弹窗能看到 CHECK 表达式；SQLite 表注释为空。
@@ -886,7 +886,7 @@ npm run e2e:mssql    # 需 .env.local 与可连的 SQL Server
 - 契约：`src/shared/ipc-contract.ts` 中 `DdlColumn`、`DdlIndex`、`TableDefinition`、`DdlStatementResult`；通道 `ddl:get`、`ddl:execute`、`schema:describe`、`schema:table`。
 - 生成逻辑：`src/shared/dialect/`（`ddl.ts`、`sqlite-rebuild.ts`、`checks.ts`、`dml.ts`、`identifiers.ts`），纯函数、可单测、渲染层可用。
 - 执行：只在主进程 `ConnectionManager` / 各 `DatabaseSession`；`query:execute` 保持单语句语义，编辑器多语句走 `query:execute-script`。
-- UI：`TableDesigner`、`TableStructureDialog`、`AlterColumnDialog`、`IndexDialog`、`SqlScriptDialog` 等。
+- UI：`TableDesigner`、`TableStructureDialog`、`AlterColumnDialog`、`IndexDialog` 等。
 - 取消：沿用 `requestId`；SQLite 重建期间取消会终止 Worker，需明确提示。
 
 #### 3.7.6 DDL 验收要点
@@ -1311,6 +1311,8 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 
 - [~] 保存连接与对象树合并为一棵：分组下直接列连接，连接节点打开/关闭对象树，当前连接对象内联显示
 - [~] 连接右键菜单已移除「打开对象树 / 收起对象树」；展开/收起仍由点击连接节点或双击切换（W-20261203-04；待真机验收）
+- [~] 连接节点下不再显示快捷图标（新建表 / 新建视图 / 执行 SQL 脚本 / 刷新对象），W-20261208-17 曾把执行 SQL 脚本移入连接右键；该菜单项与「复制连接名」已按用户要求删除（W-20261208-19；typecheck/build 通过，待人工验收）
+- [~] 侧栏顶部「新建连接」旁新增「导入 / 导出连接配置」图标菜单：导出连接配置（二级选择单个连接）、导出全部连接、导入连接…；连接右键不再显示这三项。修复点击图标后菜单被 `window` click 立即关闭（`stopPropagation`），二级菜单不能依赖已置空的 state（W-20261208-20/21，E2E 覆盖打开与二级菜单，待人工验收）
 - [~] 连接节点显示打开/关闭状态，右侧状态点区分已连接 / 连接中 / 连接失败 / 未连接
 - [~] 连接节点按数据库方言显示左侧色条与类型圆点：SQLite 蓝、MySQL 系橙、MSSQL 紫（W-20261204-08；待人工验收）
 - [~] 未连接时只显示“未连接/正在连接”，不显示表、视图、存储过程、Agent 等对象细节
@@ -1348,7 +1350,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 展开「表 / 视图 / 存储过程」文件夹也会强制重载该库对象，收起再展开即可看到外部新建的对象（W-20261207-04；真实 MSSQL + SQLite E2E 验证，MySQL 系待真机）
 - [~] 树上的 DDL / 表结构 / 复制 DDL 动作在活动标签未连接时先按需建连再切库，不再误报「会话未打开，请重新连接」；会话被主进程丢失时强制重连并重试一次（W-20261207-05；真实 MSSQL 双启动恢复验证，MySQL 系待真机）
 - [~] 表 / 视图 / 存储过程节点右键菜单新增「刷新对象」：清空并收起表子对象后强制重载该对象所在库，外部新建对象无需先折叠节点（W-20261207-07；真实 MSSQL + SQLite E2E 验证）
-- [~] 数据库右键「导出数据库…」：结构可勾选表/视图/存储过程（默认全选，可选所选表的触发器）；数据导出全部表、勾选表或自定义 SQL；「结构 + 数据」合并导出单个 `.sql`；MSSQL dbo 表名已补回 schema（W-20261208-12）；使用独立临时导出会话，关闭弹窗回收（W-20261208-10/11/14；SQLite E2E 覆盖对象选择、结构、INSERT 与合并脚本，MySQL/MSSQL UI 待真机）
+- [~] 数据库右键「导出数据库…」：结构可勾选表/视图/存储过程（默认全选，可选所选表的触发器）；数据导出全部表、勾选表或自定义 SQL；「结构 + 数据」合并导出单个 `.sql`；MSSQL dbo 表名已补回 schema（W-20261208-12）；使用独立临时导出会话，关闭弹窗回收（W-20261208-10/11/14）。连接右键同名入口对非 SQLite 先弹出数据库选择（SQLite 直接 `main`），选中后再 `USE`（W-20261208-18，待真机验收）；SQLite E2E 覆盖对象选择、结构、INSERT 与合并脚本，MySQL/MSSQL UI 待真机
 - [ ] 右键 DDL 弹窗打开后若切换库，执行目标库的锁定/提示
 
 #### 5.1.3 作业详情页签
@@ -1485,6 +1487,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 列顺序调整：设计页签 ↑/↓ 完成；表注释在创建/编辑页签可见
 - [~] DDL 预览：设计页签提供完整可编辑 SQL、告警与方言事务提示
 - [~] 数据库右键「导出数据库…」：结构脚本可勾选表/视图/存储过程并可选触发器、数据导出（全部表/勾选表/自定义 SQL）以及「结构 + 数据」合并导出集中在一个弹窗；使用临时导出会话（W-20261208-10/11/14；SQLite E2E 覆盖对象选择，待人工验收）
+- [~] 连接右键「导出数据库…」支持非 SQLite 连接：先在弹窗中选择目标库（列出会话可见库，单库时直接进入），选中后 `USE` 再走同一导出流程；SQLite 仍直接导出 `main`（W-20261208-18，待真机验收）
 - [~] 数据库导出弹窗改为「左侧模式导航 + 右侧配置 + 固定底部操作栏」：结构/数据/结构+数据切换、对象与表分组列表、来源/格式卡片、底部摘要与主按钮、独立状态栏（W-20261208-15；Playwright 截图检查结构/数据/合并三态，待人工验收）
 - [ ] 删除/重命名等危险操作的对象名确认一致性
 - [ ] 弹窗尺寸、滚动、焦点陷阱、Esc 行为统一
@@ -1985,6 +1988,16 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261208-15 数据库导出弹窗 UI 重设计**：诉求是重新设计数据库导出功能的 UI。变更：`DatabaseExportDialog` 从「顶部三个页签 + 每个页签各自的主按钮」改为「左侧模式导航 + 右侧配置 + 固定底部操作栏」：左侧三个模式（结构 / 数据 / 结构 + 数据）带图标、说明和数量徽标；右侧按区块组织，对象/表选择使用分组列表、搜索框、全选/清空，数据来源与输出格式改为卡片；「结构 + 数据」的结构对象默认折叠，通过「调整对象」展开；底部固定导出摘要、关闭、取消和主按钮，主按钮文案按模式变为「导出结构 / 导出数据 / 导出结构与数据」；错误与成功路径移到独立状态栏，切换模式时清除上一次结果；窄窗口下导航转为横向、选项卡片改为两列。`styles.css` 重写数据库导出样式（模式导航、卡片、列表、开关、状态栏、响应式）。E2E 选择器同步为 `role=tab` 与底部主按钮；未改导出逻辑与 IPC。涉及 `src/renderer/src/components/DatabaseExportDialog.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`prd/DATABASE_EXPORT.md`、`prd/PROJECT_MASTER.md`（§5.7/§6）。验证：`npm run typecheck`、`npm run test:export`、`npm run test:database-export`、`npm run build`、`npm run e2e:sqlite` 通过；用 Playwright 驱动真实 Electron 截图检查结构 / 数据 / 结构+数据三种布局（临时截图未入库）；未人工点击验收，窄窗口/浅色主题未截图核对。遗留/风险：UI 改动未改功能，但选择器变化可能影响后续 E2E；状态栏在窄高度下占用空间；媒体查询只在 860px 断点切换，未做更细的响应式设计。
 
 - **W-20261208-16 结果网格双击列头右边界自适应列宽**：诉求是结果栏与 Excel 一致——双击列头右边框自动按内容调整列宽，单元格内容不再被省略。变更：`ResultGrid` 监听 RevoGrid 在 resize 手柄（`.resizable-r`）上派发的 `headerdblclick`；新增 `fitColumnWidth`，用 canvas 按已渲染数据单元格的实际字体测量列头（按 `text-transform: uppercase` 处理深色主题列头；内边距取 `.header-content`——浅色/material 主题的 `0 15px` 内边距在内容元素上；并按悬停时筛选按钮展开的 24px 让位预留空间——未悬停时 `.header-controls` 只有 15px，直接照搬会让列名在悬停时被省略）与当前数据全部值（制表符/换行按空格处理）的文本宽度，取最大值加内边距，限制在 60～1800px（1800px 参考 Excel 255 字符列宽上限），写回 `layout.widths`；查询结果与表数据页都生效，表数据页仍按 `layoutKey` 持久化。列头点击处理忽略 `.resizable` 手柄，避免双击自适应触发排序/选列。未启用 RevoGrid 内置 `autoSizeColumn`（按字符数估算，且 `setCustomSizes` 不触发 `aftercolumnresize`，无法写回本地布局）。E2E 在 SQLite 查询结果上双击 `note` 列右边界，断言列宽收紧且单元格 `scrollWidth <= clientWidth`（无省略）；另执行 `SELECT 1 AS a_very_long_column_name_for_autofit`（短数据 + 长列名），断言自适应后 `.header-content` 的 `scrollWidth <= clientWidth`（列名完整显示）。涉及 `src/renderer/src/features/grid/ResultGrid.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`README.md`、`prd/PROJECT_MASTER.md`（§5.6/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过（新增自适应断言）。遗留/风险：自适应会扫描当前结果集全部行，超大结果集双击可能有短暂停顿；超过 1800px 的超长文本仍会省略（可用单元格查看器）；表数据页只按当前页数据计算；未人工在真实 Electron/浅色主题点验。
+
+- **W-20261208-17 移除连接节点下的快捷操作图标**：诉求是去掉左侧展开连接后那一行「新建表 / 新建视图 / 执行 SQL 脚本 / 刷新对象」图标。变更：`Sidebar` 删除 `.connection-object-actions` 整行图标按钮；这些动作原本在右键菜单中已有等价入口（新建表、新建视图、刷新对象树），唯一只在该行可达的「执行 SQL 脚本」移入连接右键菜单（`执行 SQL 脚本…`，MSSQL / 只读时禁用，选中后先 `onEnsureConnectionTab` 再打开原有 `SqlScriptDialog`，行为与图标一致）；`styles.css` 删除仅服务该行的 `.connection-object-actions` 规则。E2E 的「新建表」入口从图标改为连接右键 `新建表…`。涉及 `src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§3.4.1/§5.1.1/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过（E2E 最终会话数 17 与基线的既有断言一致）；未在真实 Electron 中人工点验菜单层级与只读禁用态，MySQL/MariaDB/MSSQL 的脚本入口未真机回归。遗留/风险：`sessionReadOnly` 仍沿用活动标签会话的只读状态，非活动连接右键时可能与目标连接实际状态不一致（原图标行同样如此）；新建视图在连接级不再直接可达，需要展开数据库/「视图」文件夹右键；脚本弹窗仍不记忆上次 SQL。
+
+- **W-20261208-18 连接级数据库导出先选择数据库**：诉求是连接/实例右键也能导出数据库，与数据库右键的差别是需先选择目标库（SQLite 除外）。变更：`Sidebar` 连接右键「导出数据库…」改为所有方言可见，调用 `onExportDatabase(connectionId)` 不再只传 SQLite 的 `main`；`App` 的 `openDatabaseExport(connectionId, database?)` 在不带库时先建临时导出会话并 `schema:databases` 列出可见库，单库直接选中，多库进入 `DatabaseExportState.status='selecting'`，由 `selectExportDatabase` → `activateExportDatabase` 执行 `USE` 后进入 `ready`；SQLite 与数据库右键仍直接带入目标库；库列表读取失败/无库/`USE` 失败关闭会话并显示错误。`DatabaseExportDialog` 新增 `selecting` 状态与数据库选择列表、`databases`/`onSelectDatabase` 属性，标题芯片在未选库时显示「选择数据库」，状态栏提示选择；`styles.css` 增加库列表与「当前库」徽标样式。涉及 `src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/App.tsx`、`src/renderer/src/components/DatabaseExportDialog.tsx`、`src/renderer/src/styles.css`、`prd/PROJECT_MASTER.md`、`prd/DATABASE_EXPORT.md`、`AGENTS.md`。验证：`npm run typecheck`、`npm run build`、`npm run test:database-export`、`npm run e2e:sqlite` 通过（E2E 首次在「转到定义」步骤超时，重跑通过，属无关波动）；未在真实 Electron 中手动点击连接级选择流程，MySQL/MSSQL 实例待真机验收。风险：连接级入口会先打开临时会话读取库列表，若连接不可用会在弹窗内报错。
+
+- **W-20261208-19 删除连接右键「复制连接名」「执行 SQL 脚本…」**：诉求是清理连接右键菜单中的这两项。变更：`Sidebar` 删除连接菜单的 `复制连接名` 与 `执行 SQL 脚本…`（含 MSSQL/只读禁用逻辑），移除因此不再使用的 `onRunScript`、`sessionReadOnly` 属性；`App` 删除 `SqlScriptDialog` 的 import、`scriptOpen` 状态、弹窗渲染与 `onRunScript`/`sessionReadOnly` 传参；`SqlScriptDialog.tsx` 已无引用，随入口一并删除。涉及 `src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/App.tsx`、`src/renderer/src/components/SqlScriptDialog.tsx`（删除）、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§3.4.1/§3.7.5/§5.1.1/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过。遗留/风险：执行 SQL 脚本功能目前没有其他 UI 入口，如后续需要应重新放到工具栏或其他菜单；`复制连接名` 仅移除入口，复制连接配置/全部连接的导入导出不受影响。
+
+- **W-20261208-20 连接配置导入/导出移到侧栏顶部**：诉求是把连接右键里的导入导出配置放到新建连接图标旁。变更：`Sidebar` 在侧栏标题「连接」右侧新增「导入 / 导出连接配置」图标按钮（`transfer` 图标）与下拉菜单，包含「导出全部连接」「导入连接…」；连接右键移除这两项，仅保留针对单个连接的「导出连接配置」；新增 `sidebar-heading-actions` 容器样式，`Icon` 新增 `transfer` 图标。涉及 `src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/components/Icon.tsx`、`src/renderer/src/styles.css`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§5.1.1/§6）。验证：`npm run typecheck`、`npm run build`、`npm run e2e:sqlite` 通过。遗留/风险：单个连接的「导出连接配置」仍依赖连接右键（需要目标连接上下文）；顶部菜单位置在窗口缩放时由 `ContextMenu` 自行钳制，未人工点验浅色/深色主题。
+
+- **W-20261208-21 修复连接配置菜单点击无反应并移入单个连接导出**：诉求是顶部「导入 / 导出连接配置」点了没反应，且单个连接的「导出连接配置」也要放上去。变更：顶部按钮 click 增加 `stopPropagation`，避免同一次点击冒泡到 `ContextMenu` 挂载的 `window` click 监听后立即关闭；`configMenu` 增加 `view: 'root' | 'connections'`，根菜单为「导出连接配置… / 导出全部连接 / 导入连接…」，单连接导出进入二级菜单按连接名（带分组前缀）选择；因 `ContextMenu` 先 `onClose` 再 `onSelect`，二级菜单用绝对坐标重新 set state，不能依赖已置空的 state；连接右键删除最后的「导出连接配置」。`e2e:sqlite` 新增顶部菜单打开、单连接二级菜单可见与 Escape 关闭断言。涉及 `src/renderer/src/components/Sidebar.tsx`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/PROJECT_MASTER.md`（§5.1.1/§6）。验证：`npm run typecheck`、`npm run e2e:sqlite` 通过（构建包含在 E2E 中）。遗留/风险：二级菜单在连接很多时只是纵向列表，未做搜索/分组折叠；连接重名时仍可能出现同名项（标签带分组前缀缓解）。
 
 ## 7. 附录：旧文档合并映射
 

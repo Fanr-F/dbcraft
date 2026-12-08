@@ -83,7 +83,6 @@ import { HistoryDialog } from './components/HistoryDialog';
 import { Icon } from './components/Icon';
 import { ObjectSearchTab } from './components/ObjectSearchTab';
 import { SettingsDialog } from './components/SettingsDialog';
-import { SqlScriptDialog } from './components/SqlScriptDialog';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/StatusBar';
 import { Toolbar } from './components/Toolbar';
@@ -386,9 +385,12 @@ interface DatabaseExportState {
   connectionId: string;
   connectionName: string;
   dialect: DatabaseType;
+  /** 连接级入口先选择库；选择步骤未完成时为空字符串。 */
   database: string;
+  /** 连接级入口读取到的可见数据库；SQLite 与直接指定库的入口为空。 */
+  databases: DatabaseInfo[];
   sessionId: string;
-  status: 'opening' | 'ready' | 'error';
+  status: 'opening' | 'selecting' | 'ready' | 'error';
   message?: string;
 }
 
@@ -656,7 +658,6 @@ export default function App() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [scriptOpen, setScriptOpen] = useState(false);
   const [agentRefreshKey, setAgentRefreshKey] = useState(0);
   /** 对象树里的 Agent 作业缓存，按保存连接 id 区分（走该连接的 browse 会话）。 */
   const [agentJobsByConnection, setAgentJobsByConnection] = useState<
@@ -5054,12 +5055,42 @@ export default function App() {
     void window.dbcraft?.session.close(current.sessionId);
   };
 
+  /** 导出会话建立后切到目标库；SQLite 没有 USE。 */
+  const activateExportDatabase = async (
+    current: DatabaseExportState,
+    database: string,
+  ) => {
+    const api = window.dbcraft;
+    if (!api) return;
+    if (current.dialect !== 'sqlite') {
+      const used = await api.schema.useDatabase(current.sessionId, database);
+      if (canceledDatabaseExports.current.has(current.sessionId)) {
+        await api.session.close(current.sessionId);
+        return;
+      }
+      if (!used.ok) {
+        await api.session.close(current.sessionId);
+        commitDatabaseExport({
+          ...current,
+          database,
+          status: 'error',
+          message: used.message,
+        });
+        return;
+      }
+    }
+    commitDatabaseExport({ ...current, database, status: 'ready' });
+  };
+
   /**
    * 数据库导出使用独立临时会话（`export-<connectionId>-<n>`），不占用标签，
    * 也不复用 browse 会话：自定义 SQL 需要目标库上下文，直接对 browse 会话
    * 执行 USE 会改变对象树当前库。
+   *
+   * 连接/实例级入口不传 `database`（SQLite 除外）：先读取可见库，弹窗里
+   * 让用户选择后再 USE。数据库节点右键以及 SQLite 仍直接带入目标库。
    */
-  const openDatabaseExport = async (connectionId: string, database: string) => {
+  const openDatabaseExport = async (connectionId: string, database?: string) => {
     const api = window.dbcraft;
     if (!api) {
       showNotice('error', '未检测到 Electron IPC 桥接。');
@@ -5080,11 +5111,12 @@ export default function App() {
 
     databaseExportCounter.current += 1;
     const sessionId = `export-${connectionId}-${databaseExportCounter.current}`;
-    const base = {
+    const base: Omit<DatabaseExportState, 'status'> = {
       connectionId,
       connectionName: connection.input.name,
       dialect: connection.input.type,
-      database,
+      database: database ?? (connection.input.type === 'sqlite' ? 'main' : ''),
+      databases: [],
       sessionId,
     };
     commitDatabaseExport({ ...base, status: 'opening' });
@@ -5104,24 +5136,48 @@ export default function App() {
         return;
       }
 
-      if (connection.input.type !== 'sqlite' && database) {
-        const used = await api.schema.useDatabase(sessionId, database);
-        if (canceledDatabaseExports.current.has(sessionId)) {
-          await api.session.close(sessionId);
-          return;
-        }
-        if (!used.ok) {
-          await api.session.close(sessionId);
-          commitDatabaseExport({
-            ...base,
-            status: 'error',
-            message: used.message,
-          });
-          return;
-        }
+      if (base.database) {
+        await activateExportDatabase({ ...base, status: 'opening' }, base.database);
+        return;
       }
 
-      commitDatabaseExport({ ...base, status: 'ready' });
+      const listed = await api.schema.databases(sessionId);
+      if (canceledDatabaseExports.current.has(sessionId)) {
+        await api.session.close(sessionId);
+        return;
+      }
+      if (!listed.ok) {
+        await api.session.close(sessionId);
+        commitDatabaseExport({
+          ...base,
+          status: 'error',
+          message: listed.message,
+        });
+        return;
+      }
+      if (listed.databases.length === 0) {
+        await api.session.close(sessionId);
+        commitDatabaseExport({
+          ...base,
+          status: 'error',
+          message: '当前连接没有可导出的数据库。',
+        });
+        return;
+      }
+      if (listed.databases.length === 1) {
+        const only = listed.databases[0].name;
+        await activateExportDatabase(
+          { ...base, database: only, databases: listed.databases, status: 'opening' },
+          only,
+        );
+        return;
+      }
+
+      commitDatabaseExport({
+        ...base,
+        databases: listed.databases,
+        status: 'selecting',
+      });
     } catch (cause) {
       if (canceledDatabaseExports.current.has(sessionId)) return;
       commitDatabaseExport({
@@ -5130,6 +5186,15 @@ export default function App() {
         message: cause instanceof Error ? cause.message : String(cause),
       });
     }
+  };
+
+  /** 连接级导出选中目标库后继续；`opening` 状态用于挡住重复点击。 */
+  const selectExportDatabase = (database: string) => {
+    const current = databaseExportRef.current;
+    if (!current || current.status !== 'selecting') return;
+    const next: DatabaseExportState = { ...current, database, status: 'opening' };
+    commitDatabaseExport(next);
+    void activateExportDatabase(next, database);
   };
 
   useEffect(
@@ -5860,7 +5925,6 @@ export default function App() {
           systemObjectsSupported={
             activeConnection?.input.type === 'sqlite' || activeConnection?.input.type === 'mssql'
           }
-          sessionReadOnly={activeRuntime?.readonly === true}
           browseConnectionId={browseConnectionId}
           browseViews={browseViews}
           onOpenBrowseConnection={(id) => void openBrowseConnection(id)}
@@ -5980,7 +6044,6 @@ export default function App() {
           onViewTableExtraSql={(connectionId, database, table, kind, name) =>
             void viewTableExtraSql(connectionId, database, table, kind, name)
           }
-          onRunScript={() => setScriptOpen(true)}
           onExportDatabase={(connectionId, database) =>
             void openDatabaseExport(connectionId, database)
           }
@@ -6183,14 +6246,6 @@ export default function App() {
         appInfo={appInfo}
       />
 
-      {scriptOpen && activeConnection && (
-        <SqlScriptDialog
-          dialect={activeConnection.input.type}
-          onClose={() => setScriptOpen(false)}
-          onExecute={executeDdlScript}
-        />
-      )}
-
       {settingsOpen && (
         <SettingsDialog
           settings={settings}
@@ -6289,11 +6344,13 @@ export default function App() {
           connectionId={databaseExport.connectionId}
           connectionName={databaseExport.connectionName}
           database={databaseExport.database}
+          databases={databaseExport.databases}
           dialect={databaseExport.dialect}
           sessionId={databaseExport.sessionId}
           status={databaseExport.status}
           statusMessage={databaseExport.message}
           onNotice={showNotice}
+          onSelectDatabase={selectExportDatabase}
           onClose={closeDatabaseExport}
         />
       )}

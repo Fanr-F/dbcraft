@@ -46,7 +46,6 @@ interface SidebarProps {
   schemaLoading: boolean;
   showSystemObjects: boolean;
   systemObjectsSupported: boolean;
-  sessionReadOnly: boolean;
   /** 独立 browse session：每个连接的对象树数据（可同时展开多个）。 */
   browseConnectionId: string | null;
   browseViews: Record<string, BrowseConnectionView>;
@@ -135,9 +134,11 @@ interface SidebarProps {
     kind: TableExtraKind,
     name: string,
   ) => void;
-  onRunScript: () => void;
-  /** 数据库结构/数据导出；SQLite 从连接菜单带入 main。 */
-  onExportDatabase: (connectionId: string, database: string) => void;
+  /**
+   * 数据库结构/数据导出。SQLite 直接导出 `main`；其他方言从连接菜单进入时
+   * 不传 database，由导出流程先让用户选择目标库。
+   */
+  onExportDatabase: (connectionId: string, database?: string) => void;
   onExportConnection: (connectionId: string) => void;
   onExportAllConnections: () => void;
   onImportConnections: () => void;
@@ -188,7 +189,6 @@ export function Sidebar({
   databases,
   objectsByDatabase,
   tableExtrasLoadingKey,
-  sessionReadOnly,
   browseConnectionId,
   browseViews,
   onOpenBrowseConnection,
@@ -233,7 +233,6 @@ export function Sidebar({
   onNewView,
   onNewTableExtra,
   onViewTableExtraSql,
-  onRunScript,
   onExportDatabase,
   onExportConnection,
   onExportAllConnections,
@@ -321,6 +320,13 @@ export function Sidebar({
     x: number;
     y: number;
     connection: SavedConnection;
+  } | null>(null);
+  /** 侧栏顶部「导入 / 导出连接配置」菜单（全局操作，不再放在连接右键里）。 */
+  const [configMenu, setConfigMenu] = useState<{
+    x: number;
+    y: number;
+    /** root：导入/导出全部；connections：选择单个连接导出。 */
+    view: 'root' | 'connections';
   } | null>(null);
   const [groupMenu, setGroupMenu] = useState<{
     x: number;
@@ -718,59 +724,6 @@ export function Sidebar({
 
         {expanded && view && view.status === 'ready' && (
           <div className="connection-objects">
-            <div className="connection-object-actions">
-              <button
-                type="button"
-                className="icon-btn"
-                title={sessionReadOnly ? '当前为只读会话，无法建表' : '新建表'}
-                onClick={() => onNewTable(undefined, undefined, connection.id)}
-                disabled={sessionReadOnly}
-              >
-                <Icon name="plus" size={14} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title={sessionReadOnly ? '当前为只读会话，无法建视图' : '新建视图'}
-                onClick={() => onNewView(undefined, connection.id)}
-                disabled={sessionReadOnly}
-              >
-                <Icon name="view" size={14} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title="执行 SQL 脚本（多语句）"
-                onClick={() => {
-                  if (browseCanManage) {
-                    onRunScript();
-                  } else {
-                    void Promise.resolve(onEnsureConnectionTab(connection.id)).then((ok) => {
-                      if (ok) onRunScript();
-                    });
-                  }
-                }}
-                disabled={
-                  connection.input.type === 'mssql' ||
-                  sessionReadOnly
-                }
-              >
-                <Icon name="script" size={14} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title="刷新对象"
-                onClick={() => {
-                  collapseExtrasFor(connection.id);
-                  onRefreshBrowse(connection.id);
-                }}
-                disabled={view.schemaLoading}
-              >
-                <Icon name="refresh" size={14} />
-              </button>
-            </div>
-
             <label
               className={`tree-row tree-toggle ${browseSystemSupported ? '' : 'is-disabled'}`}
               title={
@@ -1196,9 +1149,26 @@ export function Sidebar({
     <aside className="sidebar">
       <div className="sidebar-heading">
         <span>连接</span>
-        <button type="button" className="icon-btn" title="新建连接" onClick={onNewConnection}>
-          <Icon name="plus" size={15} />
-        </button>
+        <div className="sidebar-heading-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            title="导入 / 导出连接配置"
+            aria-label="导入 / 导出连接配置"
+            onClick={(event) => {
+              // 阻止这次点击继续冒泡到 window：菜单挂载后会监听 window click，
+              // 不拦住会在同一轮事件里被立即关闭，看起来像「点了没反应」。
+              event.stopPropagation();
+              const rect = event.currentTarget.getBoundingClientRect();
+              setConfigMenu({ x: rect.left, y: rect.bottom + 4, view: 'root' });
+            }}
+          >
+            <Icon name="transfer" size={15} />
+          </button>
+          <button type="button" className="icon-btn" title="新建连接" onClick={onNewConnection}>
+            <Icon name="plus" size={15} />
+          </button>
+        </div>
       </div>
 
       {connections.length === 0 ? (
@@ -1288,6 +1258,46 @@ export function Sidebar({
         <span className="muted">M1 · SQLite / MySQL 系 / MSSQL</span>
       </div>
 
+      {configMenu && (
+        <ContextMenu
+          x={configMenu.x}
+          y={configMenu.y}
+          onClose={() => setConfigMenu(null)}
+          items={
+            configMenu.view === 'root'
+              ? [
+                  {
+                    label: '导出连接配置…',
+                    disabled: connections.length === 0,
+                    // ContextMenu 会先 onClose 再 onSelect，这里用绝对坐标重新打开
+                    // 二级菜单，不能依赖当时的 state（已被置空）。
+                    onSelect: () =>
+                      setConfigMenu({
+                        x: configMenu.x,
+                        y: configMenu.y,
+                        view: 'connections',
+                      }),
+                  },
+                  {
+                    label: '导出全部连接',
+                    disabled: connections.length === 0,
+                    onSelect: onExportAllConnections,
+                  },
+                  {
+                    label: '导入连接…',
+                    onSelect: onImportConnections,
+                  },
+                ]
+              : connections.map((connection) => ({
+                  label: connection.input.group.trim()
+                    ? `${connection.input.group} / ${connection.input.name}`
+                    : connection.input.name,
+                  onSelect: () => onExportConnection(connection.id),
+                }))
+          }
+        />
+      )}
+
       {menu && (
         <ContextMenu
           x={menu.x}
@@ -1323,28 +1333,8 @@ export function Sidebar({
               onSelect: () => onNewTable(undefined, undefined, menu.connection.id),
             },
             {
-              label: '复制连接名',
-              onSelect: () => copyText(menu.connection.input.name),
-            },
-            ...(menu.connection.input.type === 'sqlite'
-              ? [
-                  {
-                    label: '导出数据库…',
-                    onSelect: () => onExportDatabase(menu.connection.id, 'main'),
-                  },
-                ]
-              : []),
-            {
-              label: '导出连接配置',
-              onSelect: () => onExportConnection(menu.connection.id),
-            },
-            {
-              label: '导出全部连接',
-              onSelect: onExportAllConnections,
-            },
-            {
-              label: '导入连接…',
-              onSelect: onImportConnections,
+              label: '导出数据库…',
+              onSelect: () => onExportDatabase(menu.connection.id),
             },
             {
               label: '断开连接',

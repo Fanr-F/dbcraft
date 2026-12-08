@@ -1246,6 +1246,22 @@ try {
     console.warn('[e2e:sqlite] skip DDL clipboard content assertion');
   }
 
+  // 侧栏顶部「导入 / 导出连接配置」：点击应稳定打开，随后可进入单连接导出二级菜单。
+  await page.getByRole('button', { name: '导入 / 导出连接配置', exact: true }).click();
+  const exportAllItem = page.getByRole('menuitem', { name: '导出全部连接', exact: true });
+  await exportAllItem.waitFor({ state: 'visible', timeout: 5000 });
+  assert(await exportAllItem.isEnabled(), 'export all connections should be enabled');
+  await page.getByRole('menuitem', { name: '导出连接配置…', exact: true }).click();
+  await page
+    .getByRole('menuitem', { name: 'E2E 演示库', exact: true })
+    .waitFor({ state: 'visible', timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(
+    () => !document.querySelector('.context-menu'),
+    null,
+    { timeout: 3000 },
+  );
+
   // 连接右键 → 导出数据库（SQLite 单库入口在连接菜单）：结构脚本包含表/视图/触发器。
   const structureExportPath = join(workDirectory, 'structure-export.sql');
   await stubSaveDialog(structureExportPath);
@@ -1388,7 +1404,8 @@ try {
   );
 
   // MOD-04 Phase 3：新建表页签 → DDL 预览 → 执行 → 对象树刷新。
-  await page.locator('.connection-object-actions .icon-btn[title="新建表"]').click();
+  await page.locator('.connection-item').first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '新建表…', exact: true }).click();
   await page.waitForSelector('.table-design-tab', { timeout: 10000 });
   await page.getByPlaceholder('例如：orders').fill('e2e_created');
   await page.getByRole('button', { name: '保存并生成 DDL' }).click();
