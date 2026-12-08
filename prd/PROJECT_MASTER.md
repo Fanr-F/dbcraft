@@ -1389,6 +1389,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [?] 服务器级 Agent 明确不做，保持当前连接级 Agent 结构
 - [?] 服务器删除/重命名/健康状态明确不做，当前结构已够用
 - [~] 应用 Logo / 图标：蓝色渐变圆角 + 数据库圆柱；工具栏品牌位、开发窗口图标与打包 icon 统一（W-20261130-07；真实 Electron 工具栏截图、`smoke`、`npm run pack` 与 exe 关联图标检查通过，NSIS 安装包图标待 `npm run dist` 验证）
+- [~] 工具栏品牌区只显示 DBCraft，移除「M1 · MySQL 系」副标题（W-20261208-09；typecheck/build 通过，待人工查看）
 - [~] 独立 browse session（W-20261109-15/16/17；双击连接只开树；browse-only 对象操作会先创建 tab；搜索覆盖 browse 对象；待人工验收）
 - [~] 删除连接后的 tab 快照持久化（W-20261109-17；只持久化展示快照，不恢复 session）
 - [ ] 标签过多时的滚动/收缩策略；中键关闭；关闭按钮命中区域
@@ -1962,6 +1963,8 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261208-07 对象树点击视图/存储过程/表子对象改为查看定义**：诉求是左侧树点开视图、存储过程时看到的是 `SELECT`/`EXEC` 调用 SQL，希望直接看到定义；约束、触发器也一样，表除外。变更：`ObjectTree` 新增 `onOpenDefinition` / `onOpenDetail` 两个回调；视图与存储过程行单击改为读取 DDL，视图不再保留双击打开数据的处理器（数据仍可从右键「打开视图数据」进入），表行保持单击填入 `SELECT`、双击打开表数据；约束/触发器/索引详情行增加单击，与右键「查看 SQL」走同一动作，并在样式里改为 `cursor: pointer` + hover 高亮。`Sidebar` 把 `onOpenDefinition` 接到新的 `onOpenDefinitionInBrowse`（按当前展开连接的 browse 会话），把 `onOpenDetail` 接到已有的 `onViewTableExtraSql`。`App` 用 `openObjectDefinitionFromBrowse` 替换只生成 `EXEC`/`CALL` 的 `openProcedureFromBrowse`：先确认 browse 会话可用，用 `qualifiedDefinitionName` 补 MSSQL dbo schema，再调 `ddl:get` 并打开「定义 · 名称」新标签；读取失败时原样提示，不改对象树当前库、不写历史。涉及 `src/renderer/src/components/ObjectTree.tsx`、`src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/App.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/FEATURE_MATRIX.md`、`prd/PROJECT_MASTER.md`（§3.4.1/§5.2/§5.9/§6）。验证：`npm run typecheck`、`npm run build`、`node scripts/e2e-sqlite.mjs` 通过；E2E 新增「单击视图行打开 `定义 · active_users`」「单击触发器详情行打开 `触发器 · trg_demo_users_after_insert`」两条断言，SQLite 最终会话数仍为 16。遗留/风险：视图双击不再打开数据，需要走右键「打开视图数据」；MSSQL/MySQL 的视图/存储过程单击与跨库对象未在真实实例 UI 人工验收；约束/触发器/索引详情行仍只支持鼠标点击，未加入树内键盘导航；表行单击仍会重复填入 SQL（既有行为）。
 
 - **W-20261208-08 README 补充转到定义与对象树点击定义**：诉求是新增功能要写进 README。变更：`README.md` 的「SQL 编辑器」增加「转到定义」说明（F12/右键、支持引号与 `db.schema.name` / `db..name` 限定名），快捷键列表加入 F12；「对象树」增加单击视图/存储过程打开定义、单击约束/触发器/索引等同「查看 SQL」、表保持单击查询/双击数据的行为说明。涉及 `README.md`、`prd/PROJECT_MASTER.md`（§6）。验证：文档改动，无需运行测试；内容与 W-20261208-03/04/05/06/07 的实现和 `FEATURE_MATRIX.md` 一致。
+
+- **W-20261208-09 移除工具栏「M1 · MySQL 系」副标题**：诉求是主界面上的「M1 · MySQL 系」字样去掉。变更：`Toolbar` 品牌区只保留 `DBCraft`，删除副标题 span；同时删除仅用于该副标题的 `.brand-text span` 样式。涉及 `src/renderer/src/components/Toolbar.tsx`、`src/renderer/src/styles.css`、`prd/PROJECT_MASTER.md`（§5.3/§6）。验证：`npm run typecheck`、`npm run build` 通过；未跑 E2E（没有测试断言该文案）。遗留/风险：状态栏右侧仍有独立的「M1」里程碑徽标；如果也需要去掉，需另议。
 
 ## 7. 附录：旧文档合并映射
 

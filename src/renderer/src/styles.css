@@ -289,11 +289,6 @@ button:disabled {
   letter-spacing: 0.02em;
 }
 
-.brand-text span {
-  color: var(--faint);
-  font-size: 10px;
-}
-
 .connection-switcher {
   display: flex;
   align-items: center;

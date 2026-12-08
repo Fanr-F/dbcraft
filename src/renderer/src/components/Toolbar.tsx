@@ -24,7 +24,6 @@ export function Toolbar({
         <img className="brand-mark" src={logo} alt="DBCraft" draggable={false} />
         <span className="brand-text">
           <strong>DBCraft</strong>
-          <span>M1 · MySQL 系</span>
         </span>
       </div>
 
