@@ -171,6 +171,8 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - 多数据库对象树：MSSQL / MySQL 系由 `DatabaseSession.databases()` 列出可见库、`useDatabase()` 切库、
   `schema({ database })` 跨库取表/视图/存储过程、`tableExtras(database, table)` 取约束/触发器/索引；
   `SchemaObject.type` 含 `procedure`。UI 入口是 `components/ObjectTree.tsx`，数据库/表子对象按需加载；
+  单击表仍填入 SELECT 查询、双击表打开表数据；单击视图/存储过程直接读取 DDL 打开「定义 · 名称」，
+  单击约束/触发器/索引等同右键「查看 SQL」；不要把这些点击改回生成 SELECT/EXEC（W-20261208-07）。
   展开状态由 `Sidebar` 受控并按连接存 `localStorage`（表子对象展开键不跨重启），不要在 `ObjectTree` 内改回组件局部状态；
   表数据页把所属库写入 `QueryTab.table.database`，查询/元数据/DML 前用 `ensureDatabase` 切回该库。
   对象树刷新（顶部「刷新对象」、DDL 成功后的自动刷新、重新展开连接/库节点）必须重载会话**已加载的所有库**，

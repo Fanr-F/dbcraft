@@ -939,7 +939,12 @@ button:disabled {
   gap: 6px;
   color: var(--muted);
   font-size: 11px;
-  cursor: default;
+  cursor: pointer;
+}
+
+.tree-detail-row:hover {
+  background: var(--panel-soft);
+  color: var(--text);
 }
 
 .tree-detail-row span:first-child {

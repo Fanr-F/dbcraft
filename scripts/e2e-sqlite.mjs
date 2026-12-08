@@ -780,6 +780,26 @@ try {
     { timeout: 5000 },
   );
 
+  // 左侧树单击视图：直接打开定义（表仍保持单击查询 / 双击数据）。
+  await page.locator('.tree-item', { hasText: 'active_users' }).click();
+  await page.waitForFunction(
+    () => {
+      const activeTab = document.querySelector('.tab.is-active');
+      return Boolean(
+        activeTab?.textContent?.includes('定义 · active_users') &&
+          document.querySelector('.cm-content')?.innerText?.includes('CREATE VIEW active_users'),
+      );
+    },
+    null,
+    { timeout: 15000 },
+  );
+  await page.locator('.tab.is-active .tab-close').click();
+  await page.waitForFunction(
+    () => !(document.querySelector('.tab.is-active')?.textContent ?? '').includes('定义 · active_users'),
+    null,
+    { timeout: 5000 },
+  );
+
   // 选区格式化：只重排选中语句，未选中的语句保持原样。
   await page.locator('.cm-content').fill('select a from t;\nselect b from u;');
   await page.keyboard.press('Control+Home');
@@ -1654,6 +1674,30 @@ try {
     '触发器 · trg_demo_users_after_insert',
     'CREATE TRIGGER trg_demo_users_after_insert',
   );
+
+  // 单击具体项（触发器）与右键「查看 SQL」一致，直接打开定义 SQL。
+  const tabsBeforeDetailClick = await page.locator('.tab').count();
+  await page
+    .locator('.tree-detail-row', { hasText: 'trg_demo_users_after_insert' })
+    .click();
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll('.tab').length === expected,
+    tabsBeforeDetailClick + 1,
+    { timeout: 5000 },
+  );
+  await page.waitForFunction(
+    () => {
+      const active = document.querySelector('.tab.is-active')?.textContent ?? '';
+      const content = document.querySelector('.cm-content')?.innerText ?? '';
+      return (
+        active.includes('触发器 · trg_demo_users_after_insert') &&
+        content.includes('CREATE TRIGGER trg_demo_users_after_insert')
+      );
+    },
+    null,
+    { timeout: 5000 },
+  );
+  await page.locator('.tab.is-active .tab-close').click();
 
   // 外键约束的查看 SQL（内联 REFERENCES 在 SQLite 里显示为 FK_0）。
   await page

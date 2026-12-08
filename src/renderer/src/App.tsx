@@ -1829,11 +1829,52 @@ export default function App() {
     );
   };
 
-  const openProcedureFromBrowse = (connectionId: string, name: string, database?: string) => {
+  /**
+   * 对象树单击视图/存储过程：读取 DDL 并打开「定义 · 名称」标签。
+   * 与 F12 共用 qualifiedDefinitionName，避免 MSSQL dbo 短名跨库时把库名当 schema。
+   */
+  const openObjectDefinitionFromBrowse = async (
+    connectionId: string,
+    name: string,
+    kind: DdlObjectKind,
+    database?: string,
+    schema?: string,
+  ) => {
+    const api = window.dbcraft;
+    if (!api) {
+      showNotice('error', '未检测到 Electron IPC 桥接。');
+      return;
+    }
     const connection = connections.find((item) => item.id === connectionId);
-    if (!connection) return;
-    const sql = connection.input.type === 'mssql' ? `EXEC ${name};` : `CALL ${name}();`;
-    void openQueryForConnection(connectionId, sql, `过程 · ${name}`, database);
+    if (!connection) {
+      showNotice('error', '保存连接已删除，无法查看定义。');
+      return;
+    }
+    const sessionId = browseSessionId(connectionId);
+    if (sessions[sessionId]?.status !== 'ready') {
+      showNotice('error', '对象树连接尚未就绪，请重新展开连接后再试。');
+      return;
+    }
+    const objectName = qualifiedDefinitionName(connection.input.type, {
+      name,
+      schema,
+    });
+    const result = await api.ddl.get(
+      sessionId,
+      objectName,
+      kind,
+      database ? { database } : {},
+    );
+    if (!result.ok) {
+      showNotice('error', result.message);
+      return;
+    }
+    await openQueryForConnection(
+      connectionId,
+      result.ddl,
+      `定义 · ${name}`,
+      database,
+    );
   };
 
   /** 对象树表子对象文件夹的「新建」：只打开模板，不自动执行。 */
@@ -5805,8 +5846,14 @@ export default function App() {
           onOpenTableDataInBrowse={(connectionId, name, kind, database) =>
             void openTableDataFromBrowse(connectionId, name, kind, database)
           }
-          onOpenProcedureInBrowse={(connectionId, name, database) =>
-            openProcedureFromBrowse(connectionId, name, database)
+          onOpenDefinitionInBrowse={(connectionId, name, kind, database, schema) =>
+            void openObjectDefinitionFromBrowse(
+              connectionId,
+              name,
+              kind,
+              database,
+              schema,
+            )
           }
           onEnsureConnectionTab={(connectionId) => ensureConnectionTab(connectionId)}
           onOpenObjectSearch={(connectionId, query) =>

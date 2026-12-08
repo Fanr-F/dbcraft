@@ -363,7 +363,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 - 字符集配置；自签名/过期/主机名不匹配/证书链不完整四类中文提示。
 - 会话打开/关闭、对象树、失败原因与重连入口；TLS 回退明文警告条；未就绪时只显示“未连接/正在连接”提示。
 - 多数据库对象树（MSSQL / MySQL 系）：列出有权限的数据库、切换当前库、库下表/视图/存储过程、表下约束/触发器/索引（懒加载）；SQLite 单库树。
-- 对象树交互：数据库/文件夹/schema/表子对象右键菜单（新建查询、新建表/视图、设为当前库、刷新此库、复制名称）；键盘上下移动、左右展开/收起、Home/End、Enter；按连接保存展开状态并跨重启保留；系统库默认收起并标记；连接失败时状态点与树内显示失败原因；单击表/视图/存储过程显示选中态（W-20261118-06）。表/视图/存储过程右键可复制 DDL，存储过程还可生成调用 SQL、编辑定义、删除；约束/触发器/索引文件夹可刷新、打开表结构详情；索引项可预填删除，触发器项可删除并在 MSSQL 上启用/禁用（W-20261118-09/10）。约束/触发器/索引文件夹右键「新建」会打开仅含创建模板的查询（不自动执行）；具体项右键「查看 SQL」由主进程按方言生成创建 SQL 后打开新查询标签（W-20261130-06）。
+- 对象树交互：数据库/文件夹/schema/表子对象右键菜单（新建查询、新建表/视图、设为当前库、刷新此库、复制名称）；键盘上下移动、左右展开/收起、Home/End、Enter；按连接保存展开状态并跨重启保留；系统库默认收起并标记；连接失败时状态点与树内显示失败原因；单击表/视图/存储过程显示选中态（W-20261118-06）。单击表填入 SELECT 查询、双击表打开表数据；单击视图/存储过程直接读取 DDL 打开「定义 · 名称」标签，不再生成 SELECT/EXEC；单击约束/触发器/索引等同右键「查看 SQL」（W-20261208-07）。表/视图/存储过程右键可复制 DDL，存储过程还可生成调用 SQL、编辑定义、删除；约束/触发器/索引文件夹可刷新、打开表结构详情；索引项可预填删除，触发器项可删除并在 MSSQL 上启用/禁用（W-20261118-09/10）。约束/触发器/索引文件夹右键「新建」会打开仅含创建模板的查询（不自动执行）；具体项右键「查看 SQL」由主进程按方言生成创建 SQL 后打开新查询标签（W-20261130-06）。
 
 主要缺口：
 
@@ -1367,7 +1367,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 树节点键盘操作：上下移动、左右展开/收起、Home/End、Enter 打开（W-20261118-06；Playwright 真实 Electron 验证）
 - [~] 记住每个连接的树展开状态：展开状态按连接保存并写入 localStorage，收起连接/重启后保留（W-20261118-06；Playwright 验证收起再展开）
 - [~] 连接节点显示健康状态（已连接/连接中/失败），失败悬停显示原因（W-20261118-06；Playwright 验证错误连接的状态点 title 与树内文案）
-- [~] 对象树节点悬停/选中态：单击表/视图/存储过程后高亮当前节点（W-20261118-06）
+- [~] 对象树节点悬停/选中态：单击表/视图/存储过程后高亮当前节点（W-20261118-06）；单击表仍填入 SELECT、双击表查看数据；单击视图/存储过程打开定义，单击约束/触发器/索引等同「查看 SQL」（W-20261208-07；e2e:sqlite 覆盖视图与触发器点击，待人工验收）
 - [~] 连接节点右键新增「对象搜索…」，直接打开/聚焦该连接的对象搜索页签（W-20261208-02；typecheck/e2e:sqlite 通过，待人工验收）
 - [~] SQLite 文件拖入连接（App 全局 drag/drop，只接受 `.db/.sqlite/.sqlite3`；W-20261111-111）
 
@@ -1538,6 +1538,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 | 2026-12-08 | W-20261208-04 编辑器右键「转到定义」 | typecheck/build/e2e:sqlite 通过，待人工验收 | 右键菜单新增「转到定义」，按 `posAtCoords` 落点解析、落点不在对象名上时禁用；E2E 覆盖右键打开定义；与 F12 共用 `openDefinitionAtCursor` |
 | 2026-12-08 | W-20261208-05 修复 MSSQL 跨库 `db.schema.name` 定义跳转 | typecheck/test:sql-definition/build/e2e:sqlite + 真实 MSSQL 2016 通过，待人工验收 | dbo 对象 `schema()` 返回短名，跨库读取 DDL 必须补回 schema；真实实例验证 `tempdb.dbo` 临时过程返回 `CREATE PROCEDURE`，短名按预期失败；`db..obj` 空 schema 仍不支持 |
 | 2026-12-08 | W-20261208-06 支持 MSSQL `db..object` 定义跳转 | typecheck/test:sql-definition/build/e2e:sqlite 通过，待人工验收 | 链式标识符允许中间空段，`fanr..sp_aaa` 按 `fanr.dbo.sp_aaa` 解析；末尾空段（`a.`）不跳转；MySQL/SQLite 拒绝空段 |
+| 2026-12-08 | W-20261208-07 对象树点击查看定义 | typecheck/build/e2e:sqlite 通过，待人工验收 | 视图/存储过程单击读取 DDL 打开「定义 · 名称」，不再生成 SELECT/EXEC；约束/触发器/索引单击等同「查看 SQL」；表保持单击查询、双击数据 |
 
 ### 5.10 对象搜索（MOD-09）
 
@@ -1957,6 +1958,10 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261208-05 修复 MSSQL 跨库 `db.schema.name` 定义跳转**：诉求是 `EXEC fanr.dbo.sp_aaa` 这类 MSSQL 三段名按 F12/右键查看定义失败（同形态的 MySQL `SELECT * FROM fanr.v_aa` 可以正常打开定义）。原因：MSSQL `schema()` 对 `dbo` 对象返回短名，例如 `sp_aaa`；`App` 把它直接交给 `ddl:get`，主进程在带 `database` 时构造 `OBJECT_ID('[fanr].[sp_aaa]')`，SQL Server 把 `fanr` 当成 schema（当前库的 schema 名），返回 null，最终提示对象不存在或无法读取定义。真实 SQL Server 2016 SP2 复核：`OBJECT_ID('[master].[sp_who]')` 为 null，而 `OBJECT_ID('[master].[dbo].[sp_who]')` 返回有效 object_id。变更：`src/renderer/src/utils/sql-definition.ts` 新增 `definitionObjectBaseName`（取短名用于匹配）与 `qualifiedDefinitionName`（读取 DDL 前补回 schema，MSSQL 的 dbo 也补成 `dbo.name`，非 dbo 与 `sys.` 保持原样；MySQL/SQLite 不变）；`App.openDefinitionAtCursor` 的元数据缓存命中与 `search:objects` 兜底都统一用这两个函数生成候选名与 DDL 名称，不再手写 MSSQL 拼接；单测新增 dbo/非 dbo/mysql 名称用例。涉及 `src/renderer/src/utils/sql-definition.ts`、`src/renderer/src/App.tsx`、`scripts/test-sql-definition.mjs`、`AGENTS.md`、`prd/GO_TO_DEFINITION_DESIGN.md`、`prd/FEATURE_MATRIX.md`、`prd/PROJECT_MASTER.md`（§3.4.2/§5.4/§5.9/§6）。验证：`npm run typecheck`、`npm run test:sql-definition`、`npm run build`、`node scripts/e2e-sqlite.mjs` 通过；真实 SQL Server 2016 SP2（`.env.local`）在 `tempdb` 创建临时过程 `dbo.dbcraft_def_check`，从当前库调用 `getDdl('dbo.dbcraft_def_check','procedure',{ database: 'tempdb' })` 返回完整 `CREATE PROCEDURE`，同时验证短名 `dbcraft_def_check` 仍按预期报「对象不存在」（证明原路径确实失败），临时过程随后删除。遗留/风险：`EXEC fanr..sp_aaa`（空 schema）仍不支持，需要写全 `schema`；MSSQL 跨库表 DDL 仍按原有约束拒绝；MSSQL 系统过程/系统对象定义存放在 Resource 库，`sys.sql_modules` 读不到（真实实例验证 `definition` 为 null），会提示无法读取定义；MySQL/MariaDB 跨库视图/过程仍待真实实例 UI 人工验收。
 
 - **W-20261208-06 支持 MSSQL `db..object` 定义跳转**：诉求是 `EXEC fanr..sp_aaa`（省略 schema、按 SQL Server 默认 `dbo`）也能按 F12/右键查看定义。变更：`utils/sql-definition.ts` 的限定名链式正则允许点号之间出现空段；`splitParts` 改为按顶层点号分段并保留中间空段（引号内的点仍不切分）；`extractDefinitionTarget` 对末尾空段（`a.`、`db..`）返回 null，避免把未写完的名称当成对象；`resolveDefinitionQuery` 在 MSSQL 三段名中把空 schema 归一为 `dbo`（`fanr..sp_aaa` → `database=fanr, schema=dbo, name=sp_aaa`），MySQL/SQLite 仍然拒绝空段。新增单测覆盖裸写/方括号写法、`EXEC` 提示、MySQL 拒绝与末尾点号。涉及 `src/renderer/src/utils/sql-definition.ts`、`scripts/test-sql-definition.mjs`、`AGENTS.md`、`prd/GO_TO_DEFINITION_DESIGN.md`、`prd/FEATURE_MATRIX.md`、`prd/PROJECT_MASTER.md`（§3.4.2/§5.4/§5.9/§6）。验证：`npm run typecheck`、`npm run test:sql-definition`、`npm run build` 通过；`node scripts/e2e-sqlite.mjs` 通过（首次因既有分隔条拖动断言偶发失败，重跑通过）。遗留/风险：`server...object` 四段名仍拒绝；`fanr..` 等未写完名称不跳转；带点号的引号对象名仍受主进程 `quoteQualified` 逐段切分限制（既有问题，未在本次改动）；真实 MSSQL 的跨库 DDL 读取沿用 W-20261208-05 已验证的 `dbo.name + database` 路径。
+
+- **W-20261208-07 对象树点击视图/存储过程/表子对象改为查看定义**：诉求是左侧树点开视图、存储过程时看到的是 `SELECT`/`EXEC` 调用 SQL，希望直接看到定义；约束、触发器也一样，表除外。变更：`ObjectTree` 新增 `onOpenDefinition` / `onOpenDetail` 两个回调；视图与存储过程行单击改为读取 DDL，视图不再保留双击打开数据的处理器（数据仍可从右键「打开视图数据」进入），表行保持单击填入 `SELECT`、双击打开表数据；约束/触发器/索引详情行增加单击，与右键「查看 SQL」走同一动作，并在样式里改为 `cursor: pointer` + hover 高亮。`Sidebar` 把 `onOpenDefinition` 接到新的 `onOpenDefinitionInBrowse`（按当前展开连接的 browse 会话），把 `onOpenDetail` 接到已有的 `onViewTableExtraSql`。`App` 用 `openObjectDefinitionFromBrowse` 替换只生成 `EXEC`/`CALL` 的 `openProcedureFromBrowse`：先确认 browse 会话可用，用 `qualifiedDefinitionName` 补 MSSQL dbo schema，再调 `ddl:get` 并打开「定义 · 名称」新标签；读取失败时原样提示，不改对象树当前库、不写历史。涉及 `src/renderer/src/components/ObjectTree.tsx`、`src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/App.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/FEATURE_MATRIX.md`、`prd/PROJECT_MASTER.md`（§3.4.1/§5.2/§5.9/§6）。验证：`npm run typecheck`、`npm run build`、`node scripts/e2e-sqlite.mjs` 通过；E2E 新增「单击视图行打开 `定义 · active_users`」「单击触发器详情行打开 `触发器 · trg_demo_users_after_insert`」两条断言，SQLite 最终会话数仍为 16。遗留/风险：视图双击不再打开数据，需要走右键「打开视图数据」；MSSQL/MySQL 的视图/存储过程单击与跨库对象未在真实实例 UI 人工验收；约束/触发器/索引详情行仍只支持鼠标点击，未加入树内键盘导航；表行单击仍会重复填入 SQL（既有行为）。
+
+- **W-20261208-08 README 补充转到定义与对象树点击定义**：诉求是新增功能要写进 README。变更：`README.md` 的「SQL 编辑器」增加「转到定义」说明（F12/右键、支持引号与 `db.schema.name` / `db..name` 限定名），快捷键列表加入 F12；「对象树」增加单击视图/存储过程打开定义、单击约束/触发器/索引等同「查看 SQL」、表保持单击查询/双击数据的行为说明。涉及 `README.md`、`prd/PROJECT_MASTER.md`（§6）。验证：文档改动，无需运行测试；内容与 W-20261208-03/04/05/06/07 的实现和 `FEATURE_MATRIX.md` 一致。
 
 ## 7. 附录：旧文档合并映射
 

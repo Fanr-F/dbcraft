@@ -70,7 +70,13 @@ interface SidebarProps {
     kind: 'table' | 'view',
     database?: string,
   ) => void;
-  onOpenProcedureInBrowse: (connectionId: string, name: string, database?: string) => void;
+  onOpenDefinitionInBrowse: (
+    connectionId: string,
+    name: string,
+    kind: DdlObjectKind,
+    database?: string,
+    schema?: string,
+  ) => void;
   onEnsureConnectionTab: (connectionId: string) => Promise<boolean> | boolean;
   /** 从对象树打开对象搜索页签；可带当前搜索关键字。 */
   onOpenObjectSearch: (connectionId: string, query?: string) => void;
@@ -196,7 +202,7 @@ export function Sidebar({
   onReloadTableExtras,
   onOpenTableInBrowse,
   onOpenTableDataInBrowse,
-  onOpenProcedureInBrowse,
+  onOpenDefinitionInBrowse,
   onEnsureConnectionTab,
   onOpenObjectSearch,
   onSearchDatabase,
@@ -816,8 +822,23 @@ export function Sidebar({
               onOpenTableData={(name, kind, database) =>
                 onOpenTableDataInBrowse(connection.id, name, kind, database)
               }
-              onOpenProcedure={(name, database) =>
-                onOpenProcedureInBrowse(connection.id, name, database)
+              onOpenDefinition={(name, kind, database, schema) =>
+                onOpenDefinitionInBrowse(
+                  connection.id,
+                  name,
+                  kind,
+                  database,
+                  schema,
+                )
+              }
+              onOpenDetail={(database, table, detailKind, name) =>
+                onViewTableExtraSql(
+                  connection.id,
+                  database,
+                  table,
+                  detailKind,
+                  name,
+                )
               }
               onTableContextMenu={(event, name, kind, database, schema, extended) => {
                 const position = { x: event.clientX, y: event.clientY };

@@ -62,7 +62,20 @@ interface ObjectTreeProps {
   onLoadTableExtras: (database: string, table: string) => void;
   onOpenTable: (name: string, database?: string) => void;
   onOpenTableData: (name: string, kind: 'table' | 'view', database?: string) => void;
-  onOpenProcedure: (name: string, database?: string) => void;
+  /** 单击视图/存储过程：读取 DDL 打开定义（不生成 SELECT/EXEC）。 */
+  onOpenDefinition: (
+    name: string,
+    kind: DdlObjectKind,
+    database?: string,
+    schema?: string,
+  ) => void;
+  /** 单击约束/触发器/索引：等同于右键「查看 SQL」。 */
+  onOpenDetail: (
+    database: string,
+    table: string,
+    detailKind: 'constraint' | 'trigger' | 'index',
+    name: string,
+  ) => void;
   onTableContextMenu: (
     event: React.MouseEvent,
     name: string,
@@ -102,7 +115,8 @@ export function ObjectTree({
   onLoadTableExtras,
   onOpenTable,
   onOpenTableData,
-  onOpenProcedure,
+  onOpenDefinition,
+  onOpenDetail,
   onTableContextMenu,
   onNodeContextMenu,
 }: ObjectTreeProps) {
@@ -305,6 +319,17 @@ export function ObjectTree({
 
   const selectObject = (key: string) => setSelectedKey(key);
 
+  /** 双击会触发两次 click；同一对象 400ms 内只打开一次定义。 */
+  const recentOpen = useRef<{ key: string; at: number } | null>(null);
+  const openOnce = (key: string, action: () => void) => {
+    const now = Date.now();
+    if (recentOpen.current?.key === key && now - recentOpen.current.at < 400) {
+      return;
+    }
+    recentOpen.current = { key, at: now };
+    action();
+  };
+
   const renderTableRow = (table: SchemaObject, database: string, depth = 2) => {
     const rowKey = `${database}\u0000${table.type}\u0000${table.name}`;
     const selected = selectedKey === rowKey;
@@ -320,10 +345,12 @@ export function ObjectTree({
           className={`tree-row tree-item tree-child-${depth} ${
             selected ? 'is-selected' : ''
           }`}
-          title={`打开存储过程 ${table.name}（生成调用 SQL）`}
+          title={`打开存储过程 ${table.name} 的定义`}
           onClick={() => {
             selectObject(rowKey);
-            onOpenProcedure(table.name, database);
+            openOnce(`definition:${database}:${table.name}`, () =>
+              onOpenDefinition(table.name, 'procedure', database, table.schema),
+            );
           }}
           onContextMenu={(event) =>
             tableContextMenu(
@@ -389,12 +416,26 @@ export function ObjectTree({
             data-tree-row
             data-depth={depth}
             aria-expanded={isTable ? extrasOpen : undefined}
-            title={`查询 ${table.name}（双击查看数据）`}
+            title={
+              isTable
+                ? `查询 ${table.name}（双击查看数据）`
+                : `打开视图 ${table.name} 的定义`
+            }
             onClick={() => {
               selectObject(rowKey);
-              onOpenTable(table.name, database);
+              if (isTable) {
+                onOpenTable(table.name, database);
+              } else {
+                openOnce(`definition:${database}:${table.name}`, () =>
+                  onOpenDefinition(table.name, 'view', database, table.schema),
+                );
+              }
             }}
-            onDoubleClick={() => onOpenTableData(table.name, table.type as 'table' | 'view', database)}
+            onDoubleClick={
+              isTable
+                ? () => onOpenTableData(table.name, 'table', database)
+                : undefined
+            }
             onContextMenu={(event) =>
               tableContextMenu(
                 event,
@@ -456,7 +497,19 @@ export function ObjectTree({
                       <div
                         key={`${folder.key}-${constraint.name}`}
                         className={`tree-row tree-child-${depth + 2} tree-detail-row`}
-                        title={`${constraint.kind} ${constraint.name}`}
+                        title={`${constraint.kind} ${constraint.name}（点击查看 SQL）`}
+                        onClick={() =>
+                          openOnce(
+                            `detail:${database}:${table.name}:constraint:${constraint.name}`,
+                            () =>
+                              onOpenDetail(
+                                database,
+                                table.name,
+                                'constraint',
+                                constraint.name,
+                              ),
+                          )
+                        }
                         onContextMenu={(event) =>
                           nodeContextMenu(event, {
                             type: 'detail',
@@ -477,6 +530,19 @@ export function ObjectTree({
                       <div
                         key={`${folder.key}-${trigger.name}`}
                         className={`tree-row tree-child-${depth + 2} tree-detail-row`}
+                        title={`${trigger.name}（点击查看触发器 SQL）`}
+                        onClick={() =>
+                          openOnce(
+                            `detail:${database}:${table.name}:trigger:${trigger.name}`,
+                            () =>
+                              onOpenDetail(
+                                database,
+                                table.name,
+                                'trigger',
+                                trigger.name,
+                              ),
+                          )
+                        }
                         onContextMenu={(event) =>
                           nodeContextMenu(event, {
                             type: 'detail',
@@ -504,7 +570,19 @@ export function ObjectTree({
                       <div
                         key={`${folder.key}-${index.name}`}
                         className={`tree-row tree-child-${depth + 2} tree-detail-row`}
-                        title={index.columns.join(', ')}
+                        title={`${index.columns.join(', ')}（点击查看索引 SQL）`}
+                        onClick={() =>
+                          openOnce(
+                            `detail:${database}:${table.name}:index:${index.name}`,
+                            () =>
+                              onOpenDetail(
+                                database,
+                                table.name,
+                                'index',
+                                index.name,
+                              ),
+                          )
+                        }
                         onContextMenu={(event) =>
                           nodeContextMenu(event, {
                             type: 'detail',
