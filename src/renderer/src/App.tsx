@@ -47,6 +47,7 @@ import {
   type DefinitionTarget,
 } from './utils/sql-definition';
 import { splitSqlStatements } from './utils/sql-script';
+import { saveExportText } from './utils/export-save';
 import { formatSql } from './utils/sql-format';
 import { buildTablePageQuery, buildTablePreviewSql, quoteIdent } from '@shared/dialect/identifiers';
 import type { TableFilter, TableSort } from '@shared/dialect/identifiers';
@@ -77,6 +78,7 @@ import { CellViewerDialog } from './components/CellViewerDialog';
 import { CreateViewDialog } from './components/CreateViewDialog';
 import { IndexDialog, type IndexMode } from './components/IndexDialog';
 import { ExportDialog } from './components/ExportDialog';
+import { DatabaseExportDialog } from './components/DatabaseExportDialog';
 import { HistoryDialog } from './components/HistoryDialog';
 import { Icon } from './components/Icon';
 import { ObjectSearchTab } from './components/ObjectSearchTab';
@@ -379,6 +381,17 @@ interface ConnectionDialogState {
   passwordStored?: boolean;
 }
 
+/** 数据库导出弹窗：临时导出会话不进入标签区，关闭弹窗即关闭。 */
+interface DatabaseExportState {
+  connectionId: string;
+  connectionName: string;
+  dialect: DatabaseType;
+  database: string;
+  sessionId: string;
+  status: 'opening' | 'ready' | 'error';
+  message?: string;
+}
+
 /** 表格编辑按行累积：values 是待写入的新值，original 是乐观锁用的数据库原值。 */
 interface PendingUpdate {
   keys: Record<string, QueryCell>;
@@ -615,6 +628,12 @@ export default function App() {
     database?: string;
   } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [databaseExport, setDatabaseExport] = useState<DatabaseExportState | null>(
+    null,
+  );
+  const databaseExportRef = useRef<DatabaseExportState | null>(null);
+  const canceledDatabaseExports = useRef<Set<string>>(new Set());
+  const databaseExportCounter = useRef(0);
   const [exportOverride, setExportOverride] = useState<{
     columns: import('@shared/ipc-contract').QueryColumn[];
     rows: QueryCell[][];
@@ -5022,83 +5041,106 @@ export default function App() {
     showNotice('info', `已打开 ${name} 的定义，可修改后执行。`);
   };
 
-  const generateDatabaseDdl = async (connectionId: string) => {
-    const api = window.dbcraft;
-    if (!api) return;
-
-    const connection = connections.find((item) => item.id === connectionId);
-    if (!connection) return;
-
-    if (connectionId !== activeTab.connectionId) {
-      showNotice('error', '请先切换到该连接，再生成库级 DDL。');
-      return;
-    }
-
-    let ready = sessions[activeTab.id]?.status === 'ready';
-    if (!ready) {
-      ready = await openTabSession(activeTab, connection.id);
-    }
-    if (!ready) return;
-
-    const database = currentDatabaseByTab[activeTab.id];
-    const schema = await api.schema.get(activeTab.id, {
-      includeSystemObjects: false,
-      ...(database ? { database } : {}),
-    });
-    if (!schema.ok) {
-      showNotice('error', schema.message);
-      return;
-    }
-
-    if (schema.objects.length === 0) {
-      showNotice('info', '当前连接没有可导出的对象。');
-      return;
-    }
-
-    const parts: string[] = [`-- ${connection.input.name} 的结构脚本`, ''];
-    let failed = 0;
-
-    for (const object of schema.objects) {
-      // 表值函数/DMF 与扩展存储过程没有可导出的 SQL 定义，跳过避免生成错误 DDL。
-      if (object.type === 'function' || object.extended) continue;
-      const result = await api.ddl.get(activeTab.id, object.name, object.type);
-      if (result.ok) {
-        parts.push(
-          `-- ${object.type} ${object.name}`,
-          result.ddl.trim().replace(/;?$/, ';'),
-          '',
-        );
-      } else {
-        failed += 1;
-        parts.push(`-- 无法生成 ${object.name} 的 DDL：${result.message}`, '');
-      }
-    }
-
-    const number = tabCounter.current;
-    tabCounter.current += 1;
-    const tab: QueryTab = {
-      id: `query-${number}`,
-      title: `DDL · ${connection.input.name}`,
-      sql: parts.join('\n'),
-      connectionId: connection.id,
-    };
-
-    setTabs((current) => [...current, tab]);
-    setActiveTabId(tab.id);
-    void openTabSession(
-      tab,
-      connection.id,
-      connection.input.type === 'sqlite'
-        ? undefined
-        : currentDatabaseByTab[activeTab.id],
-    );
-    showNotice(
-      failed > 0 ? 'error' : 'info',
-      failed > 0
-        ? `已生成库级 DDL，${failed} 个对象生成失败。`
-        : `已生成 ${schema.objects.length} 个对象的 DDL。`,
-    );
+  const commitDatabaseExport = (next: DatabaseExportState | null) => {
+    databaseExportRef.current = next;
+    setDatabaseExport(next);
   };
+
+  const closeDatabaseExport = () => {
+    const current = databaseExportRef.current;
+    if (!current) return;
+    canceledDatabaseExports.current.add(current.sessionId);
+    commitDatabaseExport(null);
+    void window.dbcraft?.session.close(current.sessionId);
+  };
+
+  /**
+   * 数据库导出使用独立临时会话（`export-<connectionId>-<n>`），不占用标签，
+   * 也不复用 browse 会话：自定义 SQL 需要目标库上下文，直接对 browse 会话
+   * 执行 USE 会改变对象树当前库。
+   */
+  const openDatabaseExport = async (connectionId: string, database: string) => {
+    const api = window.dbcraft;
+    if (!api) {
+      showNotice('error', '未检测到 Electron IPC 桥接。');
+      return;
+    }
+    const connection = connectionsRef.current.find((item) => item.id === connectionId);
+    if (!connection) {
+      showNotice('error', '保存连接已删除，无法导出数据库。');
+      return;
+    }
+
+    const previous = databaseExportRef.current;
+    if (previous) {
+      canceledDatabaseExports.current.add(previous.sessionId);
+      commitDatabaseExport(null);
+      void api.session.close(previous.sessionId);
+    }
+
+    databaseExportCounter.current += 1;
+    const sessionId = `export-${connectionId}-${databaseExportCounter.current}`;
+    const base = {
+      connectionId,
+      connectionName: connection.input.name,
+      dialect: connection.input.type,
+      database,
+      sessionId,
+    };
+    commitDatabaseExport({ ...base, status: 'opening' });
+
+    try {
+      const opened = await api.connection.open(sessionId, connectionId);
+      if (canceledDatabaseExports.current.has(sessionId)) {
+        await api.session.close(sessionId);
+        return;
+      }
+      if (!opened.ok) {
+        commitDatabaseExport({
+          ...base,
+          status: 'error',
+          message: opened.message,
+        });
+        return;
+      }
+
+      if (connection.input.type !== 'sqlite' && database) {
+        const used = await api.schema.useDatabase(sessionId, database);
+        if (canceledDatabaseExports.current.has(sessionId)) {
+          await api.session.close(sessionId);
+          return;
+        }
+        if (!used.ok) {
+          await api.session.close(sessionId);
+          commitDatabaseExport({
+            ...base,
+            status: 'error',
+            message: used.message,
+          });
+          return;
+        }
+      }
+
+      commitDatabaseExport({ ...base, status: 'ready' });
+    } catch (cause) {
+      if (canceledDatabaseExports.current.has(sessionId)) return;
+      commitDatabaseExport({
+        ...base,
+        status: 'error',
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+  };
+
+  useEffect(
+    () => () => {
+      const current = databaseExportRef.current;
+      if (!current) return;
+      canceledDatabaseExports.current.add(current.sessionId);
+      void window.dbcraft?.session.close(current.sessionId);
+    },
+    [],
+  );
 
   /**
    * 对象树里的 Agent 作业列表使用该连接的 browse 会话，
@@ -5575,17 +5617,14 @@ export default function App() {
     content: string,
     suggestedName: string,
   ): Promise<{ ok: boolean; message?: string }> => {
-    const api = window.dbcraft;
-    if (!api) return { ok: false, message: '未检测到 Electron IPC 桥接。' };
-
-    const result = await api.export.save({ suggestedName, content });
+    const result = await saveExportText(content, suggestedName);
     if (!result.ok) {
       if (result.canceled) return { ok: true };
-      showNotice('error', result.message);
+      showNotice('error', result.message ?? '导出失败。');
       return { ok: false, message: result.message };
     }
 
-    showNotice('info', `已导出到 ${result.path}`);
+    showNotice('info', `已导出到 ${result.path ?? '文件'}`);
     return { ok: true };
   };
 
@@ -5942,7 +5981,9 @@ export default function App() {
             void viewTableExtraSql(connectionId, database, table, kind, name)
           }
           onRunScript={() => setScriptOpen(true)}
-          onGenerateDatabaseDdl={generateDatabaseDdl}
+          onExportDatabase={(connectionId, database) =>
+            void openDatabaseExport(connectionId, database)
+          }
           onExportConnection={(id) => void exportConnectionConfig(id)}
           onExportAllConnections={() => void exportConnectionConfig()}
           onImportConnections={() => void importConnectionConfig()}
@@ -6240,6 +6281,20 @@ export default function App() {
           onSave={saveExport}
           onSaveXlsx={saveExportXlsx}
           onLoadAll={exportOverride ? undefined : loadAllForExport}
+        />
+      )}
+
+      {databaseExport && (
+        <DatabaseExportDialog
+          connectionId={databaseExport.connectionId}
+          connectionName={databaseExport.connectionName}
+          database={databaseExport.database}
+          dialect={databaseExport.dialect}
+          sessionId={databaseExport.sessionId}
+          status={databaseExport.status}
+          statusMessage={databaseExport.message}
+          onNotice={showNotice}
+          onClose={closeDatabaseExport}
         />
       )}
 

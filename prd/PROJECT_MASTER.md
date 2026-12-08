@@ -41,6 +41,7 @@
 | `COMPLETION_ROADMAP.md` | SQL 补全竞品参考（SQL Prompt）与分阶段计划；只参考行为，不复制闭源代码 | 补全路线变化时更新 | 产品、研发 |
 | `SNIPPET_DESIGN.md` | SQL 片段（Snippet）设计稿：补全候选、插入行为、数据模型、设置管理与验收；未实现 | 片段需求/方案变化时更新 | 产品、研发 |
 | `OBJECT_SEARCH_DESIGN.md` | 数据库对象搜索（MOD-09）设计稿：搜索页签、名称/定义搜索、方言矩阵、IPC 与 AC；未实现 | 方案变化时更新 | 产品、研发、测试 |
+| `DATABASE_EXPORT.md` | 数据库结构/数据导出设计：入口、临时导出会话、数据来源、格式与边界 | 导出方案变化时更新 | 产品、研发、测试 |
 | `TECH_DESIGN.md` | 技术设计：进程模型、IPC、驱动、存储、安全 | 架构变化时更新；可能滞后于代码 | 研发 |
 | `PROJECT_MASTER.md`（本文） | 连接/标签/会话模型、实现现状、缺陷、测试与验收、未完成项、UI 验收、变更流水 | 每次改动/验收后更新 | 所有人 |
 
@@ -314,10 +315,10 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 
 | 模块 | 状态 | 估算 | 已有能力摘要 | 主要缺口 |
 |---|---|---:|---|---|
-| MOD-01 连接管理 | 🟡 | 91% | 五类连接表单、测试连接、元数据库持久化（safeStorage）、编辑/复制/删除/断开、多级分组、搜索、最近使用、系统对象开关、生产危险语句拦截、SQLite 只读降级、库级 DDL、连接导入/导出、字符集、证书错误解释、超时、MSSQL 连接、多数据库对象树（库/schema/表/视图/存储过程/表子对象）、服务器实体与分组、独立 browse session | **v1.0 P0**：SQLite 文件拖入、认证插件字段、全量错误码、真实 Percona 与 MySQL 多库回归；H-02/H-03/H-04/H-08/H-09 |
+| MOD-01 连接管理 | 🟡 | 91% | 五类连接表单、测试连接、元数据库持久化（safeStorage）、编辑/复制/删除/断开、多级分组、搜索、最近使用、系统对象开关、生产危险语句拦截、SQLite 只读降级、数据库结构/数据导出、连接导入/导出、字符集、证书错误解释、超时、MSSQL 连接、多数据库对象树（库/schema/表/视图/存储过程/表子对象）、服务器实体与分组、独立 browse session | **v1.0 P0**：SQLite 文件拖入、认证插件字段、全量错误码、真实 Percona 与 MySQL 多库回归；H-02/H-03/H-04/H-08/H-09 |
 | MOD-02 SQL 编辑器 | 🟡 | 97% | 多标签、选区执行、取消、语法高亮、行号、括号匹配、格式化、关键字+函数+对象名补全、列/别名/限定名补全（W-20261109-19）、函数签名（W-20261109-20）、库/Schema/多段限定名/大小写跟随（W-20261109-21）、编辑器内多语句/多结果纵向堆叠与 `GO`/`DELIMITER` 分句（W-20261109-22、W-20261204-02）、草稿自动保存/恢复、关闭标签时写入查询历史（W-20261111-128）、SQL 文件打开/保存、多语句脚本窗口、整条语句表解析、`*` 展开、类型提示、版本感知、ATTACH/跨库列、排序/高亮、标识符引号、弹层定位/加载态/自动配对（W-20261113-02）、CTE/派生表列、引号标识符补全、`lower_case_table_names`（W-20261113-03）、编辑器内核 CodeMirror 6 + 第三方 `sql-formatter`（W-20261116-09）、INSERT 列清单/WHERE/ORDER BY 等列上下文补全与补全噪音过滤（W-20261116-11）、Tab 缩进/接受补全（W-20261116-12）、F5 执行/取消（W-20261116-13）、MSSQL `sys.`/`dbo.` 与 T-SQL 关键字补全（W-20261116-15）、补全候选去系统对象噪音与常用关键字优先（W-20261117-01）、WHERE/select list 列补全与 MSSQL 元数据串行（W-20261117-02）、SQL 片段（默认 70 条 Redgate 转换集、方言过滤、直接 Tab、设置内管理，W-20261127-07）、F12 转到定义（W-20261208-03） | **v1.0 P0**：人工真机逐项验收；**v1.x**：错误波浪线、参数化执行 |
 | MOD-03 查询历史 | 🟢 | 99% | history 表、成功/失败/取消记录、可关闭的 60s 去重、关闭标签时覆盖同 SQL 最近一条（保留执行状态/耗时/行数，W-20261204-11）、保留条数（含不限制）、FTS5 trigram 搜索（短查询回退 LIKE）、命中片段高亮、组合过滤（今天/自定义时间）、时间/耗时排序、左右分栏（右侧完整 SQL 语法高亮预览，单击选中、双击/按钮插入，W-20261127-01）、再次执行回到原连接/原库、复制/仅看此连接、连接已删除标记、JSON 导出、删除/清空、默认脱敏、写入队列与退出前 flush | 更完整的敏感内容识别、历史列表分页/加载更多 |
-| MOD-04 UI DDL | 🟢 | 97% | 查看/复制 DDL、新建表/编辑表结构页签（列差异生成 ALTER、SQLite 整表重建、删除列确认弹窗）、MSSQL schema + IDENTITY、新建视图、加/删/重命名/修改列、重命名/删除表、删除视图、索引管理、表结构（列/索引/外键/CHECK/注释）、表注释编辑、多语句脚本逐条结果、库级 DDL | CHECK 约束编辑、列序调整、编辑页签内唯一约束/索引变更、SQLite 重建保留外键/触发器、MSSQL 默认值/computed/rowversion 编辑 |
+| MOD-04 UI DDL | 🟢 | 97% | 查看/复制 DDL、新建表/编辑表结构页签（列差异生成 ALTER、SQLite 整表重建、删除列确认弹窗）、MSSQL schema + IDENTITY、新建视图、加/删/重命名/修改列、重命名/删除表、删除视图、索引管理、表结构（列/索引/外键/CHECK/注释）、表注释编辑、多语句脚本逐条结果、数据库结构导出 | CHECK 约束编辑、列序调整、编辑页签内唯一约束/索引变更、SQLite 重建保留外键/触发器、MSSQL 默认值/computed/rowversion 编辑 |
 | MOD-05 表数据编辑 | 🟢 | 97% | 数据页、50/200/500/1000 分页、多列排序、类型化多条件过滤、单元格编辑、Excel/TSV 多行多列粘贴（超出末行自动生成待提交新增行、类型校验标红）、增删行/批量删行、单事务提交/回滚、乐观锁与 rowversion、本地撤销栈、主键修改确认、自增列写入、NULL/默认值、类型化编辑器、列布局记忆、必填标记、自动提交/确认、冲突预检/跳过、退出三选一、rowid 表、TSV 区域复制、网格右键菜单 | BLOB/大文本 hex 查看器仍只保留前 32 字节；粘贴校验只做明显类型错误，不做数据库级校验 |
 | MOD-06 结果与导出 | 🟡 | 96% | 结果网格、NULL 灰斜体、数字/日期右对齐、长文本悬停、列头选中整列、右键复制区域/单元格、单元格查看器、多结果纵向堆叠（W-20261204-02）、CSV/JSON/SQL/Excel 导出、选中区域/多结果集导出、表数据流式 CSV（进度/取消/100MB 提示）、结果集全部加载（无行数上限，W-20261116-14） | 任意 SQL 的流式分页尚未实现（v1.x）；BLOB hex 查看；执行计划（v1.x） |
 | MOD-07 设置与偏好 | 🟢 | 94% | settings 表与面板、深浅/跟随系统主题、编辑器字号/字体/Tab 宽度、关键字大小写、补全开关/自动触发开关/延迟、历史配置、查询/连接超时、数据目录迁移、本地统计、诊断日志、元数据库备份/恢复、快捷键自定义与冲突检测、网格自动提交/确认、设置弹窗左分类 + 右侧内容、SQL 片段管理（W-20261127-07） | 逐版本 migration/升级备份（R-04）、浅色主题个别强调色、i18n（v1.x）；结果行数上限设置已移除（W-20261116-14） |
@@ -359,7 +360,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 - 系统对象开关（SQLite、MSSQL；其他方言禁用并提示）；MSSQL 可浏览 `master` / `msdb` 中 `is_ms_shipped = 1` 的表/视图。
 - 生产连接危险语句拦截（`DROP` / `TRUNCATE` / 无顶层 `WHERE` 的 `UPDATE`、`DELETE`）。
 - SQLite 锁/权限错误回退只读，UI 横幅提示并禁用建表。
-- 库级 DDL 汇总；连接配置 JSON 导入/导出（永不含密码）。
+- 数据库导出：非 SQLite 数据库右键 / SQLite 连接右键「导出数据库…」，支持结构脚本与数据（全部表、勾选表、自定义 SQL）；使用独立临时导出会话（W-20261208-10）。连接配置 JSON 导入/导出（永不含密码）。
 - 字符集配置；自签名/过期/主机名不匹配/证书链不完整四类中文提示。
 - 会话打开/关闭、对象树、失败原因与重连入口；TLS 回退明文警告条；未就绪时只显示“未连接/正在连接”提示。
 - 多数据库对象树（MSSQL / MySQL 系）：列出有权限的数据库、切换当前库、库下表/视图/存储过程、表下约束/触发器/索引（懒加载）；SQLite 单库树。
@@ -435,7 +436,7 @@ Server（类型 + host/port/instance；SQLite = 文件路径）
 
 #### 3.4.4 MOD-04 UI DDL
 
-详细方案见 §3.7。当前能力覆盖查看/复制 DDL、新建表/视图、加/删/重命名/修改列、SQLite 重建表（含复合主键）、重命名/删除表、删除视图、索引管理、表结构与注释、CHECK 展示、多语句脚本与逐条结果、库级 DDL。
+详细方案见 §3.7。当前能力覆盖查看/复制 DDL、新建表/视图、加/删/重命名/修改列、SQLite 重建表（含复合主键）、重命名/删除表、删除视图、索引管理、表结构与注释、CHECK 展示、多语句脚本与逐条结果、数据库结构导出（表/视图/存储过程/可选触发器）。
 
 - 新建表与编辑表结构为独立页签（`table-design`），使用自己的会话；保存时由 `shared/dialect/table-diff.ts` 生成：新建走 `CREATE TABLE`；编辑按差异生成 `RENAME TABLE` / `ADD/DROP/RENAME/MODIFY COLUMN`。
 - SQLite 修改列类型/可空/默认值时走整表重建；重建保留主键、自增与显式索引，外键/CHECK/触发器/表注释不保留并在预览中警告。
@@ -688,7 +689,7 @@ npm run e2e:mssql    # 需 .env.local 与可连的 SQL Server
 6. 生产连接无 WHERE 的 DELETE 弹确认，取消后数据仍在。
 7. 取消查询 → 会话失败；提示条含原因，点「重连」后同标签继续查询。
 8. BIGINT `9007199254740993` 不丢精度；两个标签互不阻塞。
-9. 查看 DDL、新建表、生成库级 DDL、查询历史插入、超时、表数据页翻页/排序、重命名/删除表、添加/删除列、创建/删除索引。
+9. 查看 DDL、新建表、导出数据库结构/数据、查询历史插入、超时、表数据页翻页/排序、重命名/删除表、添加/删除列、创建/删除索引。
 10. Excel/TSV 粘贴：工具栏追加 2 行 → 待提交 2 项、类型不匹配提示、自动滚动到新增行；回滚后恢复。
 11. 应用退出时先关闭会话，Playwright `app.close()` 可正常完成。
 
@@ -770,7 +771,7 @@ npm run e2e:mssql    # 需 .env.local 与可连的 SQL Server
 6. 重命名列/修改列：在「编辑表结构…」页签内改列名/类型 → 预览 → 执行后查询新列。
 7. 新建视图：名称与 SELECT → 预览 → 执行；对象树出现视图，双击可查数据。
 8. 修改列（MySQL 系）：类型/非空/默认值自动回填，改类型 → 预览 `MODIFY COLUMN` → 执行；SQLite 生成多语句重建预览，执行后数据/索引保留、列类型更新；复合主键表也能重建，外键悬空时整体回滚。
-9. 连接右键 → 生成库级 DDL：新标签包含该库所有表/视图的建表 SQL。
+9. 数据库右键（SQLite 连接右键）→「导出数据库…」：结构页签导出表/视图/存储过程（可含触发器），数据页签支持全部表、勾选表与自定义 SQL；导出会话在关闭弹窗后回收。
 10. 执行后对象树刷新。
 11. 多语句脚本：粘贴两条 `ALTER TABLE ...` 或 `CREATE INDEX` → 显示「识别到 N 条」→ 逐条结果与对象树刷新；字符串中的 `';'` 仍只识别为对应语句。
 12. 表结构弹窗能看到 CHECK 表达式；SQLite 表注释为空。
@@ -1347,6 +1348,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 展开「表 / 视图 / 存储过程」文件夹也会强制重载该库对象，收起再展开即可看到外部新建的对象（W-20261207-04；真实 MSSQL + SQLite E2E 验证，MySQL 系待真机）
 - [~] 树上的 DDL / 表结构 / 复制 DDL 动作在活动标签未连接时先按需建连再切库，不再误报「会话未打开，请重新连接」；会话被主进程丢失时强制重连并重试一次（W-20261207-05；真实 MSSQL 双启动恢复验证，MySQL 系待真机）
 - [~] 表 / 视图 / 存储过程节点右键菜单新增「刷新对象」：清空并收起表子对象后强制重载该对象所在库，外部新建对象无需先折叠节点（W-20261207-07；真实 MSSQL + SQLite E2E 验证）
+- [~] 数据库右键「导出数据库…」：结构可勾选表/视图/存储过程（默认全选，可选所选表的触发器）；数据导出全部表、勾选表或自定义 SQL；「结构 + 数据」合并导出单个 `.sql`；MSSQL dbo 表名已补回 schema（W-20261208-12）；使用独立临时导出会话，关闭弹窗回收（W-20261208-10/11/14；SQLite E2E 覆盖对象选择、结构、INSERT 与合并脚本，MySQL/MSSQL UI 待真机）
 - [ ] 右键 DDL 弹窗打开后若切换库，执行目标库的锁定/提示
 
 #### 5.1.3 作业详情页签
@@ -1445,6 +1447,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 ### 5.6 结果网格与表数据（MOD-05/MOD-06）
 
 - [~] 结果集全部加载（无行数上限），移除设置项与截断提示；导出同样加载全部（W-20261116-14；E2E 覆盖 SQLite 2001 行，待人工验收）
+- [~] 大文本 CSV/JSON/SQL 导出走 `export:save-chunk` 4 MB 分块，避开 50 MB 单条 IPC 上限；文件名截断 100 字符（W-20261208-13；E2E 覆盖多块追加，>50 MB 未真机验收）
 - [~] 过滤 UI：文本/数字/日期/布尔操作符、多条件 AND（W-20261109-79；代码主路径已实现，待人工点击验收）
 - [~] 多列排序（Shift+点击）与列头序号（W-20261109-78；仅表数据页服务端排序；普通查询结果列头改为选中整列，W-20261125-02）
 - [~] 单击列头选中整列，右键复制/导出整列（W-20261125-02；E2E 覆盖 SQLite 查询结果）
@@ -1480,6 +1483,8 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] CHECK 约束新建/删除：`TableStructureDialog` 支持添加/删除；编辑通过删后重加
 - [~] 列顺序调整：设计页签 ↑/↓ 完成；表注释在创建/编辑页签可见
 - [~] DDL 预览：设计页签提供完整可编辑 SQL、告警与方言事务提示
+- [~] 数据库右键「导出数据库…」：结构脚本可勾选表/视图/存储过程并可选触发器、数据导出（全部表/勾选表/自定义 SQL）以及「结构 + 数据」合并导出集中在一个弹窗；使用临时导出会话（W-20261208-10/11/14；SQLite E2E 覆盖对象选择，待人工验收）
+- [~] 数据库导出弹窗改为「左侧模式导航 + 右侧配置 + 固定底部操作栏」：结构/数据/结构+数据切换、对象与表分组列表、来源/格式卡片、底部摘要与主按钮、独立状态栏（W-20261208-15；Playwright 截图检查结构/数据/合并三态，待人工验收）
 - [ ] 删除/重命名等危险操作的对象名确认一致性
 - [ ] 弹窗尺寸、滚动、焦点陷阱、Esc 行为统一
 
@@ -1965,6 +1970,18 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261208-08 README 补充转到定义与对象树点击定义**：诉求是新增功能要写进 README。变更：`README.md` 的「SQL 编辑器」增加「转到定义」说明（F12/右键、支持引号与 `db.schema.name` / `db..name` 限定名），快捷键列表加入 F12；「对象树」增加单击视图/存储过程打开定义、单击约束/触发器/索引等同「查看 SQL」、表保持单击查询/双击数据的行为说明。涉及 `README.md`、`prd/PROJECT_MASTER.md`（§6）。验证：文档改动，无需运行测试；内容与 W-20261208-03/04/05/06/07 的实现和 `FEATURE_MATRIX.md` 一致。
 
 - **W-20261208-09 移除工具栏「M1 · MySQL 系」副标题**：诉求是主界面上的「M1 · MySQL 系」字样去掉。变更：`Toolbar` 品牌区只保留 `DBCraft`，删除副标题 span；同时删除仅用于该副标题的 `.brand-text span` 样式。涉及 `src/renderer/src/components/Toolbar.tsx`、`src/renderer/src/styles.css`、`prd/PROJECT_MASTER.md`（§5.3/§6）。验证：`npm run typecheck`、`npm run build` 通过；未跑 E2E（没有测试断言该文案）。遗留/风险：状态栏右侧仍有独立的「M1」里程碑徽标；如果也需要去掉，需另议。
+
+- **W-20261208-10 重新定义数据库导出（结构 / 数据）**：诉求是库级 DDL 不应放在连接上，多库连接应在数据库节点导出；删除原「生成库级 DDL」；新增数据库内容导出，支持全部表、勾选部分表和一条 SQL。变更：新增设计文档 `prd/DATABASE_EXPORT.md`；新增纯逻辑 `src/shared/export/database.ts`（结构脚本头/段落/失败注释、`buildTableSelectSql`、`safeFileName`）与 `scripts/test-database-export.mjs`（`test:database-export`）。新增 `DatabaseExportDialog`：结构页签导出表/视图/存储过程，可选触发器（逐表 `tableExtras` + `tableExtraDdl`），跳过表值函数/DMF 与扩展存储过程；数据页签支持全部表、勾选表、自定义 SQL，格式支持 SQL INSERT / CSV / JSON / XLSX，多表只允许 SQL。`Sidebar` 数据库右键新增「导出数据库…」，SQLite 连接右键新增同名入口（库 `main`），删除连接右键「生成库级 DDL」及 `onGenerateDatabaseDdl` 属性。`App` 删除旧 `generateDatabaseDdl`，新增临时导出会话 `export-<connectionId>-<n>`：打开后非 SQLite 先 `USE` 目标库，SQLite 不走 `USE`；关闭弹窗关闭会话，打开中关闭会取消并回收；数据查询 `timeoutMs: 0`、`source: 'export'`，取消按钮调用 `query:cancel`。`styles.css` 增加导出弹窗、表列表、SQL 文本框、进度/结果样式。E2E 改为从连接右键打开导出弹窗，stub `dialog.showSaveDialog` 后断言结构脚本包含表/视图/触发器、数据脚本包含 `INSERT INTO "demo_users"`。涉及 `src/shared/export/database.ts`（新增）、`src/renderer/src/components/DatabaseExportDialog.tsx`（新增）、`src/renderer/src/components/Sidebar.tsx`、`src/renderer/src/App.tsx`、`src/renderer/src/styles.css`、`scripts/test-database-export.mjs`（新增）、`scripts/e2e-sqlite.mjs`、`package.json`、`AGENTS.md`、`README.md`、`prd/DATABASE_EXPORT.md`（新增）、`prd/FEATURE_MATRIX.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§1.1/§3.4.4/§5.1.2/§5.7/§6）。验证：`npm run typecheck`、`npm run test:database-export`、`npm run test:export`、`npm run build`、`npm run e2e:sqlite` 通过（E2E 新增结构/数据导出断言，最终会话数 15 的既有断言未受影响）；未在真实 Electron 中人工点验，MySQL/MariaDB/Percona/MSSQL 数据库节点入口与跨库导出未真机回归。遗留/风险：数据导出仍把全部行读入内存再写一个文件，超大表需用 `WHERE`/`LIMIT`；不生成 `CREATE DATABASE`/`USE`/事务包裹/`IDENTITY_INSERT`，结构脚本依赖顺序需人工检查；MySQL 例程内的 `;` 不补 `DELIMITER`；每次导出写 `source=export` 历史（与现有「加载全部」一致）；SQLite 取消会终止导出 Worker，需要重新打开导出弹窗。
+
+- **W-20261208-11 数据库导出增加「结构 + 数据」合并模式**：诉求是既能导出结构又能导出数据，不需要分成两个文件。变更：`DatabaseExportDialog` 增加第三个页签「结构 + 数据」，结构范围固定为整个库（表/视图/存储过程，可选触发器），数据来源复用全部表/勾选表/自定义 SQL，只生成一个 `.sql`；`shared/export/database.ts` 的结构脚本支持 `title` / `note`，合并导出标题为「DBCraft 数据库结构与数据导出」；数据部分先写 `-- 表 ...` 再追加 INSERT，文件名 `<连接名>-<数据库名>-full.sql`。导出逻辑抽出 `collectStructureSections` / `collectDataDatasets` / `buildDataScriptLines`，结构、数据、合并三个入口共用；合并导出先结构后数据，任一数据表失败整体中止。E2E 增加合并导出断言（同一文件同时含 `CREATE TABLE demo_users` 与 `INSERT INTO "demo_users"`）。涉及 `src/renderer/src/components/DatabaseExportDialog.tsx`、`src/shared/export/database.ts`、`scripts/test-database-export.mjs`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`README.md`、`prd/DATABASE_EXPORT.md`、`prd/FEATURE_MATRIX.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§5.1.2/§5.7/§6）。验证：`npm run typecheck`、`npm run test:database-export`、`npm run test:export`、`npm run build`、`npm run e2e:sqlite` 通过；未在真实 Electron 中人工点验，MySQL/MSSQL 合并导出未真机回归。遗留/风险：与数据导出相同，全部行读入内存；结构在前、数据在后，外键依赖顺序仍需人工检查；合并导出只支持 SQL 脚本。
+
+- **W-20261208-12 修复 MSSQL 导出 dbo 表缺少 schema**：诉求是 MSSQL 导出数据时报 `aaa_rename：Invalid object name 'fanr.aaa_rename'.`。原因：MSSQL `schema()` 对 dbo 对象返回短名（`aaa_rename`），导出时 `buildTableSelectSql('mssql', 'fanr', 'aaa_rename')` 生成了 `[fanr].[aaa_rename]`；SQL Server 把两段名解析成缺少 schema 的 `fanr.aaa_rename`，因此报错（非 dbo 的 `schema.table` 本来正常）。变更：`shared/export/database.ts` 新增 `tableReferenceName`，MSSQL 对象在 `name` 不含 `.` 且带 `schema` 时补成 `schema.name`（dbo → `dbo.aaa_rename`，非 dbo 已限定则不重复拼）；`DatabaseExportDialog.collectDataDatasets` 用该名字生成 SELECT，并把补全后的名字写入 `dataset.tableName`，使 INSERT 目标也带 `[dbo]`。涉及 `src/shared/export/database.ts`、`src/renderer/src/components/DatabaseExportDialog.tsx`、`scripts/test-database-export.mjs`、`AGENTS.md`、`prd/DATABASE_EXPORT.md`、`prd/FEATURE_MATRIX.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§5.1.2/§6）。验证：`npm run typecheck`、`npm run test:database-export`（新增 dbo 短名/非 dbo/MySQL 用例）、`npm run build` 通过；真实 SQL Server 2016 SP2 只读复核（`fanr` 库 `dbo.aaa_rename`）：`SELECT TOP (1) * FROM [fanr].[aaa_rename]` 复现原错误，`SELECT TOP (1) * FROM [fanr].[dbo].[aaa_rename]` 返回 1 行；`npm run check:mssql` 通过；`npm run e2e:sqlite` 首次在既有「转到定义」等待处超时，重跑通过（与本改动无关的偶发用例）。遗留/风险：MSSQL 对象名本身包含点号时仍无法从短名还原 schema（既有命名限制）；MySQL/MariaDB/SQLite 不走该分支；未在真实 Electron 中人工点验导出弹窗。
+
+- **W-20261208-13 修复大数据导出「导出参数无效」**：诉求是数据导出时报「导出参数无效。」。原因：`export:save` 的 zod 校验限制 `content` ≤ 50,000,000 字符、`suggestedName` ≤ 120；MSSQL 表数据/合并导出超过 50 MB 时校验失败，文件名过长时也会命中同一提示。变更：新增 `export:save-chunk` IPC（`ExportSaveChunkRequest/Result`）与 `ExportSaveChunkResult`，主进程按 `requestId` 维护写流：首块弹保存对话框、4 MB 块依次追加、末块关闭并返回路径、`abort` 删除未完成文件，退出时 `abortAllTextExports` 清理；`src/renderer/src/utils/export-save.ts` 的 `saveExportText` 统一分块，被 App 结果导出与 `DatabaseExportDialog` 复用；新增 `shared/export/chunks.ts` 的 `splitTextChunks`，按 UTF-16 长度切分且不拆代理对（`chunkSize=1` 时整对保留）；`safeFileBase` 截断到 100 字符，`suggestedName` 校验上限提高到 255；CSV/JSON/SQL 结果导出与数据库结构/数据/合并导出都走分块；Excel 仍走 `export:save-xlsx`。涉及 `src/shared/ipc-contract.ts`、`src/main/ipc/schemas.ts`、`src/main/ipc/router.ts`、`src/main/index.ts`、`src/preload/index.ts`、`src/renderer/src/utils/export-save.ts`（新增）、`src/shared/export/chunks.ts`（新增）、`src/shared/export/database.ts`、`src/renderer/src/App.tsx`、`src/renderer/src/components/DatabaseExportDialog.tsx`、`scripts/test-export.mjs`、`scripts/test-database-export.mjs`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`prd/DATABASE_EXPORT.md`、`prd/FEATURE_MATRIX.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§6）。验证：`npm run typecheck`、`npm run test:export`（新增切块/代理对/空文本用例）、`npm run test:database-export`（文件名校验）、`npm run build`、`npm run e2e:sqlite` 通过（E2E 直接调用 `export:save-chunk` 两块追加为 `AAABBB`；结构/数据/合并导出仍通过）。遗留/风险：渲染层仍需把完整文本放在内存中，分块只解决单条 IPC 上限与主进程写入，不解决超大导出的内存峰值；未在真实 Electron 中人工导出 >50 MB 文件；未真机验证主进程写入失败后的删除路径。
+
+- **W-20261208-14 数据库结构导出支持选择对象**：诉求是结构导出也能像数据导出一样选择对象。变更：`DatabaseExportDialog` 新增 `selectedObjects`（按 `type\0name` 区分）和 `objectFilter`；结构页签与「结构 + 数据」页签共用 `renderStructureObjects`，按表/视图/存储过程分组，默认全选，提供「全选对象 / 清空对象」和名称筛选，显示「已选 N / M 个对象」；`collectStructureSections` 只处理勾选对象，未选任何对象时报「请至少选择一个结构对象」，触发器仍只读取所选表；结构/合并按钮在未选对象时禁用。E2E 新增：清空对象后只勾选 `demo_users`，导出的结构文件只含该表（及它的触发器），不含 `active_users` 视图；随后全选再导出完整结构。涉及 `src/renderer/src/components/DatabaseExportDialog.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`AGENTS.md`、`README.md`、`prd/DATABASE_EXPORT.md`、`prd/FEATURE_MATRIX.md`、`prd/SELF_TEST.md`、`prd/PROJECT_MASTER.md`（§5.1.2/§5.7/§6）。验证：`npm run typecheck`、`npm run test:export`、`npm run test:database-export`、`npm run build`、`npm run e2e:sqlite` 通过（对象筛选后只导出选中表）；未在真实 Electron 中人工点验，MySQL/MSSQL 对象列表未真机回归。遗留/风险：对象选择不持久化，每次打开弹窗默认全选；筛选框只按对象名做大小写不敏感包含匹配；结构对象很多时列表滚动但无虚拟化；含触发器的表会额外发起 `tableExtras` 请求。
+
+- **W-20261208-15 数据库导出弹窗 UI 重设计**：诉求是重新设计数据库导出功能的 UI。变更：`DatabaseExportDialog` 从「顶部三个页签 + 每个页签各自的主按钮」改为「左侧模式导航 + 右侧配置 + 固定底部操作栏」：左侧三个模式（结构 / 数据 / 结构 + 数据）带图标、说明和数量徽标；右侧按区块组织，对象/表选择使用分组列表、搜索框、全选/清空，数据来源与输出格式改为卡片；「结构 + 数据」的结构对象默认折叠，通过「调整对象」展开；底部固定导出摘要、关闭、取消和主按钮，主按钮文案按模式变为「导出结构 / 导出数据 / 导出结构与数据」；错误与成功路径移到独立状态栏，切换模式时清除上一次结果；窄窗口下导航转为横向、选项卡片改为两列。`styles.css` 重写数据库导出样式（模式导航、卡片、列表、开关、状态栏、响应式）。E2E 选择器同步为 `role=tab` 与底部主按钮；未改导出逻辑与 IPC。涉及 `src/renderer/src/components/DatabaseExportDialog.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`prd/DATABASE_EXPORT.md`、`prd/PROJECT_MASTER.md`（§5.7/§6）。验证：`npm run typecheck`、`npm run test:export`、`npm run test:database-export`、`npm run build`、`npm run e2e:sqlite` 通过；用 Playwright 驱动真实 Electron 截图检查结构 / 数据 / 结构+数据三种布局（临时截图未入库）；未人工点击验收，窄窗口/浅色主题未截图核对。遗留/风险：UI 改动未改功能，但选择器变化可能影响后续 E2E；状态栏在窄高度下占用空间；媒体查询只在 860px 断点切换，未做更细的响应式设计。
 
 ## 7. 附录：旧文档合并映射
 

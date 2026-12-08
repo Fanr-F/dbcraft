@@ -1,6 +1,12 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, Menu, session } from 'electron';
-import { registerIpcHandlers, bindMainWindow, releaseMainWindow, isMainWindowCloseApproved } from './ipc/router';
+import {
+  abortAllTextExports,
+  bindMainWindow,
+  isMainWindowCloseApproved,
+  registerIpcHandlers,
+  releaseMainWindow,
+} from './ipc/router';
 import { IPC_CHANNELS } from '../shared/ipc-contract';
 import { closeAllSessions } from './services/ConnectionManager';
 import { closeMetadataDatabase, openMetadataDatabase } from './storage/metadata';
@@ -186,6 +192,7 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault();
     quitting = true;
     log.info('应用退出：关闭会话');
+    abortAllTextExports();
     void closeAllSessions().finally(() => {
       closeMetadataDatabase();
       log.debug('会话已关闭，退出应用');

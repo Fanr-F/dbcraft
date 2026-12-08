@@ -4,6 +4,7 @@
  * 运行：npm run test:export
  */
 import { toCsv, toJson, toSqlInsert } from '../src/shared/export/formats.ts';
+import { splitTextChunks } from '../src/shared/export/chunks.ts';
 import { historyToCsv, historyToSql } from '../src/shared/history-export.ts';
 
 function assert(condition, message) {
@@ -93,5 +94,18 @@ assert(historySql.includes('SELECT 1;'), 'history SQL text missing');
 const historyCsv = historyToCsv(history);
 assert(historyCsv.startsWith('\uFEFFexecutedAt,dialect'), 'history CSV header wrong');
 assert(historyCsv.includes('SELECT 1;'), 'history CSV SQL missing');
+
+// 大文本分块：按长度切分且不拆代理对，拼回后必须与原文本一致。
+assert(
+  splitTextChunks('abcdef', 2).join('|') === 'ab|cd|ef',
+  'text chunks wrong',
+);
+const emojiText = 'a😀b';
+const emojiChunks = splitTextChunks(emojiText, 2);
+assert(emojiChunks.join('') === emojiText, 'text chunks corrupted surrogate pair');
+assert(emojiChunks.every((chunk) => !/^\uDC00/.test(chunk)), 'low surrogate should not start a chunk');
+const emojiTinyChunks = splitTextChunks('😀', 1);
+assert(emojiTinyChunks.length === 1 && emojiTinyChunks[0] === '😀', 'tiny chunk should keep surrogate pair');
+assert(splitTextChunks('', 4).length === 1, 'empty text should produce one empty chunk');
 
 console.log('export formats check passed');

@@ -44,6 +44,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - 表子对象模板/创建 SQL 测试：`npm run test:table-extras`（纯 Node，不启动 Electron）
 - 对象搜索测试：`npm run test:object-search`（纯 Node，覆盖类型/排序/片段与 MSSQL/MySQL/SQLite 查询构造器）
 - 转到定义解析测试：`npm run test:sql-definition`（纯 Node，覆盖标识符提取、方言拆分与候选选择）
+- 数据库导出测试：`npm run test:database-export`（纯 Node，覆盖结构脚本、限定表名与文件名清理）
 - MSSQL 真实实例联调：`npm run check:mssql`（读取 `.env.local`，建删临时表，需 SQL Server）
 - MSSQL Agent 联调：`npm run check:mssql-agent`（读取 `.env.local`，创建/启动/停止/删除测试作业，需 Agent 服务）
 - MSSQL 多库联调：`npm run check:mssql-multidb`（列出数据库、跨库对象、切换库、约束/触发器/索引，需 SQL Server）
@@ -188,6 +189,19 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   不要把这些方言查询/拼装写回渲染层或 App；DDL 查询用 `database` 参数跨库，不能依赖会话当前库。
   SQLite 约束随 `CREATE TABLE` 定义，没有可执行的 `ALTER TABLE ADD CONSTRAINT`，查看时返回子句/重建脚手架而不是伪造 ALTER；MSSQL 的 XML/SPATIAL/HASH 索引无法可靠还原时只返回说明注释。
   MSSQL 的 `CREATE TRIGGER ... ON` 只能写 `[schema].[table]`（带数据库名非法）；外键 `REFERENCES` 不能跨库，也只能写 `[schema].[table]`。
+- 数据库导出（结构 / 数据）：入口是非 SQLite 的数据库右键「导出数据库…」，SQLite 从连接右键进入（库固定 `main`）；
+  不要再把入口放回连接右键的「生成库级 DDL」。
+  导出弹窗使用自己的临时会话 `export-<connectionId>-<n>`，不复用 tab 或 browse 会话；非 SQLite 建连后先 `USE` 目标库，
+  MSSQL 跨库表 DDL 因此不触发 `ddl.get` 的跨库限制；SQLite 通过 `database` 参数访问 `main`/ATTACH 库；关闭弹窗时关闭会话。
+  结构导出 = 用户勾选的表 / 视图 / 存储过程 +（可选）所选表的触发器；默认全选，跳过表值函数/DMF 与扩展存储过程；
+  数据导出支持全部表 / 勾选表 / 自定义 SQL，多表只允许 SQL INSERT 脚本，CSV/JSON/Excel 只支持单结果集。
+  「结构 + 数据」页签先导出结构与所选来源的数据，合并为单个 `.sql`（`-full.sql`）；
+  结构范围固定为整个库，数据来源与数据页签共用，导出逻辑复用 `collectStructureSections` / `collectDataDatasets`。
+  表数据查询用 `SELECT * FROM <限定表名>`（`shared/export/database.ts` 的 `buildTableSelectSql`），不要手写方言分支；
+  MSSQL `SchemaObject.name` 对 dbo 是短名，导出前必须用 `tableReferenceName` 补回 `schema.表` 再拼 SELECT / INSERT，
+  否则会生成 `[库].[表]`，SQL Server 报 `Invalid object name '库.表'`；
+  导出查询 `timeoutMs: 0`、`source: 'export'`，由取消按钮调用 `query:cancel`；不要把它接回 30 秒编辑器超时。
+  结构脚本包裹、失败注释与文件名清理在 `shared/export/database.ts`，改动后跑 `npm run test:database-export`。
 - 对象搜索（MOD-09）：搜索页签（`search-<n>`）拥有自己的会话，`sessionId` 就是标签 id；
   不要复用 `browse-<connectionId>` 会话，也不要为搜索打开/切换对象树。关闭搜索页签会关闭自己的物理连接。
   搜索 SQL 由 `DatabaseSession.searchObjects` + 各方言 `object-search.ts` 生成，渲染层不拼方言 SQL；
@@ -209,6 +223,10 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   编辑器多语句走 `query:execute-script`：渲染层按方言分句（`;` / MSSQL `GO` / MySQL `DELIMITER`），
   主进程逐条执行、遇错停止，每条语句一个结果区块（SELECT 一张网格，非查询/错误显示执行状态），
   结果按语句顺序纵向堆叠；不要用简单 split 绕过。
+  大文本结果导出（CSV/JSON/SQL）走 `renderer/src/utils/export-save.ts` 的 `saveExportText`，
+  通过 `export:save-chunk` 按 4 MB 分块写入主进程，不要退回 `export:save`（单条 content 上限 50 MB、
+  建议文件名上限 120）；分块用 `shared/export/chunks.ts` 的 `splitTextChunks`，不能把代理对拆开。
+  主进程退出时 `abortAllTextExports` 删除未完成的半截文件。
 - 查询默认 30 秒超时，设置面板可调（0/10/30/60/120 秒，通过 `QueryRequest.timeoutMs` 下发并覆盖
   `DBCRAFT_QUERY_TIMEOUT_MS`，0 关闭）；连接/测试超时优先读
   `DBCRAFT_CONNECT_TIMEOUT_MS`，未设置时用设置面板的 `connectTimeoutMs`（默认 8000）。超时复用 cancel，
@@ -286,7 +304,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 
 ## 构建 / 测试细节
 
-- 没有 CI、lint；现有门槛是 `typecheck` + `test:safety` + `test:groups` + `test:ddl` + `test:dml` + `test:export` + `test:history` + `test:errors` + `test:connection-export` + `test:timeouts` + `test:pagination` + `test:settings` + `test:snippets` + `test:sql-highlight` + `test:sql-format` + `test:sql-completion` + `test:completion-core` + `typecheck:completion` + `test:metadata` + `test:sql-brackets` + `test:sql-mask` + `test:sql-script` + `test:xlsx` + `test:sqlite-rebuild` + `test:checks` + `test:mssql` + `test:table-paste` + `test:table-extras` + `test:object-search` + `test:sql-definition` + `build` + `e2e:sqlite`。
+- 没有 CI、lint；现有门槛是 `typecheck` + `test:safety` + `test:groups` + `test:ddl` + `test:dml` + `test:export` + `test:history` + `test:errors` + `test:connection-export` + `test:timeouts` + `test:pagination` + `test:settings` + `test:snippets` + `test:sql-highlight` + `test:sql-format` + `test:sql-completion` + `test:completion-core` + `typecheck:completion` + `test:metadata` + `test:sql-brackets` + `test:sql-mask` + `test:sql-script` + `test:xlsx` + `test:sqlite-rebuild` + `test:checks` + `test:mssql` + `test:table-paste` + `test:table-extras` + `test:object-search` + `test:sql-definition` + `test:database-export` + `build` + `e2e:sqlite`。
 - 纯逻辑模块（`shared/dialect/safety.ts`、`shared/dialect/ddl.ts`、`shared/table-paste.ts`、`renderer/src/utils/groups.ts`）
   由 Node 类型剥离直接跑测试；这些模块内部 import 其他 `.ts` 文件时要写显式 `.ts` 后缀
   （`tsconfig.json` 已开启 `allowImportingTsExtensions`）。

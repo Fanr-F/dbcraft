@@ -714,6 +714,19 @@ export type ExportSaveResult =
   | { ok: true; path: string }
   | { ok: false; canceled?: boolean; message: string };
 
+/** 大文本分块保存：首块带 suggestedName，末块 final=true；abort=true 删除未完成文件。 */
+export interface ExportSaveChunkRequest {
+  requestId: string;
+  suggestedName?: string;
+  content?: string;
+  final?: boolean;
+  abort?: boolean;
+}
+
+export type ExportSaveChunkResult =
+  | { ok: true; path?: string }
+  | { ok: false; canceled?: boolean; message: string };
+
 export interface SchemaGetOptions {
   /** 是否包含数据库系统对象（SQLite 的 sqlite_* 等）；默认 false。 */
   includeSystemObjects?: boolean;
@@ -959,6 +972,8 @@ export interface DBCraftApi {
   };
   export: {
     save: (request: ExportSaveRequest) => Promise<ExportSaveResult>;
+    /** 大文本分块保存，避免单条 IPC 的内容长度上限。 */
+    saveChunk: (request: ExportSaveChunkRequest) => Promise<ExportSaveChunkResult>;
     saveXlsx: (request: ExportXlsxRequest) => Promise<ExportSaveResult>;
     streamCsv: (request: ExportStreamRequest) => Promise<ExportStreamResult>;
     cancelStream: (requestId: string) => Promise<void>;
@@ -1034,6 +1049,7 @@ export const IPC_CHANNELS = {
   ddlGet: 'ddl:get',
   ddlExecute: 'ddl:execute',
   exportSave: 'export:save',
+  exportSaveChunk: 'export:save-chunk',
   exportSaveXlsx: 'export:save-xlsx',
   exportStreamCsv: 'export:stream-csv',
   exportStreamCancel: 'export:stream-cancel',

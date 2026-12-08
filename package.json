@@ -25,6 +25,7 @@
     "test:ddl": "node --no-warnings --experimental-strip-types scripts/test-ddl.mjs",
     "test:dml": "node --no-warnings --experimental-strip-types scripts/test-dml.mjs",
     "test:export": "node --no-warnings --experimental-strip-types scripts/test-export.mjs",
+    "test:database-export": "node --no-warnings --experimental-strip-types scripts/test-database-export.mjs",
     "test:history": "node --no-warnings --experimental-strip-types scripts/test-history.mjs",
     "test:errors": "node --no-warnings --experimental-strip-types scripts/test-errors.mjs",
     "test:connection-export": "node --no-warnings --experimental-strip-types scripts/test-connection-export.mjs",

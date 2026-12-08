@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron } from 'playwright-core';
@@ -55,6 +55,16 @@ const app = await electron.launch({
   env: { ...process.env, DBCRAFT_QUERY_TIMEOUT_MS: '2000' },
 });
 const page = await app.firstWindow();
+
+/** 导出弹窗会调用主进程保存对话框；E2E 直接指定输出路径，避免原生窗口阻塞。 */
+async function stubSaveDialog(target) {
+  await app.evaluate(({ dialog }, path) => {
+    if (typeof globalThis.__dbcraftShowSaveDialog !== 'function') {
+      globalThis.__dbcraftShowSaveDialog = dialog.showSaveDialog;
+    }
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
+  }, target);
+}
 
 // 锁屏/无桌面会话时 Windows 剪贴板不可用；工具条按钮和 DDL 复制依赖它，
 // 这种情况下改用合成 ClipboardEvent 验证粘贴，并跳过剪贴板内容断言。
@@ -1217,22 +1227,146 @@ try {
     console.warn('[e2e:sqlite] skip DDL clipboard content assertion');
   }
 
-  // 连接右键 → 生成库级 DDL：包含表与视图。
+  // 连接右键 → 导出数据库（SQLite 单库入口在连接菜单）：结构脚本包含表/视图/触发器。
+  const structureExportPath = join(workDirectory, 'structure-export.sql');
+  await stubSaveDialog(structureExportPath);
   await page.locator('.connection-item').first().click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '生成库级 DDL' }).click();
+  await page.getByRole('menuitem', { name: '导出数据库…', exact: true }).click();
+  await page.waitForSelector('.database-export-modal', { timeout: 15000 });
   await page.waitForFunction(
-    (expected) => document.querySelectorAll('.tab').length === expected,
-    tabCountBeforeDdl + 1,
-    { timeout: 10000 },
-  );
-  await page.waitForFunction(
-    () => document.querySelector('.tab.is-active')?.textContent?.includes('DDL · E2E 演示库') ?? false,
+    () => document.querySelector('.database-export-section-hint')?.textContent?.includes('张表') ?? false,
     null,
-    { timeout: 5000 },
+    { timeout: 15000 },
   );
-  const databaseDdl = await page.locator('.cm-content').innerText();
-  assert(databaseDdl.includes('CREATE TABLE demo_users'), 'database DDL missing table');
-  assert(databaseDdl.includes('CREATE VIEW active_users'), 'database DDL missing view');
+  // 结构导出支持选择对象：先只导出 demo_users。
+  const selectedStructurePath = join(workDirectory, 'structure-selected.sql');
+  await stubSaveDialog(selectedStructurePath);
+  await page.getByRole('button', { name: '清空对象', exact: true }).click();
+  await page
+    .locator('.database-export-object-list')
+    .getByRole('checkbox', { name: 'demo_users', exact: true })
+    .check();
+  await page.getByRole('button', { name: '导出结构', exact: true }).click();
+  await page.waitForFunction(
+    (path) => document.querySelector('.database-export-result')?.textContent?.includes(path) ?? false,
+    selectedStructurePath,
+    { timeout: 20000 },
+  );
+  const selectedStructure = readFileSync(selectedStructurePath, 'utf8');
+  assert(
+    selectedStructure.includes('CREATE TABLE demo_users'),
+    'selected structure export missing selected table',
+  );
+  assert(
+    !selectedStructure.includes('CREATE VIEW active_users'),
+    'selected structure export should not include unselected view',
+  );
+  assert(
+    selectedStructure.includes('CREATE TRIGGER trg_demo_users_after_insert'),
+    'selected structure export missing trigger for selected table',
+  );
+
+  // 恢复全选后导出完整结构。
+  await page.getByRole('button', { name: '全选对象', exact: true }).click();
+  await stubSaveDialog(structureExportPath);
+  await page.getByRole('button', { name: '导出结构', exact: true }).click();
+  await page.waitForFunction(
+    (path) => document.querySelector('.database-export-result')?.textContent?.includes(path) ?? false,
+    structureExportPath,
+    { timeout: 20000 },
+  );
+  const structureExport = readFileSync(structureExportPath, 'utf8');
+  assert(
+    structureExport.includes('CREATE TABLE demo_users'),
+    'database structure export missing table',
+  );
+  assert(
+    structureExport.includes('CREATE VIEW active_users'),
+    'database structure export missing view',
+  );
+  assert(
+    structureExport.includes('CREATE TRIGGER trg_demo_users_after_insert'),
+    'database structure export missing trigger',
+  );
+
+  // 同一弹窗切到数据页：全部表 → SQL INSERT 脚本。
+  const dataExportPath = join(workDirectory, 'data-export.sql');
+  await stubSaveDialog(dataExportPath);
+  await page.getByRole('tab', { name: '数据', exact: true }).click();
+  await page.getByRole('button', { name: '导出数据', exact: true }).click();
+  await page.waitForFunction(
+    (path) => document.querySelector('.database-export-result')?.textContent?.includes(path) ?? false,
+    dataExportPath,
+    { timeout: 20000 },
+  );
+  const dataExport = readFileSync(dataExportPath, 'utf8');
+  assert(
+    dataExport.includes('INSERT INTO "demo_users"'),
+    'database data export missing INSERT',
+  );
+  assert(
+    dataExport.includes('-- 表 demo_users'),
+    'database data export missing table header',
+  );
+
+  // 结构 + 数据：同一文件先 DDL 后 INSERT。
+  const fullExportPath = join(workDirectory, 'full-export.sql');
+  await stubSaveDialog(fullExportPath);
+  await page.getByRole('tab', { name: '结构 + 数据', exact: true }).click();
+  await page
+    .getByRole('button', { name: '导出结构与数据', exact: true })
+    .click();
+  await page.waitForFunction(
+    (path) => document.querySelector('.database-export-result')?.textContent?.includes(path) ?? false,
+    fullExportPath,
+    { timeout: 20000 },
+  );
+  const fullExport = readFileSync(fullExportPath, 'utf8');
+  assert(
+    fullExport.startsWith('-- DBCraft 数据库结构与数据导出'),
+    'combined export missing combined header',
+  );
+  assert(
+    fullExport.includes('CREATE TABLE demo_users'),
+    'combined export missing structure',
+  );
+  assert(
+    fullExport.includes('INSERT INTO "demo_users"'),
+    'combined export missing data',
+  );
+  await page
+    .locator('.database-export-modal .modal-footer')
+    .getByRole('button', { name: '关闭', exact: true })
+    .click();
+  await page.waitForFunction(() => !document.querySelector('.database-export-modal'), null, {
+    timeout: 5000,
+  });
+
+  // 大文本分块保存：首块弹一次保存对话框，后续块按顺序追加。
+  const chunkedExportPath = join(workDirectory, 'chunked-export.txt');
+  await stubSaveDialog(chunkedExportPath);
+  const chunkedResult = await page.evaluate(async () => {
+    const api = window.dbcraft;
+    const requestId = 'e2e-chunked-check';
+    const first = await api.export.saveChunk({
+      requestId,
+      suggestedName: 'chunked-export.txt',
+      content: 'AAA',
+      final: false,
+    });
+    const second = await api.export.saveChunk({
+      requestId,
+      content: 'BBB',
+      final: true,
+    });
+    return { first, second };
+  });
+  assert(chunkedResult.first.ok, 'first chunked save failed');
+  assert(chunkedResult.second.ok, 'second chunked save failed');
+  assert(
+    readFileSync(chunkedExportPath, 'utf8') === 'AAABBB',
+    'chunked save content mismatch',
+  );
 
   // MOD-04 Phase 3：新建表页签 → DDL 预览 → 执行 → 对象树刷新。
   await page.locator('.connection-object-actions .icon-btn[title="新建表"]').click();

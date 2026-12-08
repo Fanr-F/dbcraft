@@ -136,7 +136,8 @@ interface SidebarProps {
     name: string,
   ) => void;
   onRunScript: () => void;
-  onGenerateDatabaseDdl: (connectionId: string) => void;
+  /** 数据库结构/数据导出；SQLite 从连接菜单带入 main。 */
+  onExportDatabase: (connectionId: string, database: string) => void;
   onExportConnection: (connectionId: string) => void;
   onExportAllConnections: () => void;
   onImportConnections: () => void;
@@ -233,7 +234,7 @@ export function Sidebar({
   onNewTableExtra,
   onViewTableExtraSql,
   onRunScript,
-  onGenerateDatabaseDdl,
+  onExportDatabase,
   onExportConnection,
   onExportAllConnections,
   onImportConnections,
@@ -1009,6 +1010,10 @@ export function Sidebar({
               onSelect: () => onNewView(target.database, connectionId),
             },
             {
+              label: '导出数据库…',
+              onSelect: () => onExportDatabase(connectionId, target.database),
+            },
+            {
               label: '刷新此库对象',
               onSelect: () => {
                 collapseExtrasFor(connectionId);
@@ -1321,11 +1326,14 @@ export function Sidebar({
               label: '复制连接名',
               onSelect: () => copyText(menu.connection.input.name),
             },
-            {
-              label: '生成库级 DDL',
-              disabled: menu.connection.id !== activeConnectionId,
-              onSelect: () => onGenerateDatabaseDdl(menu.connection.id),
-            },
+            ...(menu.connection.input.type === 'sqlite'
+              ? [
+                  {
+                    label: '导出数据库…',
+                    onSelect: () => onExportDatabase(menu.connection.id, 'main'),
+                  },
+                ]
+              : []),
             {
               label: '导出连接配置',
               onSelect: () => onExportConnection(menu.connection.id),

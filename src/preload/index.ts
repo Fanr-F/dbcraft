@@ -116,6 +116,7 @@ const api: DBCraftApi = {
   },
   export: {
     save: (request) => ipcRenderer.invoke(IPC_CHANNELS.exportSave, request),
+    saveChunk: (request) => ipcRenderer.invoke(IPC_CHANNELS.exportSaveChunk, request),
     saveXlsx: (request) => ipcRenderer.invoke(IPC_CHANNELS.exportSaveXlsx, request),
     streamCsv: (request) => ipcRenderer.invoke(IPC_CHANNELS.exportStreamCsv, request),
     cancelStream: (requestId) =>

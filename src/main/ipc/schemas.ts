@@ -263,8 +263,17 @@ export const agentScriptSchema = z.object({
 });
 
 export const exportSaveSchema = z.object({
-  suggestedName: z.string().trim().min(1).max(120),
+  suggestedName: z.string().trim().min(1).max(255),
   content: z.string().max(50_000_000),
+});
+
+/** 分块保存：单块 4 MB，避免 50 MB 单条 IPC 上限。 */
+export const exportSaveChunkSchema = z.object({
+  requestId: z.string().min(1).max(128),
+  suggestedName: z.string().trim().min(1).max(255).optional(),
+  content: z.string().max(4_500_000).optional(),
+  final: z.boolean().optional(),
+  abort: z.boolean().optional(),
 });
 
 const xlsxCellSchema = z.union([

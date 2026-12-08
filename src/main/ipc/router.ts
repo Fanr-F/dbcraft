@@ -5,6 +5,7 @@ import type {
   IpcMainInvokeEvent,
   OpenDialogOptions,
 } from 'electron';
+import { createWriteStream, rmSync, type WriteStream } from 'node:fs';
 import { writeFile, readFile, readdir, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -27,6 +28,7 @@ import {
   type DiagnosticsExportResult,
   type DiagnosticsOpenResult,
   type DiagnosticsRestoreResult,
+  type ExportSaveChunkResult,
   type ExportSaveResult,
   type ExportStreamResult,
   type HistoryListResult,
@@ -60,6 +62,7 @@ import {
   connectionTestSchema,
   ddlExecuteSchema,
   ddlGetSchema,
+  exportSaveChunkSchema,
   exportSaveSchema,
   exportStreamSchema,
   exportStreamCancelSchema,
@@ -138,7 +141,43 @@ import { streamTableCsv } from '../export/stream-csv';
 let mainWindow: BrowserWindow | null = null;
 let closeApproved = false;
 const canceledExports = new Set<string>();
+/** 分块文本导出：一次保存会话对应一个已打开的写流。 */
+const openTextExports = new Map<
+  string,
+  { stream: WriteStream; filePath: string; bytes: number }
+>();
 const log = createLogger('ipc');
+
+function writeTextChunk(stream: WriteStream, text: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    stream.write(text, 'utf8', (error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
+function endTextStream(stream: WriteStream): Promise<void> {
+  return new Promise((resolve, reject) => {
+    stream.end(() => resolve());
+    stream.once('error', reject);
+  });
+}
+
+function abortTextExport(requestId: string): void {
+  const entry = openTextExports.get(requestId);
+  if (!entry) return;
+  openTextExports.delete(requestId);
+  entry.stream.destroy();
+  rmSync(entry.filePath, { force: true });
+}
+
+/** 退出前清理未完成的文本导出，避免留下半截文件。 */
+export function abortAllTextExports(): void {
+  for (const requestId of [...openTextExports.keys()]) {
+    abortTextExport(requestId);
+  }
+}
 
 /** 只接受主窗口主框架发起的 IPC，避免子帧/其他 WebContents 触碰数据库。 */
 export function bindMainWindow(window: BrowserWindow): void {
@@ -730,6 +769,104 @@ export function registerIpcHandlers(): void {
         log.info('结果已导出', { extension, bytes: content.length });
         return { ok: true, path: filePath };
       } catch (error) {
+        return {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
+  );
+
+  handle(
+    IPC_CHANNELS.exportSaveChunk,
+    async (_event, rawInput: unknown): Promise<ExportSaveChunkResult> => {
+      const parsed = exportSaveChunkSchema.safeParse(rawInput);
+      if (!parsed.success) {
+        return { ok: false, message: '分块导出参数无效。' };
+      }
+      const { requestId, suggestedName, content, final, abort } = parsed.data;
+
+      if (abort) {
+        abortTextExport(requestId);
+        return { ok: true };
+      }
+
+      if (suggestedName) abortTextExport(requestId);
+      const existing = openTextExports.get(requestId);
+
+      if (!existing) {
+        if (!suggestedName) {
+          return { ok: false, message: '分块导出缺少文件名。' };
+        }
+        if (content === undefined) {
+          return { ok: false, message: '分块导出缺少内容。' };
+        }
+
+        const dot = suggestedName.lastIndexOf('.');
+        const extension = dot >= 0 ? suggestedName.slice(dot + 1).toLowerCase() : 'txt';
+        const options = {
+          title: '导出结果',
+          defaultPath: suggestedName,
+          filters: [{ name: '导出文件', extensions: [extension] }],
+        };
+        const result = mainWindow
+          ? await dialog.showSaveDialog(mainWindow, options)
+          : await dialog.showSaveDialog(options);
+        if (result.canceled || !result.filePath) {
+          return { ok: false, canceled: true, message: '已取消导出。' };
+        }
+
+        let filePath = result.filePath;
+        if (!/\.\w+$/i.test(filePath)) {
+          filePath = `${filePath}.${extension}`;
+        }
+
+        const stream = createWriteStream(filePath, 'utf8');
+        // 避免空闲时 'error' 事件没有监听器；写入错误仍由 write 回调上报。
+        stream.on('error', (error) => {
+          log.warn('分块导出写入失败', {
+            requestId,
+            code: (error as NodeJS.ErrnoException).code,
+          });
+        });
+
+        try {
+          await writeTextChunk(stream, content);
+          if (final) {
+            await endTextStream(stream);
+            log.info('结果已分块导出', { bytes: content.length });
+            return { ok: true, path: filePath };
+          }
+          openTextExports.set(requestId, {
+            stream,
+            filePath,
+            bytes: content.length,
+          });
+          return { ok: true };
+        } catch (error) {
+          stream.destroy();
+          rmSync(filePath, { force: true });
+          return {
+            ok: false,
+            message: error instanceof Error ? error.message : String(error),
+          };
+        }
+      }
+
+      try {
+        if (content) {
+          await writeTextChunk(existing.stream, content);
+          existing.bytes += content.length;
+        }
+        if (final) {
+          await endTextStream(existing.stream);
+          openTextExports.delete(requestId);
+          log.info('结果已分块导出', { bytes: existing.bytes });
+          return { ok: true, path: existing.filePath };
+        }
+        return { ok: true };
+      } catch (error) {
+        abortTextExport(requestId);
         return {
           ok: false,
           message: error instanceof Error ? error.message : String(error),
