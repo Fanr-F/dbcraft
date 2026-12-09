@@ -23,7 +23,7 @@ const mssqlXml = `<?xml version="1.0" encoding="utf-16"?>
   <BatchSequence>
     <Batch>
       <Statements>
-        <StmtSimple StatementText="SELECT u.id, o.total FROM users u JOIN orders o ON o.user_id = u.id WHERE u.email = @email" StatementId="1" StatementCompId="1" StatementType="SELECT" StatementSubTreeCost="0.0032831" StatementEstRows="42">
+        <StmtSimple StatementText="SELECT u.id, o.total FROM users u JOIN orders o ON o.user_id = u.id WHERE u.email = @email" StatementId="1" StatementCompId="1" StatementType="SELECT" StatementSubTreeCost="0.1133" StatementEstRows="42">
           <QueryPlan DegreeOfParallelism="1" CachedPlanSize="32" CompileTime="12" CompileCPU="12" CompileMemory="256">
             <MissingIndexes>
               <MissingIndexGroup Impact="91.5">
@@ -34,7 +34,7 @@ const mssqlXml = `<?xml version="1.0" encoding="utf-16"?>
                 </MissingIndex>
               </MissingIndexGroup>
             </MissingIndexes>
-            <RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="42" EstimateIO="0" EstimateCPU="0.0001" AvgRowSize="45" EstimatedTotalSubtreeCost="0.0032" Parallel="0" EstimateRebinds="0" EstimateRewinds="0">
+            <RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="42" EstimateIO="0" EstimateCPU="0.0001" AvgRowSize="45" EstimatedTotalSubtreeCost="0.1133" Parallel="0" EstimateRebinds="0" EstimateRewinds="0">
               <OutputList><ColumnReference Database="[db]" Schema="[dbo]" Table="[users]" Column="id" /></OutputList>
               <NestedLoops Optimized="0">
                 <RelOp NodeId="1" PhysicalOp="Index Seek" LogicalOp="Index Seek" EstimateRows="1" EstimateIO="0.003" EstimateCPU="0.0001" AvgRowSize="45" EstimatedTotalSubtreeCost="0.0031" Parallel="0">
@@ -74,7 +74,29 @@ assert.ok(
   mssqlTree.root.children[1]?.warnings.includes('隐式转换影响计划'),
   'MSSQL convert warning should be translated',
 );
-assert.equal(mssqlTree.root.costPercent, 100);
+// MSSQL 成本占比按 SSMS 的方式计算：运算符自身代价 = 子树代价 − 子节点子树代价。
+// Showplan 的 EstimateIO/EstimateCPU 是单次执行代价，内侧节点重复执行时会全部显示 0%。
+assert.ok(
+  Math.abs((mssqlTree.root.costPercent ?? 0) - 0.1765) < 0.01,
+  `root cost percent should use subtree difference, got ${mssqlTree.root.costPercent}`,
+);
+assert.ok(
+  Math.abs((mssqlTree.root.children[0]?.costPercent ?? 0) - 2.7361) < 0.01,
+  `leaf cost percent should use subtree difference, got ${mssqlTree.root.children[0]?.costPercent}`,
+);
+assert.ok(
+  Math.abs((mssqlTree.root.children[1]?.costPercent ?? 0) - 97.0874) < 0.01,
+  `scan cost percent should use subtree difference, got ${mssqlTree.root.children[1]?.costPercent}`,
+);
+assert.equal(
+  mssqlTree.root.details.find((item) => item.label === '估算运算代价')?.value,
+  '0.0002',
+  'operator cost detail should be present',
+);
+assert.ok(
+  Math.abs((mssqlTree.root.operatorCost ?? 0) - 0.0002) < 1e-9,
+  'root operator cost should be subtree difference',
+);
 assert.equal(mssqlTree.root.children.length, 2);
 assert.ok(
   mssqlTree.summary.some((item) => item.label === '语句类型' && item.value === 'SELECT'),

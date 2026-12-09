@@ -178,13 +178,8 @@ try {
     'MySQL plan should render graph edges',
   );
   assert(
-    (
-      (await page
-        .getByRole('button', { name: '显示', exact: true })
-        .first()
-        .getAttribute('title')) ?? ''
-    ).includes('JSON'),
-    'MySQL raw plan viewer should use JSON',
+    (await page.getByRole('button', { name: '显示', exact: true }).count()) === 0,
+    'raw plan text button should be removed',
   );
   await page.locator('.explain-subtab', { hasText: '原始' }).click();
   await page.waitForFunction(

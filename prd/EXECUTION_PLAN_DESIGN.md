@@ -246,11 +246,8 @@ resultViews[tabId] = 'results' | 'plan';
 - 显示主进程返回的原始 Showplan XML / MySQL JSON；
 - 解析失败时自动切到「原始」并提示「计划已返回，但结构解析失败，可查看原始计划」；
 - 超过 5 MB 时默认只显示前 1 MB，提供「显示全部」；
-- 每个计划块标题提供「显示」按钮，按数据库实际返回的 `ExplainResult.format` 决定展示格式：
-  MSSQL Showplan XML、MySQL / MariaDB JSON、`EXPLAIN ANALYZE` 文本、传统 `EXPLAIN` / SQLite
-  表格计划（`toCsv` 生成 CSV）；点击后通过 `openQueryForConnection` 在当前连接/当前库打开
-  新查询标签（标题如「执行计划 XML · 语句 1」），内容不重新拼装（W-20261209-08）。
-- 「导出 SVG」与「显示」并排放在计划块标题，避免在图形内增加遮挡节点。
+- 计划块标题只提供「导出 SVG」，避免在图形内增加遮挡节点；原始计划文本不再通过
+  「显示」按钮在新标签页打开（W-20261209-11），需要时用原始视图的「复制 / 保存为文件」。
 
 MySQL 传统表格 `EXPLAIN` 没有树结构时，不显示「图形 / 树」，直接复用 `ResultGrid` 显示列 / 行，并在标题栏标注「表格计划」。
 
@@ -662,7 +659,9 @@ export interface ExplainPlanNode {
   estimatedRows?: number;
   /** 估算总代价（子树）。 */
   estimatedCost?: number;
-  /** 代价占比 0～100，按根节点子树代价归一化。 */
+  /** MSSQL：运算符自身代价（子树代价 − 子节点子树代价，含重复执行摊销）。 */
+  operatorCost?: number;
+  /** 代价占比 0～100；MSSQL 按运算符自身代价 / 语句总代价，其他方言按子树代价归一化。 */
   costPercent?: number;
   /** 实际计划的运行数据；估计计划为空。 */
   actualRows?: number;
@@ -713,7 +712,7 @@ export function normalizeMysqlExplainJson(json: string): ExplainPlanTree;
 4. 取属性：`PhysicalOp`、`LogicalOp`、`EstimateRows`、`EstimatedTotalSubtreeCost`、`AvgRowSize`、`Parallel`；
 5. 对象：在子树中找 `Object` 的 `Database`/`Schema`/`Table`/`Index`/`Alias`；
 6. 警告：`Warnings` 下的元素名（如 `NoJoinPredicate`、`ColumnsWithNoStatistics`、`SpillToTempDb`、`PlanAffectingConvert`）转成可读文本；`MissingIndexes` / `MissingIndexGroup` / `ColumnGroup` 解析为「缺失索引建议」（表、Impact、EQUALITY/INEQUALITY/INCLUDE 列，并生成 `CREATE NONCLUSTERED INDEX` 建议 SQL）；
-7. 代价占比：`node.estimatedCost / root.estimatedCost * 100`，根为 100%；
+7. 代价占比：MSSQL 与 SSMS 的「成本 %」一致，运算符自身代价 = 本节点 `EstimatedTotalSubtreeCost` − 所有直接子节点的 `EstimatedTotalSubtreeCost`，再除以根节点 `EstimatedTotalSubtreeCost`（语句总代价）；根节点不再固定 100%。不能直接用 `EstimateIO + EstimateCPU`：它们是单次执行代价，嵌套循环内侧节点按 rebinds 重复执行时会全部显示 0%。MySQL / SQLite 没有同等语义，仍按 `node.estimatedCost / root.estimatedCost * 100` 归一化；
 8. 解析失败（非法 XML、结构变化）时返回 `parseError`，UI 自动切到原始计划。
 
 实际计划（P1）额外读 `RunTimeInformation/RunTimeCountersPerThread` 的 `ActualRows`、`ActualElapsedms`，多线程时求和。
@@ -922,7 +921,7 @@ ExplainPlanView
   - DAG 共享节点只布局一次、仍保留多条边；
   - 环保护（异常数据不死循环）；
   - 多根纵向堆叠、坐标/边界不为负；
-  - 边宽随行数缩放、根节点代价占比 100%。
+  - 边宽随行数缩放；MSSQL 代价占比按运算符自身代价计算（与 SSMS 一致），其他方言根节点占比 100%。
 - token/大小限制：超大原始文本的截断逻辑。
 
 样本计划放 `scripts/fixtures/explain/`（真实实例导出后脱敏：去掉库名/表名/用户名中的敏感信息）。
@@ -965,7 +964,6 @@ ExplainPlanView
 - [ ] 「对比上次」：第二次计划后出现按钮，指标表显示节点数/代价/行数/警告/缺失索引变化，SQL 改变时有提示。
 - [ ] 节点搜索与代价过滤：匹配节点高亮、非匹配/低代价节点压暗；选中节点的子树保持可见。
 - [ ] 计划块标题「导出 SVG」：导出当前语句完整计划（不依赖图形缩放/折叠状态）。
-- [ ] 计划块标题「显示」：在新标签页打开原始计划文本；MSSQL 为 XML，MySQL/MariaDB JSON 为 JSON，`EXPLAIN ANALYZE` 为文本，传统 `EXPLAIN` / SQLite 表格为 CSV，内容与数据库返回一致。
 - [ ] 大计划（>1000 节点）自动折叠深层节点，「展开全部」可恢复；图形导出 SVG 可被浏览器打开。
 - [ ] 图形视图：拖拽/滚动条平移、滚轮缩放、双击空白适配视图、折叠子树、点击节点联动详情；放大后出现左右/上下滚动条，能滚动看到最右侧节点；图形内没有浮动控件条遮挡节点。
 - [ ] MSSQL 并行计划：摘要显示「并行计划 是/否」，并行节点显示「并行」徽标，计划块显示「并行」/「并行 ×DOP」；实际计划显示并行度，估计计划通常只显示「并行」。

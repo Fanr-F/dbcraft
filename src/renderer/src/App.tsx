@@ -1830,21 +1830,6 @@ export default function App() {
     await openTabSession(tab, connectionId, database);
   };
 
-  /** 执行计划「显示」：把原始 XML/JSON/CSV 文本作为新查询标签打开，便于查看与复制。 */
-  const showPlanText = (text: string, title: string) => {
-    const connection = activeConnection;
-    if (!connection) {
-      showNotice('info', '当前标签没有绑定连接，无法打开计划文本。');
-      return;
-    }
-    const configured =
-      connection.input.type === 'sqlite'
-        ? 'main'
-        : connection.input.database.trim() || undefined;
-    const database = currentDatabaseByTab[activeTab.id] || configured;
-    void openQueryForConnection(connection.id, text, title, database);
-  };
-
   const openTableFromBrowse = (connectionId: string, name: string, database?: string) => {
     const connection = connections.find((item) => item.id === connectionId);
     if (!connection) return;
@@ -6336,7 +6321,6 @@ export default function App() {
             if (mode) setExplainMode(mode);
             void explainQuery(activeTab, sql, mode ?? explainMode);
           }}
-          onShowPlanText={showPlanText}
           running={running}
           connectionType={activeConnection?.input.type ?? null}
           snippets={settings.snippets}

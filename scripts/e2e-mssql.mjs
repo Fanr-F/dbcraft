@@ -219,29 +219,21 @@ try {
     (await page.locator('.plan-node-cost').count()) >= 1,
     'expected cost percentages in plan nodes',
   );
+  const costPercents = (await page.locator('.plan-node-cost').allInnerTexts()).map(
+    (text) => Number.parseInt(text, 10),
+  );
+  assert(
+    costPercents.some((value) => Number.isFinite(value) && value > 0),
+    `expected a non-zero cost percentage, got ${costPercents.join(',')}`,
+  );
   assert(
     (await page.locator('.explain-summary-line').innerText()).includes('并行计划'),
     'plan summary should show parallel status',
   );
-  const showRawPlan = page.getByRole('button', { name: '显示', exact: true }).first();
   assert(
-    ((await showRawPlan.getAttribute('title')) ?? '').includes('XML'),
-    'MSSQL raw plan viewer should use XML',
+    (await page.getByRole('button', { name: '显示', exact: true }).count()) === 0,
+    'raw plan text button should be removed',
   );
-  await showRawPlan.click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.tab.is-active')?.textContent?.includes('执行计划 XML') ??
-      false,
-    null,
-    { timeout: 15000 },
-  );
-  assert(
-    (await page.locator('.cm-content').innerText()).includes('<ShowPlanXML'),
-    'plan text tab should contain Showplan XML',
-  );
-  await page.locator('.tab.is-active .tab-close').click();
-  await page.waitForSelector('.plan-graph .plan-node', { timeout: 10000 });
   await page.locator('.explain-subtab', { hasText: '树' }).click();
   await page.waitForSelector('.plan-tree-row', { timeout: 5000 });
   await page.locator('.explain-subtab', { hasText: '原始' }).click();

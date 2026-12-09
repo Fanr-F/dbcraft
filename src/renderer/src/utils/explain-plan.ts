@@ -19,7 +19,9 @@ export interface ExplainPlanNode {
   estimatedRows?: number;
   /** 估算子树代价。 */
   estimatedCost?: number;
-  /** 代价占比 0～100，按根节点子树代价归一化。 */
+  /** MSSQL：运算符自身代价（子树代价 − 子节点子树代价，含重复执行摊销）。 */
+  operatorCost?: number;
+  /** 代价占比 0～100；MSSQL 按运算符自身代价 / 语句总代价，其他方言按子树代价归一化。 */
   costPercent?: number;
   /** 实际计划的运行数据；估计计划为空。 */
   actualRows?: number;
@@ -685,14 +687,47 @@ function emptyNode(operation: string, detail: string): ExplainPlanNode {
   };
 }
 
-function applyCostPercent(root: ExplainPlanNode): void {
+function formatCostNumber(value: number): string {
+  return String(Number(value.toPrecision(6)));
+}
+
+/**
+ * 计算节点代价占比。
+ *
+ * - `operator`（MSSQL）：与 SSMS 的「成本 %」一致，运算符自身代价 =
+ *   本节点 `EstimatedTotalSubtreeCost` − 所有直接子节点的 `EstimatedTotalSubtreeCost`。
+ *   Showplan 的 `EstimateIO` / `EstimateCPU` 是**单次执行**代价，嵌套循环内侧节点
+ *   会按 rebinds 重复执行；直接用这两个属性会让内侧节点全部显示 0%。
+ * - `subtree`（MySQL / SQLite）：保留原有的子树代价归一化。
+ */
+function applyCostPercent(
+  root: ExplainPlanNode,
+  mode: 'operator' | 'subtree' = 'subtree',
+): void {
   const total = root.estimatedCost;
   if (!total || total <= 0) return;
   const visit = (node: ExplainPlanNode) => {
-    if (node.estimatedCost !== undefined) {
+    let ownCost: number | undefined;
+    if (mode === 'operator' && node.estimatedCost !== undefined) {
+      const childrenCost = node.children.reduce(
+        (sum, child) => sum + (child.estimatedCost ?? 0),
+        0,
+      );
+      ownCost = Math.max(0, node.estimatedCost - childrenCost);
+      node.operatorCost = ownCost;
+      if (!node.details.some((detail) => detail.label === '估算运算代价')) {
+        node.details.push({
+          label: '估算运算代价',
+          value: formatCostNumber(ownCost),
+        });
+      }
+    } else {
+      ownCost = node.estimatedCost;
+    }
+    if (ownCost !== undefined) {
       node.costPercent = Math.max(
         0,
-        Math.min(100, (node.estimatedCost / total) * 100),
+        Math.min(100, (ownCost / total) * 100),
       );
     }
     node.children.forEach(visit);
@@ -745,9 +780,10 @@ export function explainNodeMatchesQuery(
 function normalizeRoots(
   roots: ExplainPlanNode[],
   summary: Array<{ label: string; value: string }>,
+  costMode: 'operator' | 'subtree' = 'subtree',
 ): ExplainPlanTree {
   if (roots.length === 1) {
-    applyCostPercent(roots[0]!);
+    applyCostPercent(roots[0]!, costMode);
     return {
       root: roots[0]!,
       summary: [
@@ -763,7 +799,7 @@ function normalizeRoots(
     details: [{ label: '计划数', value: String(roots.length) }],
     children: roots,
   };
-  roots.forEach(applyCostPercent);
+  roots.forEach((root) => applyCostPercent(root, costMode));
   return {
     root: batch,
     summary: [...summary, { label: '计划数', value: String(roots.length) }],
@@ -955,7 +991,7 @@ export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
   if (!parallel && nonParallelReason) {
     summary.push({ label: '未并行原因', value: nonParallelReason });
   }
-  const tree = normalizeRoots(roots, summary);
+  const tree = normalizeRoots(roots, summary, 'operator');
   tree.parallel = parallel;
   if (degreeOfParallelism !== undefined && degreeOfParallelism > 1) {
     tree.degreeOfParallelism = degreeOfParallelism;

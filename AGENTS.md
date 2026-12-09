@@ -218,11 +218,9 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   根在左、叶子在右的 tidy tree 布局；`ExplainPlanGraph` 用 DOM 卡片 + SVG 连线（方案 A），
   不引入 React Flow / dagre / elkjs。MSSQL 的 `MissingIndexes` 在 `normalizeMssqlShowplan` 里
   解析为建议 SQL（只展示/复制，不自动执行）；原始计划支持复制与 `saveExportText` 保存
-  （`.sqlplan` / `.json` / `.txt`）。计划块标题的「显示」必须按 `ExplainResult.format` 选展示格式：
-  MSSQL Showplan → XML，MySQL/MariaDB JSON → JSON，`EXPLAIN ANALYZE` → TXT，
-  传统 `EXPLAIN` / SQLite 表格 → `toCsv` 的 CSV；点击后经 `onShowPlanText` →
-  `App.showPlanText` → `openQueryForConnection` 在当前连接/当前库打开新标签，不要在渲染层改写
-  计划内容，也不要改回保存文件（W-20261209-08）。计划页支持「对比上次」（`PlanCompareView`，比较节点数/代价/
+  （`.sqlplan` / `.json` / `.txt`）。计划块标题只保留「导出 SVG」，不再提供把原始计划文本
+  打开成新标签的「显示」按钮（W-20261209-11）；原始计划在「原始」视图查看/复制/保存，
+  不要重新引入 `onShowPlanText` / `App.showPlanText` 或在渲染层改写计划内容。计划页支持「对比上次」（`PlanCompareView`，比较节点数/代价/
   行数/警告/缺失索引与新增/移除节点）、节点搜索与代价阈值过滤（只加 class，不改布局）、
   选中节点的子树高亮；>1000 节点自动折叠深层节点；图形视图用 `utils/plan-svg.ts` 直接导出
   SVG，不序列化 DOM。`ExplainPlanGraph` 的平移走原生滚动的 `scrollLeft/scrollTop`（`.plan-graph-viewport`），
@@ -243,6 +241,11 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   Predicate/Residual/SeekPredicates/HashKeys/OrderBy/GroupBy/OutputList/OuterReferences/DefinedValues、
   RunTime 每线程汇总（CPU/读取/执行次数/线程）和 QueryPlan 的 QueryTimeStats/MemoryGrantInfo/WaitStats
   摘要；不要在组件里重新抠 XML，也不要只展示 Parallel 0/1（W-20261209-09）。
+  MSSQL 节点的「代价占比」模拟 SSMS：`operatorCost = 本节点 EstimatedTotalSubtreeCost − 直接子节点子树代价之和`，
+  `costPercent = operatorCost / 根节点 EstimatedTotalSubtreeCost`，根节点不再是固定 100%；
+  MySQL / SQLite 保留子树代价归一化。不要改用 `EstimateIO + EstimateCPU`——它们是**单次执行**代价，
+  嵌套循环内侧节点按 rebinds 重复执行时会全部显示 0%。Showplan 本身没有百分比字段，
+  不要声称数据库直接返回了百分比（W-20261209-12）。
   改动后跑 `npm run test:explain-plan`、`npm run typecheck`、`npm run e2e:sqlite`；
   MSSQL/MySQL 计划改动再跑 `check:mssql-explain` / `check:mysql`。
 - 数据库导出（结构 / 数据）：入口是非 SQLite 的数据库右键「导出数据库…」，以及连接右键同名入口

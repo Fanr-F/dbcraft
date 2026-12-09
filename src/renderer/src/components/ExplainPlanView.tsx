@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ExplainFormat, QueryError } from '@shared/ipc-contract';
 import { explainQueryError } from '@shared/errors';
-import { toCsv } from '@shared/export/formats';
 import { saveExportText } from '../utils/export-save';
 import { Icon } from './Icon';
 import { ResultGrid } from '../features/grid/ResultGrid';
@@ -24,8 +23,6 @@ interface ExplainPlanViewProps {
   view: PlanView;
   onViewChange: (view: PlanView) => void;
   onExplain: (sql?: string) => void;
-  /** 在新标签页中以文本形式打开原始执行计划（XML / JSON / CSV / TXT）。 */
-  onShowPlanText: (text: string, title: string) => void;
   theme: 'dark' | 'light';
 }
 
@@ -69,25 +66,6 @@ function rawPlanExtension(format: ExplainFormat | undefined): string {
   if (format === 'mssql-showplan-xml') return 'sqlplan';
   if (format === 'mysql-explain-json') return 'json';
   return 'txt';
-}
-
-/**
- * 计划块标题「显示」的格式：按数据库实际返回格式决定。
- * MSSQL → XML，MySQL JSON / MariaDB → JSON，EXPLAIN ANALYZE → TXT，
- * 传统 EXPLAIN / SQLite 表格 → CSV。
- */
-function rawPlanFormatLabel(
-  statement: NormalizedExplainStatement,
-): string | null {
-  const plan = statement.plan;
-  if (!plan) return null;
-  if (plan.text) {
-    if (plan.format === 'mssql-showplan-xml') return 'XML';
-    if (plan.format === 'mysql-explain-json') return 'JSON';
-    return 'TXT';
-  }
-  if (plan.table ?? statement.table) return 'CSV';
-  return null;
 }
 
 function RawPlan({ text, format }: { text: string; format?: ExplainFormat }) {
@@ -293,7 +271,6 @@ export function ExplainPlanView({
   view,
   onViewChange,
   onExplain,
-  onShowPlanText,
   theme,
 }: ExplainPlanViewProps) {
   const [selected, setSelected] = useState<{
@@ -381,23 +358,6 @@ export function ExplainPlanView({
           error instanceof Error ? error.message : '导出失败',
       }));
     }
-  };
-
-  const showRawPlan = (statement: NormalizedExplainStatement) => {
-    const label = rawPlanFormatLabel(statement);
-    const plan = statement.plan;
-    if (!label || !plan) return;
-    const table = plan.table ?? statement.table;
-    const content =
-      plan.text && plan.text.length > 0
-        ? plan.text
-        : table
-          ? toCsv(table.columns, table.rows)
-          : '';
-    onShowPlanText(
-      content,
-      `执行计划 ${label} · 语句 ${statement.index + 1}`,
-    );
   };
 
   const firstTree = normalized.find((item) => item.tree)?.tree ?? null;
@@ -663,7 +623,6 @@ export function ExplainPlanView({
         {normalized.map((statement) => {
           const badge = statementBadge(statement);
           const collapsed = collapsedBlocks.has(statement.index);
-          const rawLabel = rawPlanFormatLabel(statement);
           return (
             <section
               key={`${statement.index}-${statement.sql.slice(0, 24)}`}
@@ -720,16 +679,6 @@ export function ExplainPlanView({
                     onClick={() => void exportPlanSvg(statement)}
                   >
                     导出 SVG
-                  </button>
-                )}
-                {rawLabel && (
-                  <button
-                    type="button"
-                    className="btn explain-block-export"
-                    title={`在标签页中显示原始计划（${rawLabel}）`}
-                    onClick={() => showRawPlan(statement)}
-                  >
-                    显示
                   </button>
                 )}
                 {exportStatus[statement.index] && (

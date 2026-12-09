@@ -778,13 +778,8 @@ try {
     'SQLite execution plan should render as a table',
   );
   assert(
-    (
-      (await page
-        .getByRole('button', { name: '显示', exact: true })
-        .first()
-        .getAttribute('title')) ?? ''
-    ).includes('CSV'),
-    'SQLite raw plan viewer should use CSV',
+    (await page.getByRole('button', { name: '显示', exact: true }).count()) === 0,
+    'raw plan text button should be removed',
   );
 
   // 多语句：逐条分析、按语句堆叠；中间失败不影响后续。

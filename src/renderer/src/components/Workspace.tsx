@@ -190,7 +190,6 @@ interface WorkspaceProps {
   explainMode: ExplainMode;
   onExplainModeChange: (mode: ExplainMode) => void;
   onExplain: (sql?: string, mode?: ExplainMode) => void;
-  onShowPlanText: (text: string, title: string) => void;
   running: boolean;
   connectionType: DatabaseType | null;
   /** SQL 片段；补全弹层与直接 Tab 展开共用。 */
@@ -326,7 +325,6 @@ export function Workspace({
   explainMode,
   onExplainModeChange,
   onExplain,
-  onShowPlanText,
   running,
   connectionType,
   snippets,
@@ -1374,7 +1372,6 @@ export function Workspace({
             view={planView}
             onViewChange={onPlanViewChange}
             onExplain={(sql) => onExplain(sql)}
-            onShowPlanText={onShowPlanText}
             theme={theme}
           />
         )}
