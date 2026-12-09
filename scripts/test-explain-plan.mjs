@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import {
   normalizeExplainScript,
   normalizeMssqlShowplan,
+  normalizeMysqlAnalyzeText,
   normalizeMysqlExplainJson,
 } from '../src/renderer/src/utils/explain-plan.ts';
 import { layoutExplainPlan } from '../src/renderer/src/utils/plan-layout.ts';
 import {
+  isActualExplainStatement,
   isExplainJsonUnsupported,
   isShowplanPermissionError,
   stripExplainSemicolon,
@@ -107,6 +109,42 @@ const badXml = normalizeMssqlShowplan('<ShowPlanXML><broken>');
 assert.ok(badXml.parseError, 'invalid XML should return parseError');
 const badJson = normalizeMysqlExplainJson('{ not json');
 assert.ok(badJson.parseError, 'invalid JSON should return parseError');
+
+// MySQL 8.0.18+ EXPLAIN ANALYZE 的缩进树文本
+const analyzeText = `-> Limit: 1 row(s)  (cost=0.65 rows=1) (actual time=1.31..1.31 rows=1 loops=1)
+    -> Table scan on users  (cost=0.25 rows=1) (actual time=0.10..0.20 rows=1 loops=1)`;
+const analyzeTree = normalizeMysqlAnalyzeText(analyzeText);
+assert.equal(analyzeTree.parseError, undefined, 'EXPLAIN ANALYZE tree should parse');
+assert.equal(analyzeTree.root.operation.startsWith('Limit'), true);
+assert.equal(analyzeTree.root.children[0]?.object, 'users');
+assert.equal(analyzeTree.root.children[0]?.actualRows, 1);
+assert.equal(analyzeTree.root.children[0]?.actualTimeMs, 0.2);
+assert.equal(analyzeTree.root.children[0]?.estimatedRows, 1);
+const badAnalyze = normalizeMysqlAnalyzeText('');
+assert.ok(badAnalyze.parseError, 'empty EXPLAIN ANALYZE should return parseError');
+
+// MariaDB ANALYZE FORMAT=JSON 的实际运行字段
+const mariaActual = normalizeMysqlExplainJson(
+  JSON.stringify({
+    query_block: {
+      select_id: 1,
+      r_total_time_ms: 3.2,
+      table: {
+        table_name: 'items',
+        access_type: 'ref',
+        key: 'PRIMARY',
+        rows_examined_per_scan: 1,
+        r_rows: 2,
+        r_total_time_ms: 1.5,
+        r_loops: 1,
+        cost_info: { read_cost: '0.10' },
+      },
+    },
+  }),
+);
+assert.equal(mariaActual.parseError, undefined);
+assert.equal(mariaActual.root.children[0]?.actualRows, 2);
+assert.equal(mariaActual.root.children[0]?.actualTimeMs, 1.5);
 
 const script = normalizeExplainScript({
   statements: [
@@ -216,5 +254,16 @@ assert.equal(
   true,
 );
 assert.equal(isShowplanPermissionError("Invalid object name 'x'."), false);
+
+// 实际计划只允许只读 SELECT
+assert.equal(isActualExplainStatement('SELECT * FROM users'), true);
+assert.equal(isActualExplainStatement('  /* c */ SELECT 1'), true);
+assert.equal(isActualExplainStatement("SELECT 'into the void' AS note"), true);
+assert.equal(isActualExplainStatement('SELECT * INTO #tmp FROM users'), false);
+assert.equal(isActualExplainStatement('SELECT * FROM users FOR UPDATE'), false);
+assert.equal(isActualExplainStatement('SELECT * FROM users LOCK IN SHARE MODE'), false);
+assert.equal(isActualExplainStatement('UPDATE users SET name = 1'), false);
+assert.equal(isActualExplainStatement('WITH cte AS (SELECT 1) UPDATE users SET name = 1'), false);
+assert.equal(isActualExplainStatement('DELETE FROM users'), false);
 
 console.log('explain-plan tests passed');

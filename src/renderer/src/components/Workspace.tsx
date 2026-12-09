@@ -3,6 +3,7 @@ import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import type {
   DatabaseInfo,
   DatabaseType,
+  ExplainMode,
   QueryCell,
   ShortcutMap,
   SqlSnippet,
@@ -186,7 +187,9 @@ interface WorkspaceProps {
   planView: PlanView;
   onResultViewChange: (view: ResultView) => void;
   onPlanViewChange: (view: PlanView) => void;
-  onExplain: (sql?: string) => void;
+  explainMode: ExplainMode;
+  onExplainModeChange: (mode: ExplainMode) => void;
+  onExplain: (sql?: string, mode?: ExplainMode) => void;
   running: boolean;
   connectionType: DatabaseType | null;
   /** SQL 片段；补全弹层与直接 Tab 展开共用。 */
@@ -319,6 +322,8 @@ export function Workspace({
   planView,
   onResultViewChange,
   onPlanViewChange,
+  explainMode,
+  onExplainModeChange,
   onExplain,
   running,
   connectionType,
@@ -460,6 +465,7 @@ export function Workspace({
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabId: string } | null>(
     null,
   );
+  const [planMenu, setPlanMenu] = useState<{ x: number; y: number } | null>(null);
   /** 编辑器占分栏的比例（0～1）；拖动分隔条时更新。 */
   const [editorRatio, setEditorRatio] = useState(readEditorRatio);
   /** 按标签记录结果面板是否被 Ctrl+R 关闭。 */
@@ -1060,15 +1066,57 @@ export function Workspace({
           <button
             type="button"
             className="btn btn-plan"
-            onClick={() =>
-              onExplain(selectedSql.trim() ? selectedSql : undefined)
-            }
+            onClick={(event) => {
+              // 菜单挂载后会监听 window click；拦住冒泡避免同一次点击立即关闭。
+              event.stopPropagation();
+              const rect = event.currentTarget.getBoundingClientRect();
+              setPlanMenu({ x: rect.left, y: rect.bottom + 4 });
+            }}
             disabled={running || (!ready && !connectionType)}
-            title="查看执行计划（Ctrl+Shift+E，可在设置中改键）"
+            title="查看执行计划（估计 / 实际；Ctrl+Shift+E 使用上次模式）"
           >
             <Icon name="plan" size={13} />
             执行计划
+            <span className={`plan-mode-chip ${explainMode === 'actual' ? 'is-actual' : ''}`}>
+              {explainMode === 'actual' ? '实际' : '估计'}
+            </span>
           </button>
+          {planMenu && (
+            <ContextMenu
+              x={planMenu.x}
+              y={planMenu.y}
+              onClose={() => setPlanMenu(null)}
+              items={[
+                {
+                  label: '估计执行计划（不执行）',
+                  onSelect: () => {
+                    setPlanMenu(null);
+                    onExplainModeChange('estimated');
+                    onExplain(
+                      selectedSql.trim() ? selectedSql : undefined,
+                      'estimated',
+                    );
+                  },
+                },
+                {
+                  label:
+                    connectionType === 'sqlite'
+                      ? '实际执行计划（SQLite 不支持）'
+                      : '实际执行计划（会执行 SELECT）',
+                  danger: true,
+                  disabled: connectionType === 'sqlite',
+                  onSelect: () => {
+                    setPlanMenu(null);
+                    onExplainModeChange('actual');
+                    onExplain(
+                      selectedSql.trim() ? selectedSql : undefined,
+                      'actual',
+                    );
+                  },
+                },
+              ]}
+            />
+          )}
           {showDatabaseSelect && (
             <label className="db-select-inline" title="切换当前标签的数据库">
               <select

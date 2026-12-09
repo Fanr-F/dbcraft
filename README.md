@@ -22,7 +22,7 @@
 - SQL 片段：内置常用片段与自定义片段，短码加 Tab 展开，多字段 Tab 跳转
 - 多语句执行：按 `;`、MSSQL `GO`、MySQL `DELIMITER` 分句，逐条执行、遇错停止，多个结果按语句顺序纵向堆叠成网格
 - 转到定义：光标放在对象名上按 F12（可在设置改键），或在编辑器内右键「转到定义」，直接打开表、视图、存储过程、函数的 DDL；支持 `[dbo].[x]`、`db.schema.name`、MSSQL `db..name`（省略 schema 按 `dbo`）等写法
-- 执行计划：查询编辑器工具栏 / 右键 / `Ctrl+Shift+E` 查看；MSSQL Showplan XML、MySQL 系 `EXPLAIN FORMAT=JSON`、SQLite `EXPLAIN QUERY PLAN`；结果显示在结果区的「执行计划」页签，支持图形（根左叶右）、树、原始与表格视图，多语句按顺序堆叠
+- 执行计划：查询编辑器工具栏下拉 / 右键 / `Ctrl+Shift+E` 查看；MSSQL Showplan XML、MySQL 系 `EXPLAIN FORMAT=JSON`、SQLite `EXPLAIN QUERY PLAN`；实际计划支持 MSSQL `SET STATISTICS XML`、MySQL `EXPLAIN ANALYZE`、MariaDB `ANALYZE FORMAT=JSON`（仅只读 SELECT，执行前确认）；结果显示在结果区的「执行计划」页签，支持图形（根左叶右）、树、原始与表格视图，多语句按顺序堆叠
 - 查询历史自动保存，支持搜索、预览并重新插入
 - 快捷键：F5 执行/取消、Ctrl+Enter 执行当前语句、Ctrl+Space 手动补全、F12 转到定义、Ctrl+Shift+E 执行计划、Shift+Alt+F 格式化、Ctrl+Shift+F 对象搜索
 

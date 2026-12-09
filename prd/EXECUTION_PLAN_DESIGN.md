@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档状态 | P0 已实现主路径（W-20261208-26）；SQLite / MSSQL / MySQL 自动化与真实实例联调通过，MariaDB 与图形交互人工验收待补 |
+| 文档状态 | P0 估计计划已实现（W-20261208-26）；P1 实际计划已实现（W-20261209-01，仅只读 SELECT）。SQLite / MSSQL / MySQL 自动化与真实实例联调通过；MariaDB 与图形交互人工验收待补 |
 | 关联需求 | 「查看 SQL 的执行计划，MSSQL、MySQL 都要支持」 |
 | 目标读者 | 产品、研发、测试 |
 | 创建日期 | 2026-12-08 |
@@ -55,10 +55,15 @@
 - 超时、取消、权限错误、会话失效的明确提示。
 - 快捷键与设置项（可改键）。
 
-**后续（P1/P2，本文只设计接口，不实现）**
+**P1 实际计划（2026-12-09 已实现）**
 
-- MSSQL 实际执行计划（`SET STATISTICS XML ON`，会执行 SQL，必须二次确认）。
-- MySQL `EXPLAIN ANALYZE` / MariaDB `ANALYZE FORMAT=JSON`（同样会执行）。
+- MSSQL `SET STATISTICS XML ON`、MySQL `EXPLAIN ANALYZE`、MariaDB `ANALYZE FORMAT=JSON`。
+- **只允许只读 `SELECT`**：拒绝 `WITH`、`SELECT ... INTO`、`FOR UPDATE` / `FOR SHARE` / `LOCK IN SHARE MODE`；执行前二次确认。
+- 实际计划会真正执行 SQL；查询结果集丢弃，只保留计划，避免大结果集进内存。
+- MySQL `EXPLAIN ANALYZE` 的缩进树文本归一化为统一节点树；MariaDB `ANALYZE FORMAT=JSON` 读取 `r_rows` / `r_total_time_ms` / `r_loops`。
+
+**后续（P2）**
+
 - 警告/缺失索引建议、两次计划对比、`.sqlplan` / SVG / PNG 导出。
 
 ### 1.4 设计原则
@@ -117,7 +122,7 @@ SqlEditor（工具栏 / 右键 / 快捷键）
 | 方言 | 估计计划（P0） | 实际计划（P1） | 备注 |
 |---|---|---|---|
 | MSSQL | `SET SHOWPLAN_XML ON`，返回 Showplan XML | `SET STATISTICS XML ON`，执行 SQL 并附带计划 | 需要 `SHOWPLAN` 权限；SET 必须是独立批处理 |
-| MySQL | `EXPLAIN FORMAT=JSON <sql>`；失败退回 `EXPLAIN <sql>` | `EXPLAIN ANALYZE <sql>`（8.0.18+） | 不执行 SQL |
+| MySQL | `EXPLAIN FORMAT=JSON <sql>`；失败退回 `EXPLAIN <sql>` | `EXPLAIN ANALYZE <sql>`（8.0.18+） | 估计不执行；实际会执行 SELECT |
 | Percona | 同 MySQL | 同 MySQL | 与 MySQL 共用 `MysqlSession` |
 | MariaDB | `EXPLAIN FORMAT=JSON <sql>`；失败退回 `EXPLAIN <sql>` | `ANALYZE FORMAT=JSON <sql>` | JSON 结构与 MySQL 有差异，归一化需容错 |
 | SQLite（可选） | `EXPLAIN QUERY PLAN <sql>` | 无 | 不执行；可作为 E2E 载体 |
@@ -132,10 +137,10 @@ SqlEditor（工具栏 / 右键 / 快捷键）
 
 | 入口 | 行为 |
 |---|---|
-| 编辑器工具栏「执行」旁新增「执行计划」按钮 | 对**选中 SQL 或编辑器全文**按方言拆分，逐条生成估计计划 |
-| 「执行计划」按钮下拉 | 「估计执行计划（不执行）」默认；「实际执行计划」在 P1 提供，置灰并标注「会执行 SQL」 |
+| 编辑器工具栏「执行」旁新增「执行计划」按钮 | 点击打开下拉菜单，对**选中 SQL 或编辑器全文**按方言拆分，逐条生成计划 |
+| 「执行计划」按钮下拉 | 「估计执行计划（不执行）」默认；「实际执行计划（会执行 SELECT）」在 P1 提供，执行前二次确认 |
 | 编辑器右键菜单 | 新增「查看执行计划」；右键落点决定语句（与 F5 / 转到定义同一套定位思路） |
-| 快捷键 | 默认 `Ctrl+Shift+E`，写入 `AppSettings.shortcuts.explain`，可在设置中改键 |
+| 快捷键 | 默认 `Ctrl+Shift+E`，写入 `AppSettings.shortcuts.explain`，使用上次选择的估计/实际模式 |
 
 取 SQL 的规则（与执行略有不同：执行计划默认分析整段内容，不只看光标语句）：
 
@@ -424,42 +429,56 @@ async explain(sql: string, options: ExplainOptions): Promise<ExplainResult> {
     throw new Error('MSSQL 实际执行计划暂未支持。');
   }
 
+  const actual = options.mode === 'actual';
   return this.enqueue(async () => {
     const startedAt = Date.now();
-    let planSets: ExecResult[] = [];
-    await this.execRaw('SET SHOWPLAN_XML ON');
-    this.showPlanXmlOn = true;
+    await this.disablePlanCaptureRaw();
+    const on = actual ? 'SET STATISTICS XML ON' : 'SET SHOWPLAN_XML ON';
+    await this.execRaw(on);
+    this.planCapture = actual ? 'statistics' : 'showplan';
     try {
-      const result = await this.execRaw(sql);
-      planSets = [result];
+      // 实际计划会返回查询结果；rowFilter 只保留 Showplan XML 行。
+      const result = await this.execRaw(
+        sql,
+        actual ? looksLikeShowPlanRow : undefined,
+      );
+      const texts = collectShowPlanXml(result);
+      return {
+        format: 'mssql-showplan-xml',
+        mode: actual ? 'actual' : 'estimated',
+        text: texts.join('\n'),
+        planCount: texts.length,
+        ...
+      };
     } finally {
       // 即使查询编译失败、被取消或超时，也要恢复会话状态
-      await this.execRaw('SET SHOWPLAN_XML OFF').catch(() => undefined);
-      this.showPlanXmlOn = false;
+      await this.disablePlanCaptureRaw();
     }
-    // 从一个或多个结果集中取出 XML 行
-    const texts = collectShowPlanXml(planSets);
-    return { format: 'mssql-showplan-xml', text: texts.join('\n'), planCount: texts.length, ... };
   });
 }
 ```
 
-`execRaw` 与 `run` 共用 `execOn`，但**不再次入队**（否则在队列内部调用 `run()` 会死锁）；它只负责设置 `currentRequest` 以支持取消：
+`execRaw` 与 `run` 共用 `execOn`，但**不再次入队**（否则在队列内部调用 `run()` 会死锁）；它使用 `execSqlBatch` 发送原始批处理，否则 `SET` 只会在 `sp_executesql` 作用域内生效：
 
 ```ts
-private execRaw(sql: string): Promise<ExecResult> {
-  return execOn(this.connection, sql, [], (request) => {
-    this.currentRequest = request;
-  });
+private execRaw(sql: string, rowFilter?: (cells: RawCell[]) => boolean) {
+  return execOn(
+    this.connection,
+    sql,
+    [],
+    (request) => { this.currentRequest = request; },
+    true,       // execSqlBatch
+    rowFilter,  // 实际计划只保留 XML 行
+  );
 }
 ```
 
 #### 4.4.2 会话状态自愈
 
-如果 `SET SHOWPLAN_XML OFF` 因连接中断失败，但连接对象仍被判断为存活，后续普通查询会一直返回计划。增加内部标记 `showPlanXmlOn`：
+如果 `SET SHOWPLAN_XML OFF` / `SET STATISTICS XML OFF` 因连接中断失败，但连接对象仍被判断为存活，后续普通查询会一直返回计划。增加内部标记 `planCapture: 'none' | 'showplan' | 'statistics'`：
 
-- `SET ON` 成功后置 `true`，`OFF` 成功后置 `false`；
-- `query()` / `explain()` 开始前若 `showPlanXmlOn === true`，先执行一次 `SET SHOWPLAN_XML OFF` 再继续；
+- `SET ON` 成功后标记对应模式，`OFF` 成功后置回 `none`；
+- 任何进入 `run()` 的查询（含补全元数据）在开始前若标记不是 `none`，先用 SQL Batch 执行对应的 OFF；
 - `close()` 不需要额外处理（物理连接关闭，状态消失）。
 
 这是防御性措施，不替代 `finally`。
@@ -475,20 +494,21 @@ private execRaw(sql: string): Promise<ExecResult> {
 
 `SET SHOWPLAN_XML ON` 需要 `SHOWPLAN` 权限。权限不足时 SQL Server 返回明确错误（类似 `SHOWPLAN permission denied in database '...'`）。主进程保留原始错误，`shared/errors.ts` 增加一条建议文案即可，不伪造计划。该错误属于**会话级失败**：`MssqlSession.explain` 用带标记的错误抛出，脚本循环据此停止后续语句，避免 N 条重复错误。
 
-#### 4.4.5 实际计划（P1，不在 P0）
+#### 4.4.5 实际计划（P1，已实现）
 
 ```sql
 SET STATISTICS XML ON;
-<user sql>;
+<select sql>;
 SET STATISTICS XML OFF;
 ```
 
-与估计计划不同，这会**真正执行** SQL，包括 DML。P1 必须：
+与估计计划不同，这会**真正执行** SQL。实现约束：
 
-- 入口明确标注「会执行 SQL」；
-- 生产连接复用 `shared/dialect/safety.ts` 的危险语句确认；
-- 只读连接拒绝；
-- 结果集与计划一起返回时，先展示计划，再允许查看结果（或明确丢弃结果，避免误以为只是分析）。
+- `ConnectionManager` 在开始前校验：**只允许只读 `SELECT`**，拒绝 `WITH`、`SELECT ... INTO`、`FOR UPDATE` / `FOR SHARE` / `LOCK IN SHARE MODE`；任何一条不符合就整体拒绝，不执行任何语句；
+- 实际计划仍走 `execSqlBatch`，`ON → SQL → OFF` 原子队列；`execOn` 的 `rowFilter` 只保留 Showplan XML 行，查询结果集不进入内存；
+- 实际计划 XML 的 `RunTimeInformation` 由 `utils/explain-plan.ts` 读取为 `actualRows` / `actualTimeMs`；
+- 执行前二次确认；只读连接拒绝（即使 SQL 是 SELECT）；
+- 入口和结果页都标注「实际计划 · 已执行 SQL」。
 
 ---
 
@@ -536,15 +556,15 @@ async explain(sql: string, options: ExplainOptions): Promise<ExplainResult> {
 - MariaDB 的 JSON 结构与 MySQL 8 不完全一致（例如 `query_block`、`table`、`cost_info` 字段存在差异），归一化器按「已知字段 + 通用遍历」处理，不能假定与 MySQL 完全一致。
 - Percona 走 MySQL 同一代码路径。
 
-#### 4.5.2 实际计划（P1，不在 P0）
+#### 4.5.2 实际计划（P1，已实现）
 
 | 方言 | 语句 | 说明 |
 |---|---|---|
-| MySQL 8.0.18+ | `EXPLAIN ANALYZE <sql>` | 会执行；返回树形文本 |
-| MariaDB 10.x | `ANALYZE FORMAT=JSON <sql>` | 会执行；返回 JSON |
+| MySQL 8.0.18+ | `EXPLAIN ANALYZE <sql>` | 会执行；返回缩进树文本，`normalizeMysqlAnalyzeText` 解析 |
+| MariaDB 10.x | `ANALYZE FORMAT=JSON <sql>` | 会执行；返回 JSON，读取 `r_rows` / `r_total_time_ms` / `r_loops` |
 | Percona | 同 MySQL | 版本决定能力 |
 
-同样需要只读拒绝 + 危险确认 + 明确标注「会执行」。
+同样只允许只读 `SELECT`，执行前二次确认，只读连接拒绝；实际计划结果标注「已执行 SQL」。
 
 ### 4.6 SQLite 实现
 
@@ -689,7 +709,21 @@ export function normalizeMysqlExplainJson(json: string): ExplainPlanTree;
 - 递归处理结构键：`query_block`、`nested_loop`（数组）、`table`、`ordering_operation`、`grouping_operation`、`duplicates_removal`、`union_result`、`subqueries`、`materialized_from_subquery`、`optimized_away_subqueries`、`update_value_subqueries` 等；
 - 带 `table_name` 的对象生成表节点：`access_type` 作为操作（如 `ALL` → 全表扫描），`key` 作为使用索引，`rows_examined_per_scan` 作为估算行数，`cost_info` 作为代价；
 - 无法识别的键保留在 `details`，不丢弃信息；
-- JSON 非法或结构未知时返回 `parseError`，保留原文。
+- JSON 非法或结构未知时返回 `parseError`，保留原文；
+- MariaDB 的 `ANALYZE FORMAT=JSON` 额外读取 `r_rows` / `r_total_time_ms` / `r_loops` 作为 `actualRows` / `actualTimeMs`。
+
+MySQL 8.0.18+ 的 `EXPLAIN ANALYZE` 返回缩进树文本，由 `normalizeMysqlAnalyzeText` 解析：
+
+```
+-> Limit: 1 row(s)  (cost=0.65 rows=1) (actual time=1.31..1.31 rows=1 loops=1)
+    -> Table scan on users  (cost=0.25 rows=1) (actual time=0.10..0.20 rows=1 loops=1)
+```
+
+- 按每级 4 个空格识别深度；
+- `(cost=... rows=...)` → `estimatedCost` / `estimatedRows`；
+- `(actual time=a..b rows=n loops=k)` → `actualTimeMs=b` / `actualRows=n`，`loops` 进详情；
+- `on <table>` 提取对象名；
+- 多个根节点时用 `Batch` 合成根。
 
 ### 5.6 表格计划
 
@@ -803,12 +837,13 @@ ExplainPlanView
 
 > 如果排期紧张，图形视图可以整体后移到 P1；`ExplainResult`、归一化树与 IPC 不随之变化，后移只影响渲染层。
 
-### P1 — 实际计划与建议
+### P1 — 实际计划（已实现，2026-12-09）
 
 - MSSQL `SET STATISTICS XML ON`、MySQL `EXPLAIN ANALYZE`、MariaDB `ANALYZE FORMAT=JSON`；
-- 危险确认 + 只读拒绝；
-- 实际行数、实际耗时、警告与缺失索引建议；
-- 图形视图显示实际行数/耗时；计划导出（`.sqlplan` / SVG / PNG / 文本）。
+- **只允许只读 SELECT**：拒绝 `WITH`、`INTO`、`FOR UPDATE` / `FOR SHARE` / `LOCK IN SHARE MODE`；执行前二次确认，只读连接拒绝；
+- 实际计划会执行 SQL，查询结果集丢弃，只保留计划；MSSQL 用 `rowFilter` 避免大结果集进内存；
+- 实际行数、实际耗时已在图形/树/详情中展示；MySQL 缩进树文本、MariaDB JSON 实际字段已归一化。
+- **剩余到 P2**：缺失索引建议、计划导出（`.sqlplan` / SVG / PNG / 文本）。
 
 ### P2 — 对比与扩展
 
@@ -835,6 +870,9 @@ ExplainPlanView
   - `table_name` / `access_type` / `key` / `rows_examined_per_scan` / `cost_info`；
   - 未知结构保留在 `details`；
   - 非法 JSON → `parseError`。
+- MySQL `EXPLAIN ANALYZE` 缩进树文本：深度、`cost/rows`、`actual time/rows/loops`、`on <table>` 对象名、空文本 → `parseError`。
+- MariaDB 实际 JSON：`r_rows` / `r_total_time_ms` / `r_loops` → `actualRows` / `actualTimeMs` / 详情。
+- 实际计划语句校验：`SELECT` 允许；`WITH`、`SELECT ... INTO`、`FOR UPDATE` / `FOR SHARE` / `LOCK IN SHARE MODE` 拒绝；字符串里的 `into` 不误判。
 - 表格计划：列/行原样保留，不伪造树。
 - 多语句结果：语句顺序与输入一致、单条失败不影响后续、`total` 与实际分析数在取消/超时时的关系。
 - 图形布局（`utils/plan-layout.ts`）：
@@ -854,11 +892,13 @@ ExplainPlanView
   - 对 `SELECT`、`UPDATE ... WHERE`、不存在的表、无权限对象分别执行；
   - 断言返回 `mssql-showplan-xml`、`text` 以 `<ShowPlanXML` 开头；
   - 断言执行 `UPDATE` 估计计划前后行数不变；
-  - 断言编译错误后立即执行 `SELECT 1` 仍正常（SHOWPLAN 已恢复）。
+  - 断言实际计划 `SET STATISTICS XML` 返回 `RunTimeInformation`，归一化后有 `actualRows`；
+  - 断言编译错误后立即执行 `SELECT 1` 仍正常（计划捕获已恢复）。
 - `npm run check:mysql` / `check:mariadb` 扩展：
   - `EXPLAIN FORMAT=JSON SELECT ...` 返回 JSON；
   - 不支持的语句返回错误；
   - 强制关闭 JSON（或模拟旧版本）时退回表格计划；
+  - 实际计划：MySQL `EXPLAIN ANALYZE` 返回树文本并归一化；MariaDB `ANALYZE FORMAT=JSON` 读取实际字段；
   - 多语句数组逐条返回，单条错误不阻塞后续。
 - SQLite 在 `e2e:sqlite` 中覆盖（见 8.3），不新增独立联调脚本。
 
@@ -869,11 +909,14 @@ ExplainPlanView
 - `npm run test:settings`（新增快捷键默认值与迁移）
 - `npm run build`
 - `npm run e2e:sqlite`：在真实 Electron 里对 `SELECT` 点击「执行计划」，断言结果区出现「执行计划」页签；断言表格计划出现（SQLite 的 `EXPLAIN QUERY PLAN`），切回「结果」正常。SQLite 不产出图形/树，图形 UI 由 MSSQL/MySQL 联调覆盖；另用多语句脚本断言计划块按顺序堆叠、单条失败不阻塞后续。
+- `npm run e2e:mssql`：真实 MSSQL 图形/树/原始/节点详情、多语句堆叠，以及**实际计划**（确认弹窗 → 「实际计划 · 已执行 SQL」）。
+- `npm run e2e:mysql`：真实 MySQL 图形/原始/节点详情（估计计划）。
 - 真实实例人工验收：MSSQL / MySQL 8 / MariaDB 各一条查询，检查图形视图、树、原始计划、平移/缩放/适配、折叠、取消、超时、切换标签、关闭标签；再跑一个多语句脚本检查堆叠顺序与失败块。
 
 ### 8.4 人工验收清单
 
 - [ ] MSSQL 估计计划：图形节点/边、树、节点详情、原始 XML。
+- [ ] 实际计划：MSSQL/MySQL 确认后执行 SELECT，标注「实际计划 · 已执行 SQL」，显示实际行数/耗时；UPDATE/WITH/INTO/FOR UPDATE 被拒绝且不执行。
 - [ ] 图形视图：平移、滚轮缩放、适配视图、折叠子树、点击节点联动详情。
 - [ ] 节点卡片与 SVG 连线数量与归一化树一致；边宽随行数变化。
 - [ ] MSSQL `UPDATE/DELETE` 估计计划：数据未变化。
@@ -894,8 +937,10 @@ ExplainPlanView
 
 | 风险 | 说明 | 缓解 |
 |---|---|---|
-| 估计计划与实际不符 | 估计计划基于统计信息，不含实际行数/耗时 | P0 明确标注「估计计划」；P1 提供实际计划 |
-| MSSQL 会话状态污染 | SHOWPLAN 是会话级；OFF 失败会让后续查询返回计划 | 原子队列 + `finally` + `showPlanXmlOn` 自愈 |
+| 估计计划与实际不符 | 估计计划基于统计信息，不含实际行数/耗时 | 默认标注「估计计划」；P1 实际计划已提供（仅只读 SELECT） |
+| MSSQL 会话状态污染 | SHOWPLAN/STATISTICS 是会话级；OFF 失败会让后续查询返回计划 | 原子队列 + `finally` + `planCapture` 自愈 |
+| 实际计划误执行 | `SET STATISTICS XML` / `EXPLAIN ANALYZE` 会真正执行 SQL | 只允许只读 SELECT，拒绝 WITH/INTO/FOR UPDATE；执行前二次确认；ConnectionsManager 在开始前整体校验，任何一条不符合都不执行 |
+| 实际计划结果集过大 | 实际计划会返回完整查询结果 | MSSQL `execOn` 的 `rowFilter` 只保留 Showplan XML 行；MySQL EXPLAIN ANALYZE 本身只返回树文本 |
 | 与补全元数据请求交错 | 队列按单次请求入队，ON/OFF 之间可能插入其它查询 | 整个 ON→SQL→OFF 作为一个 `enqueue` 单元 |
 | 计划 XML 很大 | 复杂计划可能数 MB，渲染卡顿 | 原始视图截断/折叠；树/图形只保留展示字段 |
 | 新增 XML 依赖 | `fast-xml-parser` 增加包体 | 纯 JS、体积小；留在 `devDependencies`，Vite 打包 |
@@ -920,7 +965,7 @@ ExplainPlanView
 1. **入口在查询编辑器**：工具栏「执行」旁按钮 + 编辑器右键 + 快捷键，不在对象树/结果网格另设入口。
 2. **展示在现有结果区**：不新开标签、不弹独立窗口，用「结果 / 执行计划」切换。
 3. **图形化采用方案 A**：DOM 节点 + SVG 连线 + 自研 tidy tree 布局，不引入 React Flow / dagre / elkjs；P0 默认图形视图，树视图作为等价基线。
-4. **默认只做估计计划**：实际计划放 P1，需危险确认与只读拒绝。
+4. **估计计划默认，实际计划 P1 已实现**：实际计划只允许只读 SELECT，执行前二次确认，只读连接拒绝；不再执行 DML。
 5. **SQLite 纳入 P0**：`EXPLAIN QUERY PLAN` 只产出表格计划，用于覆盖入口与结果区切换，并作为 `e2e:sqlite` 的测试载体。
 6. **多语句全部分析**：编辑器选区或全文按方言拆分后逐条生成计划，结果按语句顺序纵向堆叠，和查询结果一致；单条失败继续下一条。
 

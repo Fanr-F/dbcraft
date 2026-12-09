@@ -27,3 +27,34 @@ export function isShowplanPermissionError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');
   return /SHOWPLAN\s+permission\s+denied/i.test(message);
 }
+
+/** 去掉注释与字符串/引号标识符，避免把字面量里的 INTO/FOR UPDATE 当成语法。 */
+function stripSqlNoise(sql: string): string {
+  return sql
+    .replace(/'(?:''|[^'])*'/g, "''")
+    .replace(/"(?:""|[^"])*"/g, '""')
+    .replace(/`(?:``|[^`])*`/g, '``')
+    .replace(/\[(?:\]\]|[^\]])*\]/g, '[]')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/#[^\n]*/g, ' ');
+}
+
+/**
+ * 实际执行计划会真正执行 SQL。P1 只允许只读 SELECT：
+ * - 拒绝 WITH（MSSQL 的 WITH ... UPDATE/DELETE 可能写数据）；
+ * - 拒绝 SELECT ... INTO（建表/写文件）与 FOR UPDATE / FOR SHARE / LOCK IN SHARE MODE（加锁）。
+ * 这不是权限边界，最终仍由数据库权限与只读连接限制兜底。
+ */
+export function isActualExplainStatement(sql: string): boolean {
+  const cleaned = sql
+    .replace(/^\s*(?:--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/|\s)+/g, '')
+    .trim();
+  const first = (cleaned.split(/\s+/)[0] ?? '').toLowerCase();
+  if (first !== 'select') return false;
+  const body = stripSqlNoise(cleaned);
+  if (/\binto\b/i.test(body)) return false;
+  if (/\bfor\s+(?:update|share)\b/i.test(body)) return false;
+  if (/\block\s+in\s+share\s+mode\b/i.test(body)) return false;
+  return true;
+}

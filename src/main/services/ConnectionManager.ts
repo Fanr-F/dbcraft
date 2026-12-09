@@ -40,7 +40,10 @@ import type {
 import { buildConflictCheckStatement, buildTableEditStatements } from '../../shared/dialect/dml';
 import { quoteIdent } from '../../shared/dialect/identifiers';
 import { isReadOnlyStatement } from '../../shared/dialect/readonly';
-import { isShowplanPermissionError } from '../../shared/dialect/explain';
+import {
+  isActualExplainStatement,
+  isShowplanPermissionError,
+} from '../../shared/dialect/explain';
 import { isSystemDatabase } from '../../shared/dialect/system-databases';
 import {
   compareObjectSearchItems,
@@ -860,6 +863,31 @@ export async function executeExplainScript(
   }
   if (request.mode === 'actual' && session.isReadOnly) {
     return { ok: false, error: readOnlyError() };
+  }
+  if (request.mode === 'actual') {
+    if (session.dialect === 'sqlite') {
+      return {
+        ok: false,
+        error: {
+          message: 'SQLite 没有实际执行计划。',
+          code: 'EXPLAIN_ACTUAL_UNSUPPORTED',
+          ...NOT_RETRYABLE,
+        },
+      };
+    }
+    const invalidIndex = request.statements.findIndex(
+      (sql) => !isActualExplainStatement(sql),
+    );
+    if (invalidIndex >= 0) {
+      return {
+        ok: false,
+        error: {
+          message: `实际执行计划只支持 SELECT（不含 INTO / FOR UPDATE）；第 ${invalidIndex + 1} 条语句不符合。`,
+          code: 'EXPLAIN_ACTUAL_UNSUPPORTED',
+          ...NOT_RETRYABLE,
+        },
+      };
+    }
   }
   const explain = session.explain.bind(session);
 

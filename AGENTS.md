@@ -197,16 +197,22 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   不要把这些方言查询/拼装写回渲染层或 App；DDL 查询用 `database` 参数跨库，不能依赖会话当前库。
   SQLite 约束随 `CREATE TABLE` 定义，没有可执行的 `ALTER TABLE ADD CONSTRAINT`，查看时返回子句/重建脚手架而不是伪造 ALTER；MSSQL 的 XML/SPATIAL/HASH 索引无法可靠还原时只返回说明注释。
   MSSQL 的 `CREATE TRIGGER ... ON` 只能写 `[schema].[table]`（带数据库名非法）；外键 `REFERENCES` 不能跨库，也只能写 `[schema].[table]`。
-- 执行计划（P0）：入口只在查询编辑器（工具栏「执行计划」、编辑器右键、`shortcuts.explain` 默认 `Ctrl+Shift+E`），
+- 执行计划：入口只在查询编辑器（工具栏「执行计划」下拉、编辑器右键、`shortcuts.explain` 默认 `Ctrl+Shift+E`），
   结果显示在现有结果区「结果 / 执行计划」切换里；不新开标签、不复用对象树/搜索会话。
   `query:explain` 接收渲染层按方言分好的 `statements: string[]`，主进程
   `executeExplainScript` 逐条分析：单条普通错误继续下一条，取消/超时/连接失效/SHOWPLAN 权限不足才停止；
-  结果按语句顺序纵向堆叠。默认只做估计计划（不执行用户 SQL），实际计划（MSSQL `SET STATISTICS XML`、
-  MySQL `EXPLAIN ANALYZE`、MariaDB `ANALYZE FORMAT=JSON`）仍是 P1，需危险确认与只读拒绝。
-  MSSQL 的 `SET SHOWPLAN_XML ON/OFF` 必须走 `connection.execSqlBatch`（`execSql` 走 `sp_executesql`，
-  SET 不会留在会话上），且 `ON → SQL → OFF` 必须作为一个原子 `enqueue` 单元；OFF 失败用
-  `showPlanXmlOn` 标记在下一次查询前自愈。MySQL 系默认 `EXPLAIN FORMAT=JSON`，只在错误明确指向
-  JSON 格式不支持时退回传统 `EXPLAIN`；SQLite 只做 `EXPLAIN QUERY PLAN` 表格计划。
+  结果按语句顺序纵向堆叠。默认估计计划（不执行用户 SQL）；实际计划（MSSQL `SET STATISTICS XML`、
+  MySQL `EXPLAIN ANALYZE`、MariaDB `ANALYZE FORMAT=JSON`）已实现，但**只允许只读 SELECT**：
+  `isActualExplainStatement` 拒绝 `WITH`、`SELECT ... INTO`、`FOR UPDATE` / `FOR SHARE` /
+  `LOCK IN SHARE MODE`；`ConnectionManager` 在开始前整体校验，任何一条不符合都不执行；
+  实际计划执行前二次确认，只读连接拒绝，SQLite 拒绝。MSSQL 实际计划用 `rowFilter` 只保留
+  Showplan XML 行，不把查询结果集读进内存；MySQL 实际计划是缩进树文本（`normalizeMysqlAnalyzeText`），
+  MariaDB 是 JSON（`r_rows` / `r_total_time_ms` / `r_loops`）。
+  MSSQL 的 `SET SHOWPLAN_XML` / `SET STATISTICS XML` 必须走 `connection.execSqlBatch`
+  （`execSql` 走 `sp_executesql`，SET 不会留在会话上），且 `ON → SQL → OFF` 必须作为一个原子
+  `enqueue` 单元；OFF 失败用 `planCapture` 标记在下一次查询前自愈。MySQL 系默认
+  `EXPLAIN FORMAT=JSON`，只在错误明确指向 JSON 格式不支持时退回传统 `EXPLAIN`；
+  SQLite 只做 `EXPLAIN QUERY PLAN` 表格计划。
   计划不写查询历史，日志不记录 SQL。渲染层 `ExplainPlanView` 负责堆叠计划块与
   `图形 / 树 / 原始 / 表格` 切换；`utils/explain-plan.ts` 归一化，`utils/plan-layout.ts` 做
   根在左、叶子在右的 tidy tree 布局；`ExplainPlanGraph` 用 DOM 卡片 + SVG 连线（方案 A），

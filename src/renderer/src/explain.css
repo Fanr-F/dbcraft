@@ -44,6 +44,21 @@
   color: #0369a1;
 }
 
+.plan-mode-chip {
+  margin-left: 1px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+  font-size: 9px;
+  line-height: 16px;
+}
+
+.plan-mode-chip.is-actual {
+  background: rgba(251, 191, 36, 0.18);
+  color: var(--warn);
+}
+
 .explain-view {
   display: flex;
   min-height: 0;

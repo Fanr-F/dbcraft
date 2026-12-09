@@ -231,6 +231,33 @@ try {
   await page.locator('.plan-graph .plan-node').first().click();
   await page.waitForSelector('.explain-detail', { timeout: 5000 });
 
+  // 实际计划：会执行 SELECT；确认后显示「实际计划」并带实际行数。
+  await page.locator('.cm-content').fill(
+    `SELECT TOP 1 id, name FROM dbo.${tableName} ORDER BY id;`,
+  );
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('.btn-plan').click();
+  await page.getByRole('menuitem', { name: /实际执行计划/ }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.explain-toolbar')?.textContent?.includes('实际计划') ?? false,
+    null,
+    { timeout: 20000 },
+  );
+  await page.waitForSelector('.plan-graph .plan-node', { timeout: 20000 });
+  assert(
+    (await page.locator('.explain-toolbar').innerText()).includes('已执行 SQL'),
+    'actual plan should be marked as executed',
+  );
+
+  // 切回估计模式，避免后续多语句用例再次弹确认。
+  await page.locator('.btn-plan').click();
+  await page.getByRole('menuitem', { name: '估计执行计划（不执行）' }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.explain-toolbar')?.textContent?.includes('估计计划') ?? false,
+    null,
+    { timeout: 20000 },
+  );
+
   // 多语句执行计划：按语句顺序堆叠，MSSQL 每条语句独立 ON/OFF。
   await page.locator('.cm-content').fill('SELECT 1 AS a;\nGO\nSELECT 2 AS b;');
   await page.keyboard.press('Control+Shift+E');

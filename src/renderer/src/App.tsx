@@ -8,6 +8,7 @@ import type {
   DatabaseType,
   DdlObjectKind,
   DdlStatementResult,
+  ExplainMode,
   HistoryRecord,
   ObjectSearchItem,
   ObjectSearchProgress,
@@ -572,6 +573,7 @@ export default function App() {
   const [explainRuns, setExplainRuns] = useState<Record<string, ExplainRuntime>>({});
   const [resultViews, setResultViews] = useState<Record<string, ResultView>>({});
   const [planViews, setPlanViews] = useState<Record<string, PlanView>>({});
+  const [explainMode, setExplainMode] = useState<ExplainMode>('estimated');
   const [objectSearchRuns, setObjectSearchRuns] = useState<
     Record<string, ObjectSearchRuntime>
   >({});
@@ -2833,7 +2835,11 @@ export default function App() {
   };
 
   /** 执行计划：分析编辑器选区/全文中的每条语句，结果按语句顺序堆叠。 */
-  const explainQuery = async (tab: QueryTab = activeTab, overrideSql?: string) => {
+  const explainQuery = async (
+    tab: QueryTab = activeTab,
+    overrideSql?: string,
+    mode: ExplainMode = explainMode,
+  ) => {
     if (tab.kind || tab.table) return;
     if (runningTabs[tab.id]) return;
 
@@ -2866,6 +2872,17 @@ export default function App() {
     if (statements.length === 0) {
       showNotice('error', '没有可分析的语句。');
       return;
+    }
+
+    if (mode === 'actual') {
+      if (connection.input.type === 'sqlite') {
+        showNotice('error', 'SQLite 没有实际执行计划，请使用估计计划。');
+        return;
+      }
+      const confirmed = window.confirm(
+        '实际执行计划会真正执行 SQL（仅支持 SELECT，结果集会丢弃，只显示计划）。继续吗？',
+      );
+      if (!confirmed) return;
     }
 
     let ready = sessions[tab.id]?.status === 'ready';
@@ -2905,7 +2922,7 @@ export default function App() {
         requestId,
         sessionId: tab.id,
         statements,
-        mode: 'estimated',
+        mode,
         timeoutMs: settings.queryTimeoutMs,
         connectionId: connection.id,
         connectionName: connection.input.name,
@@ -6271,7 +6288,12 @@ export default function App() {
           onPlanViewChange={(view) =>
             setPlanViews((current) => ({ ...current, [activeTab.id]: view }))
           }
-          onExplain={(sql) => void explainQuery(activeTab, sql)}
+          explainMode={explainMode}
+          onExplainModeChange={setExplainMode}
+          onExplain={(sql, mode) => {
+            if (mode) setExplainMode(mode);
+            void explainQuery(activeTab, sql, mode ?? explainMode);
+          }}
           running={running}
           connectionType={activeConnection?.input.type ?? null}
           snippets={settings.snippets}

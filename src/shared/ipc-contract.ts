@@ -234,6 +234,7 @@ export type ExplainMode = 'estimated' | 'actual';
 export type ExplainFormat =
   | 'mssql-showplan-xml'
   | 'mysql-explain-json'
+  | 'mysql-explain-analyze'
   | 'explain-table'
   | 'sqlite-query-plan';
 

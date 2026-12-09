@@ -59,6 +59,24 @@ try {
     `[计划解析] 根节点 ${tree.root.operation} · 子节点 ${tree.root.children.length} · 节点数 ${tree.summary.find((item) => item.label === '节点数')?.value ?? '?'}`,
   );
 
+  // 实际计划：SET STATISTICS XML，会执行 SELECT；只返回计划，结果行不保留。
+  const actualPlan = await session.explain(
+    'SELECT * FROM dbo.dbcraft_explain WHERE id = 1',
+    { mode: 'actual' },
+  );
+  assert(actualPlan.mode === 'actual', 'actual plan mode missing');
+  assert(actualPlan.format === 'mssql-showplan-xml', 'unexpected actual plan format');
+  assert(actualPlan.text?.includes('RunTimeInformation'), 'actual plan missing runtime info');
+  const actualTree = normalizeMssqlShowplan(actualPlan.text);
+  assert(!actualTree.parseError, `actual plan parse failed: ${actualTree.parseError}`);
+  assert(
+    actualTree.root.actualRows !== undefined,
+    'actual plan should expose actual rows',
+  );
+  console.log(
+    `[实际计划] ${actualPlan.text.length} 字符 · 实际行数 ${actualTree.root.actualRows}`,
+  );
+
   const before = await session.query('SELECT COUNT(*) AS n FROM dbo.dbcraft_explain');
   const updatePlan = await session.explain(
     "UPDATE dbo.dbcraft_explain SET name = 'changed' WHERE id = 999",

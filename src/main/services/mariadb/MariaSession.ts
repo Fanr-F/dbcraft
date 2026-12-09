@@ -274,12 +274,25 @@ export class MariaSession implements DatabaseSession {
 
   /** 估计计划：MariaDB 的 JSON 结构与 MySQL 有差异，渲染层按通用遍历容错。 */
   async explain(sql: string, options: ExplainOptions): Promise<ExplainResult> {
-    if (options.mode !== 'estimated') {
-      throw new Error('MariaDB 实际执行计划暂未支持。');
-    }
-
     const statement = stripExplainSemicolon(sql);
     const startedAt = Date.now();
+
+    if (options.mode === 'actual') {
+      // MariaDB 的实际计划用 ANALYZE FORMAT=JSON；会真正执行 SELECT。
+      const result = await this.query(`ANALYZE FORMAT=JSON ${statement}`);
+      return {
+        dialect: 'mariadb',
+        mode: 'actual',
+        format: 'mysql-explain-json',
+        text: explainText(result.rows[0]?.[0]),
+        planCount: 1,
+        elapsedMs: Date.now() - startedAt,
+        ...(result.messages && result.messages.length > 0
+          ? { warnings: result.messages }
+          : {}),
+      };
+    }
+
     try {
       const result = await this.query(`EXPLAIN FORMAT=JSON ${statement}`);
       return {

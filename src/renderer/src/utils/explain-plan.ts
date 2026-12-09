@@ -89,7 +89,9 @@ export function normalizeExplainScript(
         tree:
           plan.format === 'mssql-showplan-xml'
             ? normalizeMssqlShowplan(plan.text)
-            : normalizeMysqlExplainJson(plan.text),
+            : plan.format === 'mysql-explain-analyze'
+              ? normalizeMysqlAnalyzeText(plan.text)
+              : normalizeMysqlExplainJson(plan.text),
       };
     } catch (error) {
       return {
@@ -561,14 +563,26 @@ function mysqlTableNode(value: XmlNode, path: string): ExplainPlanNode {
       : isRecord(costInfo) && Number(costInfo['prefix_cost']) > 0
         ? Number(costInfo['prefix_cost'])
         : undefined;
+  // MariaDB ANALYZE FORMAT=JSON 的实际运行字段。
+  const actualRows = Number(value['r_rows']);
+  const actualTimeMs = Number(value['r_total_time_ms']);
+  const actualLoops = Number(value['r_loops']);
+  const details = mysqlDetails(value);
+  if (Number.isFinite(actualRows)) details.push({ label: '实际行数', value: String(actualRows) });
+  if (Number.isFinite(actualTimeMs)) {
+    details.push({ label: '实际耗时', value: `${actualTimeMs} ms` });
+  }
+  if (Number.isFinite(actualLoops)) details.push({ label: '实际循环', value: String(actualLoops) });
   return {
     id: path,
     operation: MYSQL_ACCESS_LABELS[access] ?? (access || 'Table'),
     object: textValue(value['table_name']) || undefined,
     estimatedRows: rows,
     estimatedCost: cost,
+    ...(Number.isFinite(actualRows) ? { actualRows } : {}),
+    ...(Number.isFinite(actualTimeMs) ? { actualTimeMs } : {}),
     warnings: [],
-    details: mysqlDetails(value),
+    details,
     children: [],
   };
 }
@@ -675,6 +689,7 @@ function mysqlItemNode(
     isRecord(costInfo) && costInfo['query_cost'] !== undefined
       ? Number(costInfo['query_cost'])
       : undefined;
+  const actualTimeMs = Number(value['r_total_time_ms']);
   const details = mysqlDetails(value);
   if (selectId !== undefined) {
     details.unshift({ label: 'Select ID', value: String(selectId) });
@@ -687,10 +702,86 @@ function mysqlItemNode(
         ? 'Query Block'
         : humanizeKey(Object.keys(value)[0] ?? 'Operation'),
     estimatedCost: cost,
+    ...(Number.isFinite(actualTimeMs) ? { actualTimeMs } : {}),
     warnings: [],
     details,
     children,
   };
+}
+
+/**
+ * MySQL 8.0.18+ 的 `EXPLAIN ANALYZE` 输出是缩进树文本，不是 JSON。
+ * 每行形如：
+ *   -> Limit: 1 row(s)  (cost=0.65 rows=1) (actual time=1.31..1.31 rows=1 loops=1)
+ *       -> Table scan on user  (cost=0.25 rows=1) (actual time=0.1..0.2 rows=1 loops=1)
+ */
+export function normalizeMysqlAnalyzeText(text: string): ExplainPlanTree {
+  const lines = text
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0);
+  if (lines.length === 0) {
+    return {
+      root: emptyNode('计划', 'MySQL EXPLAIN ANALYZE 未返回内容'),
+      summary: [],
+      parseError: 'MySQL EXPLAIN ANALYZE 未返回内容。',
+    };
+  }
+
+  const roots: ExplainPlanNode[] = [];
+  const stack: ExplainPlanNode[] = [];
+
+  lines.forEach((raw, index) => {
+    const leading = raw.match(/^\s*/)?.[0].length ?? 0;
+    const depth = Math.floor(leading / 4);
+    const content = raw.trim().replace(/^->\s*/, '');
+    const metricStart = content.indexOf('  (');
+    const operation =
+      (metricStart >= 0 ? content.slice(0, metricStart) : content).trim() ||
+      'Operation';
+    const metrics = metricStart >= 0 ? content.slice(metricStart) : '';
+    const costGroup = metrics.match(/\(cost=([^)]*)\)/i)?.[1] ?? '';
+    const actualGroup = metrics.match(/\(actual time=([^)]*)\)/i)?.[1] ?? '';
+    const estimatedCost = Number(costGroup.match(/(?:^|\s)cost=([\d.]+)/i)?.[1]);
+    const estimatedRows = Number(costGroup.match(/(?:^|\s)rows=([\d.]+)/i)?.[1]);
+    const actualTime = actualGroup.match(/([\d.]+)\.\.([\d.]+)/);
+    const actualRows = Number(actualGroup.match(/(?:^|\s)rows=([\d.]+)/i)?.[1]);
+    const loops = Number(actualGroup.match(/(?:^|\s)loops=(\d+)/i)?.[1]);
+    const objectMatch = operation.match(/\bon\s+([^\s(]+)/i);
+    const details: Array<{ label: string; value: string }> = [];
+    if (Number.isFinite(loops)) {
+      details.push({ label: '实际循环', value: String(loops) });
+    }
+    if (actualGroup && !actualTime) {
+      details.push({ label: '实际执行', value: actualGroup });
+    }
+    const node: ExplainPlanNode = {
+      id: `mysql-analyze.${index}`,
+      operation,
+      ...(objectMatch?.[1] ? { object: objectMatch[1] } : {}),
+      ...(Number.isFinite(estimatedCost) ? { estimatedCost } : {}),
+      ...(Number.isFinite(estimatedRows) ? { estimatedRows } : {}),
+      ...(actualTime ? { actualTimeMs: Number(actualTime[2]) } : {}),
+      ...(Number.isFinite(actualRows) ? { actualRows } : {}),
+      warnings: [],
+      details,
+      children: [],
+    };
+
+    while (stack.length > depth) stack.pop();
+    const parent = stack[stack.length - 1];
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+    stack.push(node);
+  });
+
+  if (roots.length === 0) {
+    return {
+      root: emptyNode('计划', 'MySQL EXPLAIN ANALYZE 结构无法识别'),
+      summary: [],
+      parseError: 'MySQL EXPLAIN ANALYZE 结构无法识别。',
+    };
+  }
+  return normalizeRoots(roots, [{ label: '计划类型', value: 'EXPLAIN ANALYZE' }]);
 }
 
 export function normalizeMysqlExplainJson(json: string): ExplainPlanTree {

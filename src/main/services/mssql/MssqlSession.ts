@@ -181,8 +181,8 @@ export class MssqlSession implements DatabaseSession {
 
   private currentRequest: Request | null = null;
 
-  /** SHOWPLAN_XML 是会话级状态；OFF 失败时保留标记，下一次查询前自愈。 */
-  private showPlanXmlOn = false;
+  /** SHOWPLAN_XML / STATISTICS XML 都是会话级状态；OFF 失败时保留标记，下一次查询前自愈。 */
+  private planCapture: 'none' | 'showplan' | 'statistics' = 'none';
 
   private readonly connection: Connection;
 
@@ -277,14 +277,9 @@ export class MssqlSession implements DatabaseSession {
 
   private run(sql: string, params: QueryCell[] = []): Promise<ExecResult> {
     return this.enqueue(async () => {
-      // 上一次 SHOWPLAN OFF 失败时，任何后续查询（含补全元数据）都先自愈。
-      if (this.showPlanXmlOn) {
-        try {
-          await this.execRaw('SET SHOWPLAN_XML OFF');
-          this.showPlanXmlOn = false;
-        } catch {
-          // 失败不阻塞查询本身；下一次查询会继续尝试。
-        }
+      // 上一次计划捕获 OFF 失败时，任何后续查询（含补全元数据）都先自愈。
+      if (this.planCapture !== 'none') {
+        await this.disablePlanCaptureRaw();
       }
       return execOn(this.connection, sql, params, (request) => {
         this.currentRequest = request;
@@ -294,9 +289,12 @@ export class MssqlSession implements DatabaseSession {
 
   /**
    * 队列内部使用：不再入队，避免 ON/OFF 序列被其它请求插入或死锁。
-   * SHOWPLAN 的 SET 必须用 SQL Batch（execSql 走 sp_executesql，SET 不会留在会话上）。
+   * SHOWPLAN/STATISTICS 的 SET 必须用 SQL Batch（execSql 走 sp_executesql，SET 不会留在会话上）。
    */
-  private execRaw(sql: string): Promise<ExecResult> {
+  private execRaw(
+    sql: string,
+    rowFilter?: (cells: RawCell[]) => boolean,
+  ): Promise<ExecResult> {
     return execOn(
       this.connection,
       sql,
@@ -305,15 +303,20 @@ export class MssqlSession implements DatabaseSession {
         this.currentRequest = request;
       },
       true,
+      rowFilter,
     );
   }
 
-  /** 队列内部恢复 SHOWPLAN；失败时保留标记，留给下一次查询自愈。 */
-  private async disableShowplanRaw(): Promise<void> {
-    if (!this.showPlanXmlOn) return;
+  /** 队列内部恢复计划捕获；失败时保留标记，留给下一次查询自愈。 */
+  private async disablePlanCaptureRaw(): Promise<void> {
+    if (this.planCapture === 'none') return;
+    const off =
+      this.planCapture === 'showplan'
+        ? 'SET SHOWPLAN_XML OFF'
+        : 'SET STATISTICS XML OFF';
     try {
-      await this.execRaw('SET SHOWPLAN_XML OFF');
-      this.showPlanXmlOn = false;
+      await this.execRaw(off);
+      this.planCapture = 'none';
     } catch {
       // 连接可能已失效；保留标记，后续查询会再次尝试或暴露连接错误。
     }
@@ -389,43 +392,49 @@ export class MssqlSession implements DatabaseSession {
   }
 
   /**
-   * 估计执行计划：`SET SHOWPLAN_XML ON` 是会话级状态且必须是独立批处理。
-   * ON → SQL → OFF 必须作为一个原子队列单元，否则补全元数据等请求会插进来。
+   * 执行计划：
+   * - estimated：`SET SHOWPLAN_XML ON`，只编译、不执行；
+   * - actual：`SET STATISTICS XML ON`，真正执行 SQL（P1 只允许 SELECT）。
+   * 两种 SET 都是会话级状态且必须是独立批处理；ON → SQL → OFF 必须作为一个原子队列单元。
    */
   async explain(sql: string, options: ExplainOptions): Promise<ExplainResult> {
-    if (options.mode !== 'estimated') {
-      throw new Error('MSSQL 实际执行计划暂未支持。');
-    }
+    const actual = options.mode === 'actual';
 
     return this.enqueue(async () => {
       const startedAt = Date.now();
-      // 上一次 OFF 失败时先补一次，避免把本条语句也当成 SHOWPLAN 状态。
-      await this.disableShowplanRaw();
+      // 上一次 OFF 失败时先补一次，避免把本条语句也当成计划捕获状态。
+      await this.disablePlanCaptureRaw();
 
+      const onStatement = actual ? 'SET STATISTICS XML ON' : 'SET SHOWPLAN_XML ON';
+      const capture = actual ? 'statistics' : 'showplan';
       try {
-        await this.execRaw('SET SHOWPLAN_XML ON');
-        this.showPlanXmlOn = true;
+        await this.execRaw(onStatement);
+        this.planCapture = capture;
       } catch (error) {
-        this.showPlanXmlOn = false;
+        this.planCapture = 'none';
         throw error;
       }
 
       let result: ExecResult | null = null;
       let failure: unknown = null;
       try {
-        result = await this.execRaw(stripExplainSemicolon(sql));
+        result = await this.execRaw(
+          stripExplainSemicolon(sql),
+          // 实际计划会返回完整查询结果；只保留计划 XML 行，避免大结果集进内存。
+          actual ? looksLikeShowPlanRow : undefined,
+        );
       } catch (error) {
         failure = error;
       } finally {
         // 编译失败、取消或超时也要恢复；OFF 失败时保留标记供下次自愈。
-        await this.disableShowplanRaw();
+        await this.disablePlanCaptureRaw();
       }
 
       if (failure) throw failure;
       const texts = collectShowPlanXml(result);
       return {
         dialect: 'mssql',
-        mode: 'estimated',
+        mode: actual ? 'actual' : 'estimated',
         format: 'mssql-showplan-xml',
         text: texts.join('\n'),
         planCount: texts.length,
@@ -1202,6 +1211,8 @@ function execOn(
   onRequest?: (request: Request | null) => void,
   /** true 时走 execSqlBatch：SET 选项会留在会话上；参数不支持。 */
   batch = false,
+  /** 仅保留满足条件的行；实际计划用它丢掉查询结果，只留 Showplan XML。 */
+  rowFilter?: (cells: RawCell[]) => boolean,
 ): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
     const resultSets: ExecResultSet[] = [];
@@ -1257,6 +1268,7 @@ function execOn(
       currentColumns = metadata as unknown as ColumnMeta[];
     });
     request.on('row', (cells) => {
+      if (rowFilter && !rowFilter(cells as RawCell[])) return;
       currentRows.push(cells as RawCell[]);
     });
 
@@ -1278,6 +1290,23 @@ function execOn(
   });
 }
 
+function cellPlanText(value: unknown): string {
+  const text =
+    typeof value === 'string'
+      ? value
+      : Buffer.isBuffer(value)
+        ? value.toString('utf8')
+        : '';
+  return text
+    .trim()
+    .replace(/^<\?xml[\s\S]*?\?>\s*/i, '');
+}
+
+/** 实际计划的行过滤：查询结果行丢弃，只保留 Showplan XML 行。 */
+function looksLikeShowPlanRow(cells: RawCell[]): boolean {
+  return cells.some((cell) => cellPlanText(cell.value).startsWith('<ShowPlanXML'));
+}
+
 /** 从 SHOWPLAN_XML 的返回结果中取出 XML 文本；不依赖列名。 */
 function collectShowPlanXml(result: ExecResult | null): string[] {
   if (!result) return [];
@@ -1286,17 +1315,8 @@ function collectShowPlanXml(result: ExecResult | null): string[] {
   for (const set of sets) {
     for (const row of set.rows) {
       for (const cell of row) {
-        const value = cell.value;
-        const text =
-          typeof value === 'string'
-            ? value
-            : Buffer.isBuffer(value)
-              ? value.toString('utf8')
-              : '';
-        const trimmed = text
-          .trim()
-          .replace(/^<\?xml[\s\S]*?\?>\s*/i, '');
-        if (trimmed.startsWith('<ShowPlanXML')) texts.push(trimmed);
+        const text = cellPlanText(cell.value);
+        if (text.startsWith('<ShowPlanXML')) texts.push(text);
       }
     }
   }

@@ -282,14 +282,26 @@ export class MysqlSession implements DatabaseSession {
     });
   }
 
-  /** 估计计划：优先 JSON，仅在服务器明确不支持 FORMAT=JSON 时退回表格。 */
+  /** 估计计划优先 JSON；实际计划走 EXPLAIN ANALYZE（会执行 SELECT）。 */
   async explain(sql: string, options: ExplainOptions): Promise<ExplainResult> {
-    if (options.mode !== 'estimated') {
-      throw new Error(`${this.label} 实际执行计划暂未支持。`);
-    }
-
     const statement = stripExplainSemicolon(sql);
     const startedAt = Date.now();
+
+    if (options.mode === 'actual') {
+      const result = await this.query(`EXPLAIN ANALYZE ${statement}`);
+      return {
+        dialect: this.dialect,
+        mode: 'actual',
+        format: 'mysql-explain-analyze',
+        text: explainText(result.rows[0]?.[0]),
+        planCount: 1,
+        elapsedMs: Date.now() - startedAt,
+        ...(result.messages && result.messages.length > 0
+          ? { warnings: result.messages }
+          : {}),
+      };
+    }
+
     try {
       const result = await this.query(`EXPLAIN FORMAT=JSON ${statement}`);
       return {

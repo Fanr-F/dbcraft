@@ -11,7 +11,10 @@
 import { MysqlSession } from '../src/main/services/mysql/MysqlSession.ts';
 import { MariaSession } from '../src/main/services/mariadb/MariaSession.ts';
 import { buildTablePageQuery } from '../src/shared/dialect/identifiers.ts';
-import { normalizeMysqlExplainJson } from '../src/renderer/src/utils/explain-plan.ts';
+import {
+  normalizeMysqlAnalyzeText,
+  normalizeMysqlExplainJson,
+} from '../src/renderer/src/utils/explain-plan.ts';
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -91,6 +94,33 @@ try {
     String(explainRecovered.rows[0]?.[0]) === '1',
     'session should recover after explain error',
   );
+
+  // 实际计划：MySQL 8.0.18+ EXPLAIN ANALYZE；MariaDB 用 ANALYZE FORMAT=JSON。
+  const actualExplain = await session.explain(
+    'SELECT * FROM dbcraft_check.items WHERE id = 1',
+    { mode: 'actual' },
+  );
+  assert(actualExplain.mode === 'actual', 'actual explain mode missing');
+  if (vendor === 'mariadb') {
+    assert(
+      actualExplain.format === 'mysql-explain-json',
+      `unexpected MariaDB actual format: ${actualExplain.format}`,
+    );
+    const actualTree = normalizeMysqlExplainJson(actualExplain.text);
+    assert(!actualTree.parseError, `MariaDB actual JSON parse failed: ${actualTree.parseError}`);
+    console.log(`[实际计划] ${actualTree.root.operation}`);
+  } else {
+    assert(
+      actualExplain.format === 'mysql-explain-analyze',
+      `unexpected MySQL actual format: ${actualExplain.format}`,
+    );
+    assert(actualExplain.text?.includes('->'), 'MySQL actual plan missing tree text');
+    const actualTree = normalizeMysqlAnalyzeText(actualExplain.text);
+    assert(!actualTree.parseError, `MySQL actual tree parse failed: ${actualTree.parseError}`);
+    console.log(
+      `[实际计划] ${actualTree.root.operation} · 实际行数 ${actualTree.root.actualRows ?? '?'}`,
+    );
+  }
 
   // 补全依赖：当前库对象、列、跨库 schema。
   const schema = await session.schema();

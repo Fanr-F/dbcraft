@@ -251,6 +251,7 @@ export function ExplainPlanView({
 
   const successCount = normalized.filter((item) => item.ok).length;
   const failureCount = normalized.length - successCount;
+  const planMode = normalized.find((item) => item.plan)?.plan?.mode ?? null;
 
   if (!runtime || (!runtime.result && runtime.status !== 'running' && !runtime.error)) {
     return (
@@ -338,6 +339,18 @@ export function ExplainPlanView({
             表格
           </button>
         </div>
+        {planMode && (
+          <span
+            className={`badge ${planMode === 'actual' ? 'badge-warn' : 'badge-ok'}`}
+            title={
+              planMode === 'actual'
+                ? '实际计划：SQL 已被真正执行，查询结果集不展示'
+                : '估计计划：只编译，不执行 SQL'
+            }
+          >
+            {planMode === 'actual' ? '实际计划 · 已执行 SQL' : '估计计划'}
+          </span>
+        )}
         <span className="pane-hint">
           {runtime.result
             ? `${normalized.length} / ${runtime.result.total} 条 · 成功 ${successCount}${
