@@ -359,13 +359,16 @@ function missingIndexSuggestions(queryPlan: XmlNode | null): ExplainIndexSuggest
 
     const keyColumns = [...equality, ...inequality];
     if (keyColumns.length === 0) continue;
+    const includeColumns = include.filter(
+      (column) => !keyColumns.includes(column),
+    );
     const indexName = `IX_${table}_${keyColumns.join('_')}`
       .replace(/[^A-Za-z0-9_]/g, '_')
       .slice(0, 120);
     const target = schema ? `[${schema}].[${table}]` : `[${table}]`;
     const suggestion = `CREATE NONCLUSTERED INDEX [${indexName}] ON ${target} (${keyColumns
       .map((column) => `[${column}]`)
-      .join(', ')})${include.length > 0 ? ` INCLUDE (${include.map((column) => `[${column}]`).join(', ')})` : ''};`;
+      .join(', ')})${includeColumns.length > 0 ? ` INCLUDE (${includeColumns.map((column) => `[${column}]`).join(', ')})` : ''};`;
     result.push({
       ...(database ? { database } : {}),
       ...(schema ? { schema } : {}),
@@ -373,7 +376,7 @@ function missingIndexSuggestions(queryPlan: XmlNode | null): ExplainIndexSuggest
       ...(impact !== undefined ? { impact } : {}),
       equality,
       inequality,
-      include,
+      include: includeColumns,
       suggestion,
     });
   }
@@ -830,9 +833,16 @@ export function normalizeMysqlAnalyzeText(text: string): ExplainPlanTree {
   const stack: ExplainPlanNode[] = [];
 
   lines.forEach((raw, index) => {
+    const trimmedLine = raw.trim();
+    if (!trimmedLine.startsWith('->')) {
+      // 长条件在终端里可能换行；把续行并到上一个节点的详情，避免生成伪节点。
+      const last = stack[stack.length - 1];
+      if (last) last.details.push({ label: '续行', value: trimmedLine });
+      return;
+    }
     const leading = raw.match(/^\s*/)?.[0].length ?? 0;
     const depth = Math.floor(leading / 4);
-    const content = raw.trim().replace(/^->\s*/, '');
+    const content = trimmedLine.replace(/^->\s*/, '');
     const metricStart = content.indexOf('  (');
     const operation =
       (metricStart >= 0 ? content.slice(0, metricStart) : content).trim() ||

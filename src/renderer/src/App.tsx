@@ -2879,6 +2879,10 @@ export default function App() {
         showNotice('error', 'SQLite 没有实际执行计划，请使用估计计划。');
         return;
       }
+      if (connection.input.readOnly) {
+        showNotice('error', '当前为只读连接，不支持实际执行计划。');
+        return;
+      }
       const confirmed = window.confirm(
         '实际执行计划会真正执行 SQL（仅支持 SELECT，结果集会丢弃，只显示计划）。继续吗？',
       );

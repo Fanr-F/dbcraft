@@ -291,6 +291,20 @@ export function ExplainPlanView({
   const successCount = normalized.filter((item) => item.ok).length;
   const failureCount = normalized.length - successCount;
   const planMode = normalized.find((item) => item.plan)?.plan?.mode ?? null;
+  const missingIndexes = useMemo(() => {
+    const seen = new Set<string>();
+    const result: NonNullable<
+      NonNullable<NormalizedExplainStatement['tree']>['missingIndexes']
+    > = [];
+    for (const statement of normalized) {
+      for (const suggestion of statement.tree?.missingIndexes ?? []) {
+        if (seen.has(suggestion.suggestion)) continue;
+        seen.add(suggestion.suggestion);
+        result.push(suggestion);
+      }
+    }
+    return result;
+  }, [normalized]);
 
   if (!runtime || (!runtime.result && runtime.status !== 'running' && !runtime.error)) {
     return (
@@ -422,7 +436,7 @@ export function ExplainPlanView({
         </div>
       )}
 
-      {firstTree?.missingIndexes && firstTree.missingIndexes.length > 0 && (
+      {missingIndexes.length > 0 && (
         <div className="explain-index-hints">
           <div className="explain-index-hints-head">
             <strong>缺失索引建议</strong>
@@ -430,7 +444,7 @@ export function ExplainPlanView({
               来自 SQL Server MissingIndexes，请在测试环境评估后再执行
             </span>
           </div>
-          {firstTree.missingIndexes.map((suggestion, index) => (
+          {missingIndexes.map((suggestion, index) => (
             <div
               className="explain-index-hint"
               key={`${suggestion.schema ?? ''}-${suggestion.table}-${index}`}
