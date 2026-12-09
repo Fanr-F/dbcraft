@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import {
+  countExplainPlanNodes,
+  deepPlanNodeIds,
+  explainNodeMatchesQuery,
   normalizeExplainScript,
   normalizeMssqlShowplan,
   normalizeMysqlAnalyzeText,
   normalizeMysqlExplainJson,
 } from '../src/renderer/src/utils/explain-plan.ts';
 import { layoutExplainPlan } from '../src/renderer/src/utils/plan-layout.ts';
+import { buildExplainPlanSvg } from '../src/renderer/src/utils/plan-svg.ts';
 import {
   isActualExplainStatement,
   isExplainJsonUnsupported,
@@ -222,6 +226,29 @@ const collapsed = layoutExplainPlan(tree, { collapsed: new Set(['root']) });
 assert.equal(collapsed.nodes.length, 1);
 assert.equal(collapsed.edges.length, 0);
 
+const svg = buildExplainPlanSvg(
+  layout,
+  { root: tree, summary: [{ label: '节点数', value: '3' }] },
+  'dark',
+);
+assert.ok(svg.startsWith('<svg'), 'SVG export should start with svg root');
+assert.ok(svg.includes('Nested Loops') && svg.includes('Index Seek'), 'SVG should contain node labels');
+assert.ok(svg.includes('marker-end="url(#plan-arrow)"'), 'SVG should contain edges');
+assert.ok(svg.includes('节点数 3'), 'SVG should include summary title');
+const escapedSvg = buildExplainPlanSvg(
+  layoutExplainPlan({
+    id: 'x',
+    operation: '<script>',
+    warnings: [],
+    details: [],
+    children: [],
+  }),
+  { root: { id: 'x', operation: '<script>', warnings: [], details: [], children: [] }, summary: [] },
+  'light',
+);
+assert.ok(escapedSvg.includes('&lt;script&gt;'), 'SVG text should be escaped');
+assert.ok(!escapedSvg.includes('<script>'), 'SVG must not embed raw script tags');
+
 // DAG / 环保护：共享节点和自引用都不应死循环。
 const shared = leaf('shared');
 const cyclic = {
@@ -251,6 +278,45 @@ assert.equal(dagLayout.nodes.length, 4, 'shared node should be laid out once');
 cyclic.children[0].children.push(cyclic);
 const cyclicLayout = layoutExplainPlan(cyclic);
 assert.ok(cyclicLayout.nodes.length >= 4, 'cycle should not hang');
+
+// ---- 搜索 / 大计划折叠 ----
+assert.equal(countExplainPlanNodes(tree), 3);
+const deepTree = {
+  id: 'd0',
+  operation: 'Root',
+  estimatedRows: 1,
+  warnings: [],
+  details: [],
+  children: [
+    {
+      id: 'd1',
+      operation: 'Nested Loops',
+      warnings: [],
+      details: [],
+      children: [
+        {
+          id: 'd2',
+          operation: 'Index Seek',
+          warnings: [],
+          details: [],
+          children: [
+            {
+              id: 'd3',
+              operation: 'Table Scan',
+              warnings: [],
+              details: [],
+              children: [leaf('d4')],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+assert.deepEqual(deepPlanNodeIds(deepTree, 3), ['d3']);
+assert.ok(explainNodeMatchesQuery(deepTree.children[0], 'nested'));
+assert.ok(explainNodeMatchesQuery(deepTree.children[0].children[0], 'index seek'));
+assert.equal(explainNodeMatchesQuery(deepTree.children[0], 'missing'), false);
 
 // ---- 字符串工具 ----
 assert.equal(stripExplainSemicolon('SELECT 1;;;  '), 'SELECT 1');

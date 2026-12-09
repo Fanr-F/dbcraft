@@ -6,12 +6,14 @@ import { Icon } from './Icon';
 import { ResultGrid } from '../features/grid/ResultGrid';
 import type { ExplainRuntime, PlanView } from '../types';
 import {
+  explainNodeMatchesQuery,
   normalizeExplainScript,
   type ExplainPlanNode,
   type ExplainPlanTree,
   type NormalizedExplainStatement,
 } from '../utils/explain-plan';
 import { ExplainPlanGraph } from './ExplainPlanGraph';
+import { PlanCompareView } from './PlanCompareView';
 
 interface ExplainPlanViewProps {
   runtime: ExplainRuntime | null;
@@ -115,18 +117,32 @@ function RawPlan({ text, format }: { text: string; format?: ExplainFormat }) {
 interface PlanTreeViewProps {
   tree: ExplainPlanTree;
   selectedId: string | null;
+  search: string;
+  minCost: number;
   onSelect: (nodeId: string) => void;
 }
 
-function PlanTreeView({ tree, selectedId, onSelect }: PlanTreeViewProps) {
+function PlanTreeView({
+  tree,
+  selectedId,
+  search,
+  minCost,
+  onSelect,
+}: PlanTreeViewProps) {
+  const query = search.trim();
   const renderNode = (node: ExplainPlanNode, depth: number) => {
     const rows = node.actualRows ?? node.estimatedRows;
+    const matched = query.length > 0 && explainNodeMatchesQuery(node, query);
+    const lowCost =
+      minCost > 0 && (node.costPercent ?? 0) < minCost && selectedId !== node.id;
     return (
       <div key={node.id} role="treeitem" aria-level={depth + 1} aria-selected={selectedId === node.id}>
         <button
           type="button"
           className={`plan-tree-row ${selectedId === node.id ? 'is-selected' : ''} ${
             node.warnings.length > 0 ? 'has-warning' : ''
+          } ${matched ? 'is-match' : ''} ${
+            (query.length > 0 && !matched) || lowCost ? 'is-dimmed' : ''
           }`}
           onClick={() => onSelect(node.id)}
         >
@@ -248,16 +264,39 @@ export function ExplainPlanView({
     nodeId: string;
   } | null>(null);
   const [collapsedBlocks, setCollapsedBlocks] = useState<Set<number>>(new Set());
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [nodeSearch, setNodeSearch] = useState('');
+  const [minCost, setMinCost] = useState(0);
 
   const normalized = useMemo(
     () => (runtime?.result ? normalizeExplainScript(runtime.result) : []),
     [runtime?.result],
   );
+  const previousNormalized = useMemo(
+    () =>
+      runtime?.previousResult ? normalizeExplainScript(runtime.previousResult) : [],
+    [runtime?.previousResult],
+  );
+  const searchMatchCount = useMemo(() => {
+    if (!nodeSearch.trim()) return null;
+    let count = 0;
+    const visit = (node: ExplainPlanNode) => {
+      if (explainNodeMatchesQuery(node, nodeSearch)) count += 1;
+      node.children.forEach(visit);
+    };
+    for (const statement of normalized) {
+      if (statement.tree) visit(statement.tree.root);
+    }
+    return count;
+  }, [nodeSearch, normalized]);
 
   useEffect(() => {
     setSelected(null);
     setCollapsedBlocks(new Set());
-  }, [runtime?.result]);
+    setNodeSearch('');
+    setMinCost(0);
+    if (!runtime?.previousResult) setCompareOpen(false);
+  }, [runtime?.result, runtime?.previousResult]);
 
   const hasTree = normalized.some((item) => item.tree && !item.tree.parseError);
   const hasText = normalized.some((item) => Boolean(item.plan?.text));
@@ -392,6 +431,42 @@ export function ExplainPlanView({
             表格
           </button>
         </div>
+        {(activeView === 'graph' || activeView === 'tree') && (
+          <>
+            <input
+              className="explain-search"
+              type="search"
+              aria-label="搜索计划节点"
+              placeholder="搜索节点 / 对象"
+              value={nodeSearch}
+              onChange={(event) => setNodeSearch(event.target.value)}
+            />
+            {searchMatchCount !== null && (
+              <span className="pane-hint">{searchMatchCount} 个匹配</span>
+            )}
+            <select
+              className="page-size"
+              aria-label="按代价过滤节点"
+              value={minCost}
+              onChange={(event) => setMinCost(Number(event.target.value))}
+            >
+              <option value={0}>全部节点</option>
+              <option value={5}>代价 ≥ 5%</option>
+              <option value={10}>代价 ≥ 10%</option>
+              <option value={25}>代价 ≥ 25%</option>
+              <option value={50}>代价 ≥ 50%</option>
+            </select>
+          </>
+        )}
+        {runtime.previousResult && (
+          <button
+            type="button"
+            className={`explain-subtab ${compareOpen ? 'is-active' : ''}`}
+            onClick={() => setCompareOpen((value) => !value)}
+          >
+            对比上次
+          </button>
+        )}
         {planMode && (
           <span
             className={`badge ${planMode === 'actual' ? 'badge-warn' : 'badge-ok'}`}
@@ -413,6 +488,16 @@ export function ExplainPlanView({
           {runtime.status === 'running' && runtime.result ? ' · 更新中…' : ''}
         </span>
       </div>
+
+      {compareOpen && runtime.previousResult && (
+        <PlanCompareView
+          previous={previousNormalized}
+          current={normalized}
+          previousAt={runtime.previousRequestedAt}
+          currentAt={runtime.requestedAt}
+          onClose={() => setCompareOpen(false)}
+        />
+      )}
 
       {firstTree && firstTree.summary.length > 0 && (
         <div className="explain-summary-line">
@@ -565,6 +650,8 @@ export function ExplainPlanView({
                           ? selected.nodeId
                           : null
                       }
+                      search={nodeSearch}
+                      minCost={minCost}
                       onSelect={(nodeId) =>
                         setSelected({
                           statementIndex: statement.index,
@@ -580,6 +667,8 @@ export function ExplainPlanView({
                           ? selected.nodeId
                           : null
                       }
+                      search={nodeSearch}
+                      minCost={minCost}
                       onSelect={(nodeId) =>
                         setSelected({
                           statementIndex: statement.index,

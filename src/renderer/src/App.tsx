@@ -2910,6 +2910,8 @@ export default function App() {
       [tab.id]: {
         status: 'running',
         result: current[tab.id]?.result ?? null,
+        previousResult: current[tab.id]?.result ?? null,
+        previousRequestedAt: current[tab.id]?.requestedAt ?? null,
         error: null,
         errorMeta: null,
         errorHint: null,
@@ -2940,6 +2942,8 @@ export default function App() {
           [tab.id]: {
             status: 'done',
             result: response.result,
+            previousResult: current[tab.id]?.previousResult ?? null,
+            previousRequestedAt: current[tab.id]?.previousRequestedAt ?? null,
             error: null,
             errorMeta: null,
             errorHint: null,
@@ -2964,6 +2968,8 @@ export default function App() {
           [tab.id]: {
             status: 'error',
             result: current[tab.id]?.result ?? null,
+            previousResult: current[tab.id]?.previousResult ?? null,
+            previousRequestedAt: current[tab.id]?.previousRequestedAt ?? null,
             error: response.error.message,
             errorMeta: formatErrorMeta(response.error),
             errorHint: explainQueryError(response.error),
@@ -2985,6 +2991,8 @@ export default function App() {
         [tab.id]: {
           status: 'error',
           result: current[tab.id]?.result ?? null,
+          previousResult: current[tab.id]?.previousResult ?? null,
+          previousRequestedAt: current[tab.id]?.previousRequestedAt ?? null,
           error: message,
           errorMeta: null,
           errorHint: explainErrorText(message),
@@ -3035,13 +3043,15 @@ export default function App() {
     );
   };
 
-  const runHistoryRecord = async (record: HistoryRecord) => {
-    setHistoryOpen(false);
+  /** 历史记录复用：回到原连接/原库，打开会话；失败返回 null。 */
+  const prepareHistoryTab = async (
+    record: HistoryRecord,
+  ): Promise<QueryTab | null> => {
     const connection = connections.find((item) => item.id === record.connectionId);
     if (!connection) {
       openHistoryInNewTab(record);
-      showNotice('error', '原连接已删除，已在新标签打开 SQL；请选择目标连接后执行。');
-      return;
+      showNotice('error', '原连接已删除，已在新标签打开 SQL；请选择目标连接后重试。');
+      return null;
     }
 
     // 只复用当前标签，避免静默覆盖其他标签里的 SQL；文件标签也不覆盖。
@@ -3076,14 +3086,27 @@ export default function App() {
     const ready =
       sessions[tab.id]?.status === 'ready' ||
       (await openTabSession(tab, connection.id, database));
-    if (!ready) return;
+    if (!ready) return null;
 
     if (database && currentDatabaseByTab[tab.id] !== database) {
       const switched = await switchDatabase(tab.id, database);
-      if (!switched) return;
+      if (!switched) return null;
     }
 
-    await runQuery(record.sqlText, tab);
+    return tab;
+  };
+
+  const runHistoryRecord = async (record: HistoryRecord) => {
+    setHistoryOpen(false);
+    const tab = await prepareHistoryTab(record);
+    if (tab) await runQuery(record.sqlText, tab);
+  };
+
+  /** 历史记录「查看执行计划」：复用原连接/原库，按当前 SQL 生成估计计划。 */
+  const planHistoryRecord = async (record: HistoryRecord) => {
+    setHistoryOpen(false);
+    const tab = await prepareHistoryTab(record);
+    if (tab) await explainQuery(tab, record.sqlText, 'estimated');
   };
 
   const cancelQueryForTab = async (tabId: string, silent = false) => {
@@ -6594,6 +6617,9 @@ export default function App() {
           }}
           onRun={(record) => {
             void runHistoryRecord(record);
+          }}
+          onPlan={(record) => {
+            void planHistoryRecord(record);
           }}
         />
       )}

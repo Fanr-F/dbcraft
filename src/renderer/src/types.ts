@@ -143,6 +143,9 @@ export interface ExplainRuntime {
   status: 'idle' | 'running' | 'done' | 'error';
   /** 整段脚本的结果；多条语句按顺序堆叠。 */
   result: ExplainScriptResult | null;
+  /** 上一次成功/完成的结果，用于「对比上次」。 */
+  previousResult: ExplainScriptResult | null;
+  previousRequestedAt: number | null;
   error: string | null;
   errorMeta: string | null;
   errorHint: string | null;

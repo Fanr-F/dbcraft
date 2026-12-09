@@ -425,6 +425,44 @@ function countNodes(node: ExplainPlanNode): number {
   return 1 + node.children.reduce((total, child) => total + countNodes(child), 0);
 }
 
+/** 计划节点总数；用于大计划自动折叠。 */
+export function countExplainPlanNodes(node: ExplainPlanNode): number {
+  return countNodes(node);
+}
+
+/** 收集深度 >= minDepth 且有子节点的 id；用于大计划初始折叠。 */
+export function deepPlanNodeIds(
+  node: ExplainPlanNode,
+  minDepth = 3,
+  depth = 0,
+): string[] {
+  const result: string[] =
+    depth >= minDepth && node.children.length > 0 ? [node.id] : [];
+  for (const child of node.children) {
+    result.push(...deepPlanNodeIds(child, minDepth, depth + 1));
+  }
+  return result;
+}
+
+/** 节点搜索：操作、逻辑操作、对象、警告与详情值。 */
+export function explainNodeMatchesQuery(
+  node: ExplainPlanNode,
+  query: string,
+): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  const haystack = [
+    node.operation,
+    node.logicalOperation ?? '',
+    node.object ?? '',
+    ...node.warnings,
+    ...node.details.flatMap((detail) => [detail.label, detail.value]),
+  ]
+    .join('\n')
+    .toLowerCase();
+  return haystack.includes(needle);
+}
+
 function normalizeRoots(
   roots: ExplainPlanNode[],
   summary: Array<{ label: string; value: string }>,

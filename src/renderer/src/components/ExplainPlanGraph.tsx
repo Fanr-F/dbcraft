@@ -7,12 +7,21 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { ExplainPlanTree } from '../utils/explain-plan';
+import {
+  countExplainPlanNodes,
+  deepPlanNodeIds,
+  explainNodeMatchesQuery,
+  type ExplainPlanTree,
+} from '../utils/explain-plan';
 import { layoutExplainPlan } from '../utils/plan-layout';
+import { buildExplainPlanSvg } from '../utils/plan-svg';
+import { saveExportText } from '../utils/export-save';
 
 interface ExplainPlanGraphProps {
   tree: ExplainPlanTree;
   selectedId: string | null;
+  search: string;
+  minCost: number;
   onSelect: (nodeId: string) => void;
   theme: 'dark' | 'light';
 }
@@ -53,6 +62,8 @@ function operatorChip(operation: string): { code: string; kind: string } {
 export function ExplainPlanGraph({
   tree,
   selectedId,
+  search,
+  minCost,
   onSelect,
   theme,
 }: ExplainPlanGraphProps) {
@@ -67,6 +78,7 @@ export function ExplainPlanGraph({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [transform, setTransform] = useState<Transform>({ x: 0, y: 0, scale: 1 });
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
   const markerId = `plan-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   const layout = useMemo(
@@ -77,10 +89,48 @@ export function ExplainPlanGraph({
     () => new Map(layout.nodes.map((node) => [node.id, node] as const)),
     [layout.nodes],
   );
+  const query = search.trim();
+  const matchIds = useMemo(() => {
+    if (!query) return null;
+    return new Set(
+      layout.nodes
+        .filter((item) => explainNodeMatchesQuery(item.node, query))
+        .map((item) => item.id),
+    );
+  }, [query, layout.nodes]);
+  /** 选中节点的后代：用于「选中子树」高亮，避免低代价过滤把它一起压暗。 */
+  const relatedIds = useMemo(() => {
+    if (!selectedId) return null;
+    const children = new Map<string, string[]>();
+    for (const edge of layout.edges) {
+      const list = children.get(edge.from) ?? [];
+      list.push(edge.to);
+      children.set(edge.from, list);
+    }
+    const result = new Set<string>();
+    const stack = [...(children.get(selectedId) ?? [])];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (result.has(id)) continue;
+      result.add(id);
+      stack.push(...(children.get(id) ?? []));
+    }
+    return result;
+  }, [layout.edges, selectedId]);
+
+  const totalNodes = useMemo(
+    () => countExplainPlanNodes(tree.root),
+    [tree.root],
+  );
 
   useEffect(() => {
-    setCollapsed(new Set());
-  }, [tree.root.id]);
+    // 大计划默认折叠深层节点，避免一次渲染上千个 DOM 节点。
+    setCollapsed(
+      totalNodes > 1000
+        ? new Set(deepPlanNodeIds(tree.root, 3))
+        : new Set<string>(),
+    );
+  }, [tree, totalNodes]);
 
   useEffect(() => {
     const element = containerRef.current;
@@ -190,6 +240,16 @@ export function ExplainPlanGraph({
     }
   };
 
+  const exportSvg = async () => {
+    const svg = buildExplainPlanSvg(layout, tree, theme);
+    const result = await saveExportText(
+      svg,
+      `execution-plan-${Date.now()}.svg`,
+    );
+    if (result.ok) setExportStatus('已导出 SVG');
+    else if (!result.canceled) setExportStatus(result.message ?? '导出失败');
+  };
+
   const toggleCollapse = (nodeId: string) => {
     setCollapsed((current) => {
       const next = new Set(current);
@@ -224,7 +284,25 @@ export function ExplainPlanGraph({
         <button type="button" className="btn" onClick={fit} title="适配视图">
           适配视图
         </button>
-        <span className="plan-graph-hint">拖拽平移 · 滚轮缩放</span>
+        {collapsed.size > 0 && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setCollapsed(new Set())}
+            title="展开全部折叠的子树"
+          >
+            展开全部
+          </button>
+        )}
+        <button type="button" className="btn" onClick={() => void exportSvg()}>
+          导出 SVG
+        </button>
+        <span className="plan-graph-hint">
+          {exportStatus ??
+            (totalNodes > 1000
+              ? `计划较大（${totalNodes} 节点），已折叠深层节点`
+              : '拖拽平移 · 滚轮缩放')}
+        </span>
       </div>
 
       <div
@@ -293,6 +371,15 @@ export function ExplainPlanGraph({
           const chip = operatorChip(item.node.operation);
           const selected = item.id === selectedId;
           const hasWarnings = item.node.warnings.length > 0;
+          const matched = matchIds?.has(item.id) ?? false;
+          const related = relatedIds?.has(item.id) ?? false;
+          const lowCost =
+            minCost > 0 &&
+            (item.node.costPercent ?? 0) < minCost &&
+            !selected &&
+            !related;
+          const dimmed =
+            (matchIds !== null && !matched && !related && !selected) || lowCost;
           return (
             <div
               key={item.id}
@@ -300,6 +387,8 @@ export function ExplainPlanGraph({
               tabIndex={0}
               className={`plan-node ${selected ? 'is-selected' : ''} ${
                 hasWarnings ? 'has-warning' : ''
+              } ${matched ? 'is-match' : ''} ${related ? 'is-related' : ''} ${
+                dimmed ? 'is-dimmed' : ''
               }`}
               style={{
                 left: item.x,

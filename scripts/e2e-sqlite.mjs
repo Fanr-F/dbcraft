@@ -1653,6 +1653,28 @@ try {
   const insertedSql = await page.locator('.cm-content').innerText();
   assert(insertedSql.trim().length > 0, 'history insert left editor empty');
 
+  // 历史记录「查看执行计划」：回到原连接/原库，生成估计计划。
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+E' : 'Control+E');
+  await page.waitForSelector('.history-modal', { timeout: 10000 });
+  await page.getByLabel('搜索查询历史').fill('SELECT');
+  await page.waitForSelector('.history-row', { timeout: 10000 });
+  await page.locator('.history-row', { hasText: 'SELECT' }).first().click();
+  await page.getByRole('button', { name: '查看执行计划', exact: true }).click();
+  await page.waitForFunction(
+    () => !document.querySelector('.history-modal'),
+    null,
+    { timeout: 5000 },
+  );
+  await page.waitForFunction(
+    () =>
+      Boolean(document.querySelector('.explain-view')) &&
+      document.querySelectorAll('.explain-block').length >= 1,
+    null,
+    { timeout: 20000 },
+  );
+  const historyPlanText = await page.locator('.explain-block').first().innerText();
+  assert(historyPlanText.includes('SELECT'), 'history plan should keep the selected SQL');
+
   // MOD-05 第一层：双击表打开数据页，分页浏览。
   await page.locator('.tree-item', { hasText: 'demo_users' }).dblclick();
   await page.waitForFunction(

@@ -22,6 +22,8 @@ interface HistoryDialogProps {
   onInsert: (record: HistoryRecord) => void;
   /** 再次执行：由外层决定回到原连接/原库，原连接不存在时退化为插入。 */
   onRun: (record: HistoryRecord) => void;
+  /** 查看执行计划：回到原连接/原库生成估计计划。 */
+  onPlan: (record: HistoryRecord) => void;
 }
 
 const STATUS_LABELS: Record<QueryStatus, string> = {
@@ -108,6 +110,7 @@ export function HistoryDialog({
   onClose,
   onInsert,
   onRun,
+  onPlan,
 }: HistoryDialogProps) {
   const [query, setQuery] = useState('');
   const [dialect, setDialect] = useState<DatabaseType | ''>('');
@@ -647,6 +650,13 @@ export function HistoryDialog({
                       </button>
                       <button type="button" className="btn" onClick={() => onInsert(selectedRecord)}>
                         插入编辑器
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => onPlan(selectedRecord)}
+                      >
+                        查看执行计划
                       </button>
                       <button
                         type="button"

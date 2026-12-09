@@ -258,6 +258,34 @@ try {
     { timeout: 20000 },
   );
 
+  // 再跑一次估计计划，然后验证「对比上次」、节点搜索与按代价过滤。
+  await page.locator('.btn-plan').click();
+  await page.getByRole('menuitem', { name: '估计执行计划（不执行）' }).click();
+  await page.waitForFunction(
+    () => !(document.querySelector('.explain-toolbar')?.textContent ?? '').includes('更新中'),
+    null,
+    { timeout: 20000 },
+  );
+  await page.getByRole('button', { name: '对比上次', exact: true }).click();
+  await page.waitForSelector('.explain-compare', { timeout: 5000 });
+  const compareText = await page.locator('.explain-compare').innerText();
+  assert(
+    compareText.includes('节点数') && compareText.includes('上次') && compareText.includes('当前'),
+    'plan compare should show metric table',
+  );
+  await page.locator('.explain-search').fill('dbcraft');
+  await page.waitForFunction(
+    () => document.querySelectorAll('.plan-node.is-match').length > 0,
+    null,
+    { timeout: 5000 },
+  );
+  await page.locator('select[aria-label="按代价过滤节点"]').selectOption('50');
+  await page.waitForFunction(
+    () => document.querySelectorAll('.plan-node.is-dimmed').length > 0,
+    null,
+    { timeout: 5000 },
+  );
+
   // 多语句执行计划：按语句顺序堆叠，MSSQL 每条语句独立 ON/OFF。
   await page.locator('.cm-content').fill('SELECT 1 AS a;\nGO\nSELECT 2 AS b;');
   await page.keyboard.press('Control+Shift+E');

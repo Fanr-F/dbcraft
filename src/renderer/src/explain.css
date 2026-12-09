@@ -769,3 +769,152 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 搜索 / 代价过滤 / 对比 */
+
+.explain-search {
+  width: 168px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.explain-search:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.plan-node.is-match {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
+}
+
+.plan-node.is-related {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.plan-node.is-dimmed {
+  opacity: 0.32;
+}
+
+.plan-tree-row.is-match {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.plan-tree-row.is-dimmed {
+  opacity: 0.38;
+}
+
+.explain-compare {
+  margin: 8px 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.explain-compare-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.explain-compare-head > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.explain-compare-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.explain-compare-note {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: rgba(251, 191, 36, 0.08);
+  color: var(--warn);
+  font-size: 11px;
+}
+
+.explain-compare-empty {
+  padding: 14px;
+  color: var(--faint);
+  font-size: 11px;
+  text-align: center;
+}
+
+.explain-compare-sql {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.explain-compare-sql code {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explain-compare-table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.explain-compare-table th,
+.explain-compare-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.explain-compare-table th {
+  color: var(--faint);
+  font-weight: 600;
+}
+
+.explain-compare-table td:first-child {
+  color: var(--muted);
+}
+
+.explain-compare-table td.is-better {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.explain-compare-table td.is-worse {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.explain-compare-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.explain-compare-diff > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
