@@ -3,6 +3,7 @@ import type {
   DatabaseInfo,
   DdlGetOptions,
   DdlObjectKind,
+  ExplainResult,
   MssqlConnectionInput,
   ObjectSearchItem,
   QueryCell,
@@ -23,8 +24,10 @@ import type {
   TableTriggerInfo,
 } from '../../../shared/ipc-contract';
 import { normalizeMssqlAddress } from '../../../shared/mssql-address.ts';
+import { stripExplainSemicolon } from '../../../shared/dialect/explain.ts';
 import type {
   DatabaseSession,
+  ExplainOptions,
   ObjectSearchDatabaseOptions,
   ObjectSearchDatabaseResult,
 } from '../DatabaseSession';
@@ -178,6 +181,9 @@ export class MssqlSession implements DatabaseSession {
 
   private currentRequest: Request | null = null;
 
+  /** SHOWPLAN_XML 是会话级状态；OFF 失败时保留标记，下一次查询前自愈。 */
+  private showPlanXmlOn = false;
+
   private readonly connection: Connection;
 
   private constructor(connection: Connection, version: string) {
@@ -270,11 +276,47 @@ export class MssqlSession implements DatabaseSession {
   }
 
   private run(sql: string, params: QueryCell[] = []): Promise<ExecResult> {
-    return this.enqueue(() =>
-      execOn(this.connection, sql, params, (request) => {
+    return this.enqueue(async () => {
+      // 上一次 SHOWPLAN OFF 失败时，任何后续查询（含补全元数据）都先自愈。
+      if (this.showPlanXmlOn) {
+        try {
+          await this.execRaw('SET SHOWPLAN_XML OFF');
+          this.showPlanXmlOn = false;
+        } catch {
+          // 失败不阻塞查询本身；下一次查询会继续尝试。
+        }
+      }
+      return execOn(this.connection, sql, params, (request) => {
         this.currentRequest = request;
-      }),
+      });
+    });
+  }
+
+  /**
+   * 队列内部使用：不再入队，避免 ON/OFF 序列被其它请求插入或死锁。
+   * SHOWPLAN 的 SET 必须用 SQL Batch（execSql 走 sp_executesql，SET 不会留在会话上）。
+   */
+  private execRaw(sql: string): Promise<ExecResult> {
+    return execOn(
+      this.connection,
+      sql,
+      [],
+      (request) => {
+        this.currentRequest = request;
+      },
+      true,
     );
+  }
+
+  /** 队列内部恢复 SHOWPLAN；失败时保留标记，留给下一次查询自愈。 */
+  private async disableShowplanRaw(): Promise<void> {
+    if (!this.showPlanXmlOn) return;
+    try {
+      await this.execRaw('SET SHOWPLAN_XML OFF');
+      this.showPlanXmlOn = false;
+    } catch {
+      // 连接可能已失效；保留标记，后续查询会再次尝试或暴露连接错误。
+    }
   }
 
   async beginTransaction(): Promise<void> {
@@ -344,6 +386,53 @@ export class MssqlSession implements DatabaseSession {
       ...(resultSets.length > 1 ? { resultSets } : {}),
       ...(result.messages.length > 0 ? { messages: result.messages } : {}),
     };
+  }
+
+  /**
+   * 估计执行计划：`SET SHOWPLAN_XML ON` 是会话级状态且必须是独立批处理。
+   * ON → SQL → OFF 必须作为一个原子队列单元，否则补全元数据等请求会插进来。
+   */
+  async explain(sql: string, options: ExplainOptions): Promise<ExplainResult> {
+    if (options.mode !== 'estimated') {
+      throw new Error('MSSQL 实际执行计划暂未支持。');
+    }
+
+    return this.enqueue(async () => {
+      const startedAt = Date.now();
+      // 上一次 OFF 失败时先补一次，避免把本条语句也当成 SHOWPLAN 状态。
+      await this.disableShowplanRaw();
+
+      try {
+        await this.execRaw('SET SHOWPLAN_XML ON');
+        this.showPlanXmlOn = true;
+      } catch (error) {
+        this.showPlanXmlOn = false;
+        throw error;
+      }
+
+      let result: ExecResult | null = null;
+      let failure: unknown = null;
+      try {
+        result = await this.execRaw(stripExplainSemicolon(sql));
+      } catch (error) {
+        failure = error;
+      } finally {
+        // 编译失败、取消或超时也要恢复；OFF 失败时保留标记供下次自愈。
+        await this.disableShowplanRaw();
+      }
+
+      if (failure) throw failure;
+      const texts = collectShowPlanXml(result);
+      return {
+        dialect: 'mssql',
+        mode: 'estimated',
+        format: 'mssql-showplan-xml',
+        text: texts.join('\n'),
+        planCount: texts.length,
+        elapsedMs: Date.now() - startedAt,
+        ...(result && result.messages.length > 0 ? { warnings: result.messages } : {}),
+      };
+    });
   }
 
   async databases(): Promise<DatabaseInfo[]> {
@@ -1111,6 +1200,8 @@ function execOn(
   sql: string,
   params: QueryCell[] = [],
   onRequest?: (request: Request | null) => void,
+  /** true 时走 execSqlBatch：SET 选项会留在会话上；参数不支持。 */
+  batch = false,
 ): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
     const resultSets: ExecResultSet[] = [];
@@ -1176,7 +1267,8 @@ function execOn(
 
     onRequest?.(request);
     try {
-      connection.execSql(request);
+      if (batch) connection.execSqlBatch(request);
+      else connection.execSql(request);
     } catch (error) {
       settled = true;
       cleanup();
@@ -1184,6 +1276,31 @@ function execOn(
       reject(error);
     }
   });
+}
+
+/** 从 SHOWPLAN_XML 的返回结果中取出 XML 文本；不依赖列名。 */
+function collectShowPlanXml(result: ExecResult | null): string[] {
+  if (!result) return [];
+  const texts: string[] = [];
+  const sets = result.resultSets.length > 0 ? result.resultSets : [result];
+  for (const set of sets) {
+    for (const row of set.rows) {
+      for (const cell of row) {
+        const value = cell.value;
+        const text =
+          typeof value === 'string'
+            ? value
+            : Buffer.isBuffer(value)
+              ? value.toString('utf8')
+              : '';
+        const trimmed = text
+          .trim()
+          .replace(/^<\?xml[\s\S]*?\?>\s*/i, '');
+        if (trimmed.startsWith('<ShowPlanXML')) texts.push(trimmed);
+      }
+    }
+  }
+  return texts;
 }
 
 type ParameterType = (typeof TYPES)[keyof typeof TYPES];

@@ -203,6 +203,50 @@ try {
   assert(goText.includes('SELECT 2 AS b'), 'script results missing second GO batch');
   assert(!/\bGO\b/.test(goText), 'GO should not be sent as SQL');
 
+  // 执行计划：MSSQL Showplan XML → 图形视图；节点/边/代价占比可见，树与原始视图可切换。
+  await page.locator('.cm-content').fill(
+    `SELECT a.id, b.name FROM dbo.${tableName} a JOIN dbo.${tableName} b ON b.id = a.id;`,
+  );
+  await page.keyboard.press('Control+Shift+E');
+  await page.waitForSelector('.plan-graph .plan-node', { timeout: 20000 });
+  const planNodeCount = await page.locator('.plan-graph .plan-node').count();
+  assert(planNodeCount >= 2, `expected at least 2 plan nodes, got ${planNodeCount}`);
+  assert(
+    (await page.locator('.plan-graph-edges path.plan-edge').count()) >= 1,
+    'expected plan edges in graph view',
+  );
+  assert(
+    (await page.locator('.plan-node-cost').count()) >= 1,
+    'expected cost percentages in plan nodes',
+  );
+  await page.locator('.explain-subtab', { hasText: '树' }).click();
+  await page.waitForSelector('.plan-tree-row', { timeout: 5000 });
+  await page.locator('.explain-subtab', { hasText: '原始' }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.explain-raw')?.textContent?.includes('<ShowPlanXML') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.locator('.explain-subtab', { hasText: '图形' }).click();
+  await page.locator('.plan-graph .plan-node').first().click();
+  await page.waitForSelector('.explain-detail', { timeout: 5000 });
+
+  // 多语句执行计划：按语句顺序堆叠，MSSQL 每条语句独立 ON/OFF。
+  await page.locator('.cm-content').fill('SELECT 1 AS a;\nGO\nSELECT 2 AS b;');
+  await page.keyboard.press('Control+Shift+E');
+  await page.waitForFunction(
+    () => document.querySelectorAll('.explain-block').length === 2,
+    null,
+    { timeout: 20000 },
+  );
+  const planBlocks = await page.locator('.explain-block').allInnerTexts();
+  assert(planBlocks[0].includes('语句 1'), 'first MSSQL plan block missing');
+  assert(planBlocks[1].includes('语句 2'), 'second MSSQL plan block missing');
+  assert(
+    planBlocks.every((text) => text.includes('成功')),
+    'both MSSQL plan statements should succeed',
+  );
+
   // MSSQL GO n：整个批次重复执行，结果网格按批次顺序堆叠。
   await page.locator('.cm-content').fill('SELECT 1 AS a\nGO 2\nSELECT 2 AS b');
   await page.getByRole('button', { name: '执行', exact: true }).click();

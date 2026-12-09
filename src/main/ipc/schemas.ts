@@ -100,6 +100,19 @@ export const queryExecuteScriptSchema = z.object({
   source: z.enum(['editor', 'ddl-preview', 'grid-edit', 'agent-control', 'table-page', 'export']).optional(),
 });
 
+export const queryExplainSchema = z.object({
+  requestId: z.string().min(1).max(128),
+  sessionId: z.string().min(1).max(128),
+  // 与 query:execute-script 一致：渲染层已分句，逐条分析；不设语句条数上限。
+  statements: z.array(z.string().trim().min(1).max(1_000_000)).min(1),
+  mode: z.enum(['estimated', 'actual']),
+  timeoutMs: z.number().int().min(0).max(600_000).optional(),
+  connectionId: z.string().max(128).optional(),
+  connectionName: z.string().max(120).optional(),
+  database: z.string().max(128).optional(),
+  dialect: z.enum(['sqlite', 'mysql', 'percona', 'mariadb', 'mssql']).optional(),
+});
+
 export const historyListSchema = z.object({
   query: z.string().max(1000).optional().default(''),
   dialect: z.enum(['sqlite', 'mysql', 'percona', 'mariadb', 'mssql']).optional(),

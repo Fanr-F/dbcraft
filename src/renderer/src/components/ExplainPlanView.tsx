@@ -1,0 +1,487 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { QueryError } from '@shared/ipc-contract';
+import { explainQueryError } from '@shared/errors';
+import { Icon } from './Icon';
+import { ResultGrid } from '../features/grid/ResultGrid';
+import type { ExplainRuntime, PlanView } from '../types';
+import {
+  normalizeExplainScript,
+  type ExplainPlanNode,
+  type ExplainPlanTree,
+  type NormalizedExplainStatement,
+} from '../utils/explain-plan';
+import { ExplainPlanGraph } from './ExplainPlanGraph';
+
+interface ExplainPlanViewProps {
+  runtime: ExplainRuntime | null;
+  view: PlanView;
+  onViewChange: (view: PlanView) => void;
+  onExplain: (sql?: string) => void;
+  theme: 'dark' | 'light';
+}
+
+function formatRows(value: number | undefined): string {
+  if (value === undefined || !Number.isFinite(value)) return '';
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 10_000) return `${(value / 1000).toFixed(1)}K`;
+  return Math.round(value).toLocaleString('en-US');
+}
+
+function findNode(root: ExplainPlanNode, id: string): ExplainPlanNode | null {
+  if (root.id === id) return root;
+  for (const child of root.children) {
+    const found = findNode(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+function errorMeta(error: QueryError): string | null {
+  const parts: string[] = [];
+  if (error.code) parts.push(error.code);
+  if (error.sqlState) parts.push(`SQLSTATE ${error.sqlState}`);
+  if (error.errno !== null) parts.push(`errno ${error.errno}`);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+function StatementError({ error }: { error: QueryError }) {
+  const hint = explainQueryError(error);
+  const meta = errorMeta(error);
+  return (
+    <div className="result-error explain-block-error" role="alert">
+      <span>{error.message}</span>
+      {meta && <span className="result-error-meta">{meta}</span>}
+      {hint && <span className="result-error-hint">建议：{hint}</span>}
+    </div>
+  );
+}
+
+function RawPlan({ text }: { text: string }) {
+  const [showAll, setShowAll] = useState(false);
+  const limit = 1_000_000;
+  const truncated = text.length > limit;
+  useEffect(() => setShowAll(false), [text]);
+  return (
+    <div className="explain-raw-wrap">
+      <pre className="explain-raw">{showAll || !truncated ? text : text.slice(0, limit)}</pre>
+      {truncated && !showAll && (
+        <button type="button" className="btn" onClick={() => setShowAll(true)}>
+          显示全部（{(text.length / 1024 / 1024).toFixed(1)} MB）
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface PlanTreeViewProps {
+  tree: ExplainPlanTree;
+  selectedId: string | null;
+  onSelect: (nodeId: string) => void;
+}
+
+function PlanTreeView({ tree, selectedId, onSelect }: PlanTreeViewProps) {
+  const renderNode = (node: ExplainPlanNode, depth: number) => {
+    const rows = node.actualRows ?? node.estimatedRows;
+    return (
+      <div key={node.id} role="treeitem" aria-level={depth + 1} aria-selected={selectedId === node.id}>
+        <button
+          type="button"
+          className={`plan-tree-row ${selectedId === node.id ? 'is-selected' : ''} ${
+            node.warnings.length > 0 ? 'has-warning' : ''
+          }`}
+          onClick={() => onSelect(node.id)}
+        >
+          <span className="plan-tree-indent" style={{ width: depth * 18 }} />
+          <span className="plan-tree-op">{node.operation}</span>
+          {node.logicalOperation && (
+            <span className="plan-tree-logical">{node.logicalOperation}</span>
+          )}
+          {node.object && <code className="plan-tree-object">{node.object}</code>}
+          {node.costPercent !== undefined && (
+            <span className="plan-tree-cost">{Math.round(node.costPercent)}%</span>
+          )}
+          {rows !== undefined && (
+            <span className="plan-tree-rows">{formatRows(rows)} 行</span>
+          )}
+          {node.warnings.length > 0 && (
+            <span className="plan-warning-badge" title={node.warnings.join('、')}>
+              !
+            </span>
+          )}
+        </button>
+        {node.children.map((child) => renderNode(child, depth + 1))}
+      </div>
+    );
+  };
+
+  return (
+    <div className="plan-tree" role="tree" aria-label="执行计划树">
+      {renderNode(tree.root, 0)}
+    </div>
+  );
+}
+
+interface NodeDetailProps {
+  node: ExplainPlanNode;
+  onClose: () => void;
+}
+
+function NodeDetail({ node, onClose }: NodeDetailProps) {
+  const rows = node.actualRows ?? node.estimatedRows;
+  return (
+    <aside className="explain-detail" aria-label="节点详情">
+      <div className="explain-detail-head">
+        <div>
+          <strong>{node.operation}</strong>
+          {node.logicalOperation && (
+            <span className="explain-detail-logical">{node.logicalOperation}</span>
+          )}
+          {node.object && <code>{node.object}</code>}
+        </div>
+        <button type="button" className="btn" onClick={onClose} title="关闭详情">
+          <Icon name="close" size={12} />
+        </button>
+      </div>
+      <div className="explain-detail-stats">
+        {rows !== undefined && (
+          <span>
+            行数 <strong>{formatRows(rows)}</strong>
+          </span>
+        )}
+        {node.estimatedCost !== undefined && (
+          <span>
+            估算代价 <strong>{node.estimatedCost.toFixed(6)}</strong>
+          </span>
+        )}
+        {node.costPercent !== undefined && (
+          <span>
+            占比 <strong>{Math.round(node.costPercent)}%</strong>
+          </span>
+        )}
+        {node.actualTimeMs !== undefined && (
+          <span>
+            实际耗时 <strong>{node.actualTimeMs} ms</strong>
+          </span>
+        )}
+      </div>
+      {node.warnings.length > 0 && (
+        <div className="explain-detail-warnings">
+          {node.warnings.map((warning) => (
+            <span key={warning} className="badge badge-warn">
+              {warning}
+            </span>
+          ))}
+        </div>
+      )}
+      {node.details.length > 0 && (
+        <dl className="explain-detail-list">
+          {node.details.slice(0, 40).map((detail, index) => (
+            <div key={`${detail.label}-${index}`}>
+              <dt>{detail.label}</dt>
+              <dd>{detail.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </aside>
+  );
+}
+
+function statementBadge(statement: NormalizedExplainStatement): {
+  label: string;
+  tone: string;
+} {
+  if (statement.canceled) return { label: '已取消', tone: 'badge-warn' };
+  if (statement.timedOut) return { label: '超时', tone: 'badge-warn' };
+  if (!statement.ok) return { label: '失败', tone: 'badge-danger' };
+  return { label: '成功', tone: 'badge-ok' };
+}
+
+export function ExplainPlanView({
+  runtime,
+  view,
+  onViewChange,
+  onExplain,
+  theme,
+}: ExplainPlanViewProps) {
+  const [selected, setSelected] = useState<{
+    statementIndex: number;
+    nodeId: string;
+  } | null>(null);
+  const [collapsedBlocks, setCollapsedBlocks] = useState<Set<number>>(new Set());
+
+  const normalized = useMemo(
+    () => (runtime?.result ? normalizeExplainScript(runtime.result) : []),
+    [runtime?.result],
+  );
+
+  useEffect(() => {
+    setSelected(null);
+    setCollapsedBlocks(new Set());
+  }, [runtime?.result]);
+
+  const hasTree = normalized.some((item) => item.tree && !item.tree.parseError);
+  const hasText = normalized.some((item) => Boolean(item.plan?.text));
+  const hasTable = normalized.some((item) => Boolean(item.table));
+  const activeView: PlanView =
+    view === 'table' && hasTable
+      ? 'table'
+      : view === 'raw' && hasText
+        ? 'raw'
+        : view === 'graph' && hasTree
+          ? 'graph'
+          : view === 'tree' && hasTree
+            ? 'tree'
+            : hasTree
+              ? 'graph'
+              : hasTable
+                ? 'table'
+                : hasText
+                  ? 'raw'
+                  : view;
+
+  const firstTree = normalized.find((item) => item.tree)?.tree ?? null;
+  const selectedStatement = selected
+    ? normalized.find((item) => item.index === selected.statementIndex) ?? null
+    : null;
+  const selectedNode =
+    selected && selectedStatement?.tree
+      ? findNode(selectedStatement.tree.root, selected.nodeId)
+      : null;
+
+  const successCount = normalized.filter((item) => item.ok).length;
+  const failureCount = normalized.length - successCount;
+
+  if (!runtime || (!runtime.result && runtime.status !== 'running' && !runtime.error)) {
+    return (
+      <div className="explain-empty">
+        <Icon name="plan" size={28} />
+        <strong>尚未生成执行计划</strong>
+        <span>在编辑器中点击「执行计划」，或在这里分析当前 SQL。</span>
+        <button type="button" className="btn btn-primary" onClick={() => onExplain()}>
+          查看执行计划
+        </button>
+      </div>
+    );
+  }
+
+  if (runtime.status === 'running' && !runtime.result) {
+    return (
+      <div className="explain-empty">
+        <span className="result-running-spinner" aria-hidden="true" />
+        <strong>正在分析执行计划…</strong>
+        <span>正在等待数据库返回计划</span>
+      </div>
+    );
+  }
+
+  if (runtime.status === 'error' && !runtime.result) {
+    return (
+      <div className="explain-empty">
+        <strong>执行计划失败</strong>
+        <span className="result-error">{runtime.error}</span>
+        {runtime.errorMeta && (
+          <span className="result-error-meta">{runtime.errorMeta}</span>
+        )}
+        {runtime.errorHint && (
+          <span className="result-error-hint">建议：{runtime.errorHint}</span>
+        )}
+        <button type="button" className="btn" onClick={() => onExplain()}>
+          重试
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="explain-view">
+      <div className="explain-toolbar">
+        <div className="explain-subtabs" role="tablist" aria-label="执行计划视图">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === 'graph'}
+            className={`explain-subtab ${activeView === 'graph' ? 'is-active' : ''}`}
+            disabled={!hasTree}
+            onClick={() => onViewChange('graph')}
+          >
+            图形
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === 'tree'}
+            className={`explain-subtab ${activeView === 'tree' ? 'is-active' : ''}`}
+            disabled={!hasTree}
+            onClick={() => onViewChange('tree')}
+          >
+            树
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === 'raw'}
+            className={`explain-subtab ${activeView === 'raw' ? 'is-active' : ''}`}
+            disabled={!hasText}
+            onClick={() => onViewChange('raw')}
+          >
+            原始
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === 'table'}
+            className={`explain-subtab ${activeView === 'table' ? 'is-active' : ''}`}
+            disabled={!hasTable}
+            onClick={() => onViewChange('table')}
+          >
+            表格
+          </button>
+        </div>
+        <span className="pane-hint">
+          {runtime.result
+            ? `${normalized.length} / ${runtime.result.total} 条 · 成功 ${successCount}${
+                failureCount > 0 ? ` · 失败 ${failureCount}` : ''
+              } · ${runtime.result.elapsedMs} ms`
+            : '分析中…'}
+          {runtime.status === 'running' && runtime.result ? ' · 更新中…' : ''}
+        </span>
+      </div>
+
+      {firstTree && firstTree.summary.length > 0 && (
+        <div className="explain-summary-line">
+          {firstTree.summary.map((item) => (
+            <span key={item.label}>
+              {item.label} <strong>{item.value}</strong>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {runtime.error && (
+        <div className="result-error explain-block-error" role="alert">
+          <span>{runtime.error}</span>
+          {runtime.errorMeta && (
+            <span className="result-error-meta">{runtime.errorMeta}</span>
+          )}
+          {runtime.errorHint && (
+            <span className="result-error-hint">建议：{runtime.errorHint}</span>
+          )}
+        </div>
+      )}
+
+      <div className="explain-blocks">
+        {normalized.map((statement) => {
+          const badge = statementBadge(statement);
+          const collapsed = collapsedBlocks.has(statement.index);
+          return (
+            <section
+              key={`${statement.index}-${statement.sql.slice(0, 24)}`}
+              className={`explain-block ${collapsed ? 'is-collapsed' : ''}`}
+            >
+              <header className="explain-block-head">
+                <button
+                  type="button"
+                  className="explain-block-toggle"
+                  aria-label={collapsed ? '展开计划块' : '折叠计划块'}
+                  onClick={() =>
+                    setCollapsedBlocks((current) => {
+                      const next = new Set(current);
+                      if (next.has(statement.index)) next.delete(statement.index);
+                      else next.add(statement.index);
+                      return next;
+                    })
+                  }
+                >
+                  <span className={`tab-chevron ${collapsed ? '' : 'is-open'}`}>›</span>
+                </button>
+                <span className="explain-block-index">语句 {statement.index + 1}</span>
+                <span className={`badge ${badge.tone}`}>{badge.label}</span>
+                <span className="explain-block-meta">{statement.elapsedMs} ms</span>
+                {statement.plan?.note && (
+                  <span className="badge badge-warn" title={statement.plan.note}>
+                    已降级
+                  </span>
+                )}
+                <code className="explain-block-sql" title={statement.sql}>
+                  {statement.sql.replace(/\s+/g, ' ').trim().slice(0, 180)}
+                </code>
+              </header>
+
+              {!collapsed && (
+                <div className="explain-block-body">
+                  {statement.error ? (
+                    <StatementError error={statement.error} />
+                  ) : statement.tree?.parseError && activeView !== 'raw' ? (
+                    <div className="explain-parse-error">
+                      <span>
+                        计划已返回，但结构解析失败：{statement.tree.parseError}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => onViewChange('raw')}
+                      >
+                        查看原始计划
+                      </button>
+                    </div>
+                  ) : activeView === 'raw' && statement.plan?.text ? (
+                    <RawPlan text={statement.plan.text} />
+                  ) : statement.table ? (
+                    <div className="explain-table">
+                      <ResultGrid
+                        columns={statement.table.columns}
+                        rows={statement.table.rows}
+                        theme={theme}
+                        height={320}
+                      />
+                    </div>
+                  ) : activeView === 'tree' && statement.tree ? (
+                    <PlanTreeView
+                      tree={statement.tree}
+                      selectedId={
+                        selected?.statementIndex === statement.index
+                          ? selected.nodeId
+                          : null
+                      }
+                      onSelect={(nodeId) =>
+                        setSelected({
+                          statementIndex: statement.index,
+                          nodeId,
+                        })
+                      }
+                    />
+                  ) : activeView === 'graph' && statement.tree ? (
+                    <ExplainPlanGraph
+                      tree={statement.tree}
+                      selectedId={
+                        selected?.statementIndex === statement.index
+                          ? selected.nodeId
+                          : null
+                      }
+                      onSelect={(nodeId) =>
+                        setSelected({
+                          statementIndex: statement.index,
+                          nodeId,
+                        })
+                      }
+                      theme={theme}
+                    />
+                  ) : (
+                    <div className="explain-empty-inline">
+                      数据库没有返回可展示的计划。
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+
+      {selectedNode && (
+        <NodeDetail node={selectedNode} onClose={() => setSelected(null)} />
+      )}
+    </div>
+  );
+}

@@ -18,7 +18,8 @@ export type IconName =
   | 'folder'
   | 'chevron'
   | 'transfer'
-  | 'plug';
+  | 'plug'
+  | 'plan';
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -88,6 +89,14 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M8 4v13M8 4 5 7M8 4l3 3" />
       <path d="M16 20V7M16 20l-3-3M16 20l3-3" />
+    </>
+  ),
+  plan: (
+    <>
+      <rect x="3" y="4" width="6" height="5" rx="1" />
+      <rect x="15" y="3" width="6" height="5" rx="1" />
+      <rect x="15" y="16" width="6" height="5" rx="1" />
+      <path d="M9 6.5h3.5a2 2 0 0 1 2 2v8.5M14.5 10.5h-3a2 2 0 0 0-2 2v5" />
     </>
   ),
   plug: (

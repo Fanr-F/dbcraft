@@ -11,6 +11,7 @@
 import { MysqlSession } from '../src/main/services/mysql/MysqlSession.ts';
 import { MariaSession } from '../src/main/services/mariadb/MariaSession.ts';
 import { buildTablePageQuery } from '../src/shared/dialect/identifiers.ts';
+import { normalizeMysqlExplainJson } from '../src/renderer/src/utils/explain-plan.ts';
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -65,6 +66,31 @@ try {
   );
   await session.query('CREATE TABLE dbcraft_check_other.remote_items (id int PRIMARY KEY, label varchar(20))');
   console.log('[建库建表] ok');
+
+  // 执行计划：JSON 格式应返回 query_block，且能被渲染层归一化；DDL 不支持时不能污染会话。
+  const explain = await session.explain(
+    'SELECT * FROM dbcraft_check.items WHERE id = 1',
+    { mode: 'estimated' },
+  );
+  assert(explain.format === 'mysql-explain-json', `unexpected explain format: ${explain.format}`);
+  assert(explain.text?.includes('query_block'), 'explain JSON missing query_block');
+  const explainTree = normalizeMysqlExplainJson(explain.text);
+  assert(!explainTree.parseError, `explain JSON parse failed: ${explainTree.parseError}`);
+  console.log(
+    `[执行计划] ${explainTree.root.operation} · 节点数 ${explainTree.summary.find((item) => item.label === '节点数')?.value ?? '?'}`,
+  );
+  let explainFailed = false;
+  try {
+    await session.explain('DROP TABLE dbcraft_check.items', { mode: 'estimated' });
+  } catch {
+    explainFailed = true;
+  }
+  assert(explainFailed, 'DDL should not produce an EXPLAIN plan');
+  const explainRecovered = await session.query('SELECT 1 AS ok');
+  assert(
+    String(explainRecovered.rows[0]?.[0]) === '1',
+    'session should recover after explain error',
+  );
 
   // 补全依赖：当前库对象、列、跨库 schema。
   const schema = await session.schema();

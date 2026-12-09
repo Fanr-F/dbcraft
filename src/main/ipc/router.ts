@@ -25,6 +25,7 @@ import {
   type ConnectionTestResult,
   type DdlExecuteResult,
   type DdlGetResult,
+  type ExplainResponse,
   type DiagnosticsExportResult,
   type DiagnosticsOpenResult,
   type DiagnosticsRestoreResult,
@@ -77,6 +78,7 @@ import {
   objectSearchSchema,
   queryExecuteSchema,
   queryExecuteScriptSchema,
+  queryExplainSchema,
   schemaDescribeSchema,
   schemaDatabasesSchema,
   schemaGetSchema,
@@ -95,6 +97,7 @@ import {
   closeSession,
   executeQuery,
   executeQueryScript,
+  executeExplainScript,
   executeDdl,
   getSchema,
   getTableDetail,
@@ -477,6 +480,26 @@ export function registerIpcHandlers(): void {
         };
       }
       return executeQueryScript(parsed.data);
+    },
+  );
+
+  handle(
+    IPC_CHANNELS.queryExplain,
+    async (_event, rawInput: unknown): Promise<ExplainResponse> => {
+      const parsed = queryExplainSchema.safeParse(rawInput);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: {
+            message: `执行计划参数无效：${formatConnectionIssues(parsed.error)}`,
+            code: 'INVALID_REQUEST',
+            sqlState: null,
+            errno: null,
+            retryable: false,
+          },
+        };
+      }
+      return executeExplainScript(parsed.data);
     },
   );
 

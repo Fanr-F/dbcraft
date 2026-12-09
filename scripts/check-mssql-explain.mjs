@@ -1,0 +1,96 @@
+/**
+ * 用真实 SQL Server 验证执行计划主路径（不启动 Electron）。
+ *
+ *   npm run check:mssql-explain
+ *
+ * 读取 `.env.local`，创建并删除临时表 dbo.dbcraft_explain。
+ */
+import { MssqlSession } from '../src/main/services/mssql/MssqlSession.ts';
+import { normalizeMssqlShowplan } from '../src/renderer/src/utils/explain-plan.ts';
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const input = {
+  type: 'mssql',
+  name: 'mssql-explain-check',
+  group: '',
+  env: 'dev',
+  host: process.env.DBCRAFT_MSSQL_HOST,
+  port: Number(process.env.DBCRAFT_MSSQL_PORT || 1433),
+  username: process.env.DBCRAFT_MSSQL_USER,
+  password: process.env.DBCRAFT_MSSQL_PASSWORD,
+  database: process.env.DBCRAFT_MSSQL_DATABASE || 'master',
+  encrypt: process.env.DBCRAFT_MSSQL_ENCRYPT !== 'false',
+  trustServerCertificate: process.env.DBCRAFT_MSSQL_TRUST !== 'false',
+  ...(process.env.DBCRAFT_MSSQL_INSTANCE
+    ? { instanceName: process.env.DBCRAFT_MSSQL_INSTANCE }
+    : {}),
+};
+
+const session = await MssqlSession.create(input, { connectTimeoutMs: 8000 });
+console.log(`[连接] ${session.label} ${session.serverVersion}`);
+
+try {
+  await session.query(
+    "IF OBJECT_ID(N'dbo.dbcraft_explain', N'U') IS NOT NULL DROP TABLE dbo.dbcraft_explain",
+  );
+  await session.query(
+    'CREATE TABLE dbo.dbcraft_explain (id int NOT NULL PRIMARY KEY, name nvarchar(50) NULL)',
+  );
+  await session.query(
+    "INSERT INTO dbo.dbcraft_explain (id, name) VALUES (1, 'a'), (2, 'b')",
+  );
+  console.log('[建表] ok');
+
+  const selectPlan = await session.explain(
+    'SELECT * FROM dbo.dbcraft_explain WHERE id = 1',
+    { mode: 'estimated' },
+  );
+  assert(selectPlan.format === 'mssql-showplan-xml', 'unexpected plan format');
+  assert(selectPlan.text?.includes('<ShowPlanXML'), 'missing Showplan XML');
+  assert(selectPlan.planCount === 1, 'expected one plan');
+  console.log(`[SELECT 计划] ${selectPlan.text.length} 字符 · ${selectPlan.elapsedMs} ms`);
+  const tree = normalizeMssqlShowplan(selectPlan.text);
+  assert(!tree.parseError, `Showplan XML parse failed: ${tree.parseError}`);
+  assert(tree.root.operation.length > 0, 'plan root operation missing');
+  console.log(
+    `[计划解析] 根节点 ${tree.root.operation} · 子节点 ${tree.root.children.length} · 节点数 ${tree.summary.find((item) => item.label === '节点数')?.value ?? '?'}`,
+  );
+
+  const before = await session.query('SELECT COUNT(*) AS n FROM dbo.dbcraft_explain');
+  const updatePlan = await session.explain(
+    "UPDATE dbo.dbcraft_explain SET name = 'changed' WHERE id = 999",
+    { mode: 'estimated' },
+  );
+  assert(updatePlan.text?.includes('<ShowPlanXML'), 'missing UPDATE Showplan XML');
+  const after = await session.query('SELECT COUNT(*) AS n FROM dbo.dbcraft_explain');
+  assert(
+    before.rows[0]?.[0] === after.rows[0]?.[0],
+    'estimated UPDATE plan must not execute the statement',
+  );
+  console.log('[UPDATE 估计计划] 未执行，行数不变');
+
+  let failed = false;
+  try {
+    await session.explain('SELECT * FROM dbo.dbcraft_missing_explain', {
+      mode: 'estimated',
+    });
+  } catch {
+    failed = true;
+  }
+  assert(failed, 'missing table should fail');
+  const recovered = await session.query('SELECT 1 AS ok');
+  assert(recovered.rows[0]?.[0] === 1, 'session should recover after a failed plan');
+  console.log('[失败恢复] 编译错误后会话仍可用');
+
+  console.log('[check:mssql-explain] passed');
+} finally {
+  await session
+    .query(
+      "IF OBJECT_ID(N'dbo.dbcraft_explain', N'U') IS NOT NULL DROP TABLE dbo.dbcraft_explain",
+    )
+    .catch(() => undefined);
+  await session.close();
+}

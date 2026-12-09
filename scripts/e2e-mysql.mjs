@@ -135,6 +135,28 @@ try {
   assert(multiText.includes('SELECT 2 AS b;'), 'script results missing second statement');
   assert(multiText.includes('结果 1') && multiText.includes('结果 2'), 'script result order missing');
 
+  // 执行计划：MySQL EXPLAIN FORMAT=JSON → 图形视图；原始视图保留 query_block。
+  await page.locator('.cm-content').fill('SELECT * FROM items WHERE id = 1;');
+  await page.keyboard.press('Control+Shift+E');
+  await page.waitForSelector('.plan-graph .plan-node', { timeout: 15000 });
+  assert(
+    (await page.locator('.plan-graph .plan-node').count()) >= 2,
+    'MySQL plan should render graph nodes',
+  );
+  assert(
+    (await page.locator('.plan-graph-edges path.plan-edge').count()) >= 1,
+    'MySQL plan should render graph edges',
+  );
+  await page.locator('.explain-subtab', { hasText: '原始' }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.explain-raw')?.textContent?.includes('query_block') ?? false,
+    null,
+    { timeout: 5000 },
+  );
+  await page.locator('.explain-subtab', { hasText: '图形' }).click();
+  await page.locator('.plan-graph .plan-node').first().click();
+  await page.waitForSelector('.explain-detail', { timeout: 5000 });
+
   await page.screenshot({ path: screenshotPath });
   console.log('[e2e:mysql] passed');
   console.log('[e2e:mysql]', await statusText(page));

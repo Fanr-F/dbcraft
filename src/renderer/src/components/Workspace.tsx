@@ -9,7 +9,10 @@ import type {
   TableMeta,
 } from '@shared/ipc-contract';
 import type {
+  ExplainRuntime,
+  PlanView,
   QueryTab,
+  ResultView,
   RunState,
   RunStatement,
   SessionRuntime,
@@ -28,6 +31,7 @@ import { SqlEditor } from '../features/editor/SqlEditor';
 import { ResultGrid, type GridPastePayload } from '../features/grid/ResultGrid';
 import { matchesShortcut } from '../utils/shortcuts';
 import { ContextMenu } from './ContextMenu';
+import { ExplainPlanView } from './ExplainPlanView';
 import { Icon } from './Icon';
 import { TableDesignTab } from './TableDesignTab';
 
@@ -177,6 +181,12 @@ interface WorkspaceProps {
   /** 每个标签的数据库方言，用于标签栏颜色区分。 */
   tabDialects: Record<string, DatabaseType | null>;
   run: RunState;
+  explainRun: ExplainRuntime | null;
+  resultView: ResultView;
+  planView: PlanView;
+  onResultViewChange: (view: ResultView) => void;
+  onPlanViewChange: (view: PlanView) => void;
+  onExplain: (sql?: string) => void;
   running: boolean;
   connectionType: DatabaseType | null;
   /** SQL 片段；补全弹层与直接 Tab 展开共用。 */
@@ -304,6 +314,12 @@ export function Workspace({
   tabStatuses,
   tabDialects,
   run,
+  explainRun,
+  resultView,
+  planView,
+  onResultViewChange,
+  onPlanViewChange,
+  onExplain,
   running,
   connectionType,
   snippets,
@@ -422,6 +438,11 @@ export function Workspace({
   const lockedByEdits = pendingEdits > 0;
   const scriptStatements =
     run.statements && run.statements.length > 0 ? run.statements : null;
+  const showPlan = isSqlTab && resultView === 'plan';
+  const explainStatements = explainRun?.result?.statements ?? [];
+  const explainSuccessCount = explainStatements.filter(
+    (statement) => statement.ok,
+  ).length;
   const scriptErrorCount =
     scriptStatements?.filter((statement) => Boolean(statement.error)).length ?? 0;
   const scriptSuccessCount = scriptStatements
@@ -1036,6 +1057,18 @@ export function Workspace({
             <Icon name={running ? 'stop' : 'play'} size={running ? 13 : 14} />
             {running ? '取消' : '执行'}
           </button>
+          <button
+            type="button"
+            className="btn btn-plan"
+            onClick={() =>
+              onExplain(selectedSql.trim() ? selectedSql : undefined)
+            }
+            disabled={running || (!ready && !connectionType)}
+            title="查看执行计划（Ctrl+Shift+E，可在设置中改键）"
+          >
+            <Icon name="plan" size={13} />
+            执行计划
+          </button>
           {showDatabaseSelect && (
             <label className="db-select-inline" title="切换当前标签的数据库">
               <select
@@ -1164,7 +1197,8 @@ export function Workspace({
           <span className="chip">{connectionType ? DIALECT_LABELS[connectionType] : 'SQL'}</span>
           <span className="pane-hint">
             F5 执行/取消；Ctrl+Enter 当前语句；Ctrl+Space 补全；{shortcuts.definition}{' '}
-            查看对象定义；Ctrl+R 显示/隐藏结果；Tab 缩进/接受补全；有选区只处理选区
+            查看对象定义；{shortcuts.explain} 查看执行计划；Ctrl+R 显示/隐藏结果；Tab
+            缩进/接受补全；有选区只处理选区
           </span>
           <span className="spacer" />
           <span className={`badge ${badge.tone}`}>{badge.text}</span>
@@ -1175,6 +1209,7 @@ export function Workspace({
           value={activeTab.sql}
           onChange={onSqlChange}
           onRun={onRun}
+          onExplain={onExplain}
           onSelectionChange={setSelectedSql}
           running={running}
           onCancel={onCancel}
@@ -1216,9 +1251,52 @@ export function Workspace({
 
       {!resultsClosed && (
       <div className="result-pane">
-        <div className="pane-toolbar">
-          <strong>{activeTab.table ? '表数据' : '结果'}</strong>
-          {running ? (
+        <div className="pane-toolbar result-pane-toolbar">
+          {isSqlTab ? (
+            <div className="result-view-tabs" role="tablist" aria-label="结果视图">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!showPlan}
+                className={`result-view-tab ${!showPlan ? 'is-active' : ''}`}
+                onClick={() => onResultViewChange('results')}
+              >
+                结果
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={showPlan}
+                className={`result-view-tab ${showPlan ? 'is-active' : ''}`}
+                onClick={() => onResultViewChange('plan')}
+              >
+                执行计划
+              </button>
+            </div>
+          ) : (
+            <strong>{activeTab.table ? '表数据' : '结果'}</strong>
+          )}
+          {showPlan ? (
+            explainRun?.status === 'running' ? (
+              <span className="pane-hint result-running-hint">
+                <span className="result-running-spinner is-inline" aria-hidden="true" />
+                正在分析执行计划…
+              </span>
+            ) : explainRun?.error ? (
+              <span className="badge badge-danger">执行计划失败</span>
+            ) : explainRun?.result ? (
+              <span className="pane-hint">
+                {explainStatements.length} / {explainRun.result.total} 条 · 成功{' '}
+                {explainSuccessCount}
+                {explainStatements.length - explainSuccessCount > 0
+                  ? ` · 失败 ${explainStatements.length - explainSuccessCount}`
+                  : ''}{' '}
+                · {explainRun.result.elapsedMs} ms
+              </span>
+            ) : (
+              <span className="pane-hint">尚未生成执行计划</span>
+            )
+          ) : running ? (
             <span className="pane-hint result-running-hint">
               <span className="result-running-spinner is-inline" aria-hidden="true" />
               执行中…
@@ -1245,7 +1323,17 @@ export function Workspace({
           )}
         </div>
 
-        {activeTab.table && (
+        {showPlan && (
+          <ExplainPlanView
+            runtime={explainRun}
+            view={planView}
+            onViewChange={onPlanViewChange}
+            onExplain={(sql) => onExplain(sql)}
+            theme={theme}
+          />
+        )}
+
+        {!showPlan && activeTab.table && (
           <div className="table-pager" data-table-sql={activeTab.sql}>
             <span className="pane-hint">表 {activeTab.table.name}</span>
             <button
@@ -1605,7 +1693,7 @@ export function Workspace({
           </div>
         )}
 
-        {running ? (
+        {!showPlan && (running ? (
           <div className="result-running" role="status" aria-live="polite">
             <span className="result-running-spinner" aria-hidden="true" />
             <strong>执行中…</strong>
@@ -1823,7 +1911,7 @@ export function Workspace({
           />
         )}
           </>
-        )}
+        ))}
       </div>
       )}
         </div>

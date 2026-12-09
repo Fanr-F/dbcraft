@@ -225,6 +225,85 @@ export interface QueryScriptRequest {
   source?: QuerySource;
 }
 
+// ---------------------------------------------------------------------------
+// 执行计划
+// ---------------------------------------------------------------------------
+
+export type ExplainMode = 'estimated' | 'actual';
+
+export type ExplainFormat =
+  | 'mssql-showplan-xml'
+  | 'mysql-explain-json'
+  | 'explain-table'
+  | 'sqlite-query-plan';
+
+export interface ExplainRequest {
+  requestId: string;
+  /** 与标签 id 相同；复用该标签的物理连接。 */
+  sessionId: string;
+  /**
+   * 渲染层已按方言分句的语句列表。
+   * 多条语句逐条分析，结果按语句顺序纵向堆叠。
+   */
+  statements: string[];
+  mode: ExplainMode;
+  /** 单条语句的超时；0 表示不自动取消；缺省使用设置里的查询超时。 */
+  timeoutMs?: number;
+  connectionId?: string;
+  connectionName?: string;
+  database?: string;
+  dialect?: DatabaseType;
+}
+
+export interface ExplainTable {
+  columns: QueryColumn[];
+  rows: QueryCell[][];
+}
+
+/** 单条语句的一张计划；通常一条语句就是一份计划。 */
+export interface ExplainResult {
+  dialect: DatabaseType;
+  mode: ExplainMode;
+  format: ExplainFormat;
+  /** MSSQL Showplan XML / MySQL JSON / SQLite 文本；表格计划为空。 */
+  text?: string;
+  /** 表格计划的列与行（MySQL 传统 EXPLAIN / SQLite）。 */
+  table?: ExplainTable;
+  /** 本条语句返回的计划数；通常为 1，多计划时大于 1。 */
+  planCount: number;
+  elapsedMs: number;
+  /** 驱动消息 / 数据库警告。 */
+  warnings?: QueryMessage[];
+  /** 降级说明，例如 MySQL FORMAT=JSON 不可用、退回传统 EXPLAIN。 */
+  note?: string;
+}
+
+/** 脚本中的单条语句结果；失败时只有 error。 */
+export interface ExplainStatement {
+  /** 从 0 开始的语句序号。 */
+  index: number;
+  sql: string;
+  ok: boolean;
+  plan?: ExplainResult;
+  error?: QueryError;
+  elapsedMs: number;
+  canceled?: boolean;
+  timedOut?: boolean;
+}
+
+export interface ExplainScriptResult {
+  statements: ExplainStatement[];
+  /** 请求中的语句总数；取消/超时/连接失效时可能大于实际分析数。 */
+  total: number;
+  elapsedMs: number;
+  canceled: boolean;
+  timedOut: boolean;
+}
+
+export type ExplainResponse =
+  | { ok: true; result: ExplainScriptResult }
+  | { ok: false; error: QueryError };
+
 export interface HistoryRecord {
   id: number;
   sqlText: string;
@@ -764,7 +843,8 @@ export type ShortcutAction =
   | 'save'
   | 'history'
   | 'toggleResults'
-  | 'objectSearch';
+  | 'objectSearch'
+  | 'explain';
 export type ShortcutMap = Record<ShortcutAction, string>;
 
 /** 片段方言作用域；MySQL / Percona / MariaDB 统一为 mysql。 */
@@ -910,6 +990,7 @@ export interface DBCraftApi {
   query: {
     execute: (request: QueryRequest) => Promise<QueryResponse>;
     executeScript: (request: QueryScriptRequest) => Promise<QueryScriptResponse>;
+    explain: (request: ExplainRequest) => Promise<ExplainResponse>;
     cancel: (requestId: string) => Promise<boolean>;
   };
   schema: {
@@ -1030,6 +1111,7 @@ export const IPC_CHANNELS = {
   sessionClose: 'session:close',
   queryExecute: 'query:execute',
   queryExecuteScript: 'query:execute-script',
+  queryExplain: 'query:explain',
   queryCancel: 'query:cancel',
   schemaGet: 'schema:get',
   schemaDatabases: 'schema:databases',

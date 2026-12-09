@@ -92,6 +92,8 @@ interface SqlEditorProps {
   onChange: (value: string) => void;
   /** 传入选中的 SQL 片段；没有选区时传光标所在语句，定位失败时 undefined（执行全文）。 */
   onRun: (sql?: string) => void;
+  /** 查看执行计划；有选区传选区，无选区传全文（由 App 按方言拆分逐条分析）。 */
+  onExplain?: (sql?: string) => void;
   onSave?: () => void;
   /** 无选区时的全文格式化（由 App 处理通知与状态）。 */
   onFormat?: () => void;
@@ -553,6 +555,17 @@ export function SqlEditor(props: SqlEditorProps) {
     );
   };
 
+  /** 执行计划：有选区分析选区，无选区分析全文；多条语句由 App 拆分后逐条分析。 */
+  const explainFromView = () => {
+    const view = viewRef.current;
+    if (!view || !latest.current.onExplain) return;
+    const { from, to } = view.state.selection.main;
+    const selected = view.state.sliceDoc(from, to).trim();
+    latest.current.onExplain(
+      selected.length > 0 ? selected : view.state.doc.toString(),
+    );
+  };
+
   /** F5 与工具栏「执行」一致：有选区执行选区，无选区执行整段 SQL。 */
   const runAllOrSelection = () => {
     const view = viewRef.current;
@@ -753,6 +766,13 @@ export function SqlEditor(props: SqlEditorProps) {
                 view.state.selection.main.head,
               ),
             );
+            return true;
+          },
+        },
+        {
+          key: shortcutToKey(shortcuts.explain),
+          run: () => {
+            explainFromView();
             return true;
           },
         },
@@ -1047,6 +1067,11 @@ export function SqlEditor(props: SqlEditorProps) {
             {
               label: '执行 SQL',
               onSelect: runFromView,
+            },
+            {
+              label: '查看执行计划',
+              disabled: !props.onExplain,
+              onSelect: explainFromView,
             },
             {
               label: '格式化 SQL',

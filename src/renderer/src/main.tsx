@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { createLogger } from './logging';
 import './styles.css';
+import './explain.css';
 
 const log = createLogger('renderer');
 

@@ -189,6 +189,14 @@ assert(
   'object search shortcut should default to Ctrl+Shift+F',
 );
 assert(
+  DEFAULT_APP_SETTINGS.shortcuts.explain === 'Ctrl+Shift+E',
+  'explain shortcut should default to Ctrl+Shift+E',
+);
+assert(
+  normalizeAppSettings({ shortcuts: {} }).shortcuts.explain === 'Ctrl+Shift+E',
+  'missing explain shortcut should default',
+);
+assert(
   DEFAULT_APP_SETTINGS.shortcuts.definition === 'F12',
   'definition shortcut should default to F12',
 );

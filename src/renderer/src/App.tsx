@@ -89,10 +89,13 @@ import { Toolbar } from './components/Toolbar';
 import { Workspace } from './components/Workspace';
 import type {
   BrowseConnectionView,
+  ExplainRuntime,
   Notice,
   ObjectSearchRuntime,
   ObjectSearchState,
+  PlanView,
   QueryTab,
+  ResultView,
   RunState,
   RunStatement,
   SavedConnection,
@@ -566,6 +569,9 @@ export default function App() {
   const [tableExtrasLoadingKey, setTableExtrasLoadingKey] = useState<string | null>(null);
   const [showSystemObjects, setShowSystemObjects] = useState<Record<string, boolean>>({});
   const [runs, setRuns] = useState<Record<string, RunState>>({});
+  const [explainRuns, setExplainRuns] = useState<Record<string, ExplainRuntime>>({});
+  const [resultViews, setResultViews] = useState<Record<string, ResultView>>({});
+  const [planViews, setPlanViews] = useState<Record<string, PlanView>>({});
   const [objectSearchRuns, setObjectSearchRuns] = useState<
     Record<string, ObjectSearchRuntime>
   >({});
@@ -1022,6 +1028,9 @@ export default function App() {
   const activeAgentJob =
     activeTab.kind === 'agent-detail' ? (activeTab.agentJob ?? null) : null;
   const activeRun = runs[activeTab.id] ?? EMPTY_RUN;
+  const activeExplainRun = explainRuns[activeTab.id] ?? null;
+  const activeResultView = resultViews[activeTab.id] ?? 'results';
+  const activePlanView = planViews[activeTab.id] ?? 'graph';
   /** 保存连接对应的运行状态：同一保存连接可能被多个标签使用，browse 会话也计入。 */
   const connectionStates = useMemo(() => {
     const states: Record<string, SessionStatus> = {};
@@ -2563,6 +2572,8 @@ export default function App() {
     const requestId = createId('query');
     runningRequests.current[tab.id] = requestId;
     setRunningTabs((current) => ({ ...current, [tab.id]: true }));
+    // 执行普通查询时回到结果视图；执行计划保留在它自己的页签里。
+    setResultViews((current) => ({ ...current, [tab.id]: 'results' }));
 
     const applyStatementTransactions = (
       executed: Array<{ sql: string; ok: boolean }>,
@@ -2806,6 +2817,157 @@ export default function App() {
           errorHint: explainErrorText(message),
           statements: undefined,
           scriptTotal: undefined,
+        },
+      }));
+      showNotice('error', message);
+    } finally {
+      if (runningRequests.current[tab.id] === requestId) {
+        delete runningRequests.current[tab.id];
+      }
+      setRunningTabs((current) => {
+        const next = { ...current };
+        delete next[tab.id];
+        return next;
+      });
+    }
+  };
+
+  /** 执行计划：分析编辑器选区/全文中的每条语句，结果按语句顺序堆叠。 */
+  const explainQuery = async (tab: QueryTab = activeTab, overrideSql?: string) => {
+    if (tab.kind || tab.table) return;
+    if (runningTabs[tab.id]) return;
+
+    const connection = connectionForTab(tab);
+    if (!connection) {
+      showNotice('error', '当前标签没有绑定连接，请先选择连接。');
+      return;
+    }
+    const api = window.dbcraft;
+    if (!api) {
+      showNotice('error', '未检测到 Electron IPC 桥接。');
+      return;
+    }
+
+    const sql = (overrideSql ?? tab.sql).trim();
+    if (!sql) {
+      showNotice('error', 'SQL 不能为空。');
+      return;
+    }
+    if (sql.length > 1_000_000) {
+      showNotice('error', 'SQL 超过 1 MB，无法分析；请拆分语句或保存为 .sql 文件。');
+      return;
+    }
+    const parsed = splitSqlStatements(sql, connection.input.type);
+    if (!parsed.ok) {
+      showNotice('error', parsed.message);
+      return;
+    }
+    const statements = parsed.statements;
+    if (statements.length === 0) {
+      showNotice('error', '没有可分析的语句。');
+      return;
+    }
+
+    let ready = sessions[tab.id]?.status === 'ready';
+    if (!ready) {
+      ready = await openTabSession(
+        tab,
+        connection.id,
+        connection.input.type === 'sqlite'
+          ? undefined
+          : currentDatabaseByTab[tab.id],
+      );
+    }
+    if (!ready) return;
+
+    const requestId = createId('explain');
+    runningRequests.current[tab.id] = requestId;
+    setRunningTabs((current) => ({ ...current, [tab.id]: true }));
+    setResultViews((current) => ({ ...current, [tab.id]: 'plan' }));
+    setExplainRuns((current) => ({
+      ...current,
+      [tab.id]: {
+        status: 'running',
+        result: current[tab.id]?.result ?? null,
+        error: null,
+        errorMeta: null,
+        errorHint: null,
+        requestedAt: Date.now(),
+      },
+    }));
+
+    const database =
+      currentDatabaseByTab[tab.id] ??
+      (connection.input.type === 'sqlite' ? '' : connection.input.database);
+
+    try {
+      const response = await api.query.explain({
+        requestId,
+        sessionId: tab.id,
+        statements,
+        mode: 'estimated',
+        timeoutMs: settings.queryTimeoutMs,
+        connectionId: connection.id,
+        connectionName: connection.input.name,
+        dialect: connection.input.type,
+        ...(database ? { database } : {}),
+      });
+
+      if (response.ok) {
+        setExplainRuns((current) => ({
+          ...current,
+          [tab.id]: {
+            status: 'done',
+            result: response.result,
+            error: null,
+            errorMeta: null,
+            errorHint: null,
+            requestedAt: Date.now(),
+          },
+        }));
+        if (response.result.canceled) {
+          showNotice('info', '执行计划分析已取消。');
+        } else if (response.result.timedOut) {
+          showNotice('error', '执行计划分析超时，已停止后续语句。');
+        } else {
+          const failed = response.result.statements.filter(
+            (statement) => !statement.ok,
+          ).length;
+          if (failed > 0) {
+            showNotice('error', `执行计划完成，${failed} 条语句失败。`);
+          }
+        }
+      } else {
+        setExplainRuns((current) => ({
+          ...current,
+          [tab.id]: {
+            status: 'error',
+            result: current[tab.id]?.result ?? null,
+            error: response.error.message,
+            errorMeta: formatErrorMeta(response.error),
+            errorHint: explainQueryError(response.error),
+            requestedAt: Date.now(),
+          },
+        }));
+        if (response.error.connectionClosed) {
+          setSessions((current) => ({
+            ...current,
+            [tab.id]: { status: 'error', message: response.error.message },
+          }));
+        }
+        showNotice('error', response.error.message);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setExplainRuns((current) => ({
+        ...current,
+        [tab.id]: {
+          status: 'error',
+          result: current[tab.id]?.result ?? null,
+          error: message,
+          errorMeta: null,
+          errorHint: explainErrorText(message),
+          requestedAt: Date.now(),
         },
       }));
       showNotice('error', message);
@@ -3790,6 +3952,21 @@ export default function App() {
       delete copy[id];
       return copy;
     });
+    setExplainRuns((current) => {
+      const copy = { ...current };
+      delete copy[id];
+      return copy;
+    });
+    setResultViews((current) => {
+      const copy = { ...current };
+      delete copy[id];
+      return copy;
+    });
+    setPlanViews((current) => {
+      const copy = { ...current };
+      delete copy[id];
+      return copy;
+    });
     setTableMetas((current) => {
       const copy = { ...current };
       delete copy[id];
@@ -3915,6 +4092,21 @@ export default function App() {
     completionServices.current[id]?.service.dispose();
     delete completionServices.current[id];
     setRuns((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    setExplainRuns((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    setResultViews((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    setPlanViews((current) => {
       const next = { ...current };
       delete next[id];
       return next;
@@ -6070,6 +6262,16 @@ export default function App() {
           tabStatuses={tabStatuses}
           tabDialects={tabDialects}
           run={activeRun}
+          explainRun={activeExplainRun}
+          resultView={activeResultView}
+          planView={activePlanView}
+          onResultViewChange={(view) =>
+            setResultViews((current) => ({ ...current, [activeTab.id]: view }))
+          }
+          onPlanViewChange={(view) =>
+            setPlanViews((current) => ({ ...current, [activeTab.id]: view }))
+          }
+          onExplain={(sql) => void explainQuery(activeTab, sql)}
           running={running}
           connectionType={activeConnection?.input.type ?? null}
           snippets={settings.snippets}

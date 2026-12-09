@@ -16,6 +16,7 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   'history',
   'toggleResults',
   'objectSearch',
+  'explain',
 ];
 
 export const DEFAULT_SHORTCUTS: ShortcutMap = {
@@ -27,6 +28,7 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   history: 'Ctrl+E',
   toggleResults: 'Ctrl+R',
   objectSearch: 'Ctrl+Shift+F',
+  explain: 'Ctrl+Shift+E',
 };
 
 /** 编辑器字号档位。 */

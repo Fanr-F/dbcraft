@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict';
+import {
+  normalizeExplainScript,
+  normalizeMssqlShowplan,
+  normalizeMysqlExplainJson,
+} from '../src/renderer/src/utils/explain-plan.ts';
+import { layoutExplainPlan } from '../src/renderer/src/utils/plan-layout.ts';
+import {
+  isExplainJsonUnsupported,
+  isShowplanPermissionError,
+  stripExplainSemicolon,
+} from '../src/shared/dialect/explain.ts';
+
+const mssqlXml = `<?xml version="1.0" encoding="utf-16"?>
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.539" Build="16.0.1000.6">
+  <BatchSequence>
+    <Batch>
+      <Statements>
+        <StmtSimple StatementText="SELECT u.id, o.total FROM users u JOIN orders o ON o.user_id = u.id WHERE u.email = @email" StatementId="1" StatementCompId="1" StatementType="SELECT" StatementSubTreeCost="0.0032831" StatementEstRows="42">
+          <QueryPlan DegreeOfParallelism="1" CachedPlanSize="32" CompileTime="12" CompileCPU="12" CompileMemory="256">
+            <RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="42" EstimateIO="0" EstimateCPU="0.0001" AvgRowSize="45" EstimatedTotalSubtreeCost="0.0032" Parallel="0" EstimateRebinds="0" EstimateRewinds="0">
+              <OutputList><ColumnReference Database="[db]" Schema="[dbo]" Table="[users]" Column="id" /></OutputList>
+              <NestedLoops Optimized="0">
+                <RelOp NodeId="1" PhysicalOp="Index Seek" LogicalOp="Index Seek" EstimateRows="1" EstimateIO="0.003" EstimateCPU="0.0001" AvgRowSize="45" EstimatedTotalSubtreeCost="0.0031" Parallel="0">
+                  <IndexScan Ordered="1" ScanDirection="FORWARD">
+                    <Object Database="[db]" Schema="[dbo]" Table="[users]" Index="[IX_users_email]" Alias="[u]" />
+                  </IndexScan>
+                </RelOp>
+                <RelOp NodeId="2" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan" EstimateRows="5000" EstimateIO="0.1" EstimateCPU="0.01" AvgRowSize="30" EstimatedTotalSubtreeCost="0.11" Parallel="0">
+                  <TableScan Ordered="0" ForcedIndex="0">
+                    <Object Database="[db]" Schema="[dbo]" Table="[orders]" Index="[PK_orders]" />
+                  </TableScan>
+                  <Warnings>
+                    <ColumnsWithNoStatistics><ColumnReference Table="[orders]" Column="created_at" /></ColumnsWithNoStatistics>
+                    <PlanAffectingConvert ConvertIssue="Cardinality Estimate" Expression="CONVERT_IMPLICIT(int,[o].[user_id],0)" />
+                  </Warnings>
+                </RelOp>
+              </NestedLoops>
+            </RelOp>
+          </QueryPlan>
+        </StmtSimple>
+      </Statements>
+    </Batch>
+  </BatchSequence>
+</ShowPlanXML>`;
+
+const mssqlTree = normalizeMssqlShowplan(mssqlXml);
+assert.equal(mssqlTree.parseError, undefined, 'MSSQL plan should parse');
+assert.equal(mssqlTree.root.operation, 'Nested Loops');
+assert.equal(mssqlTree.root.children.length, 2);
+assert.equal(mssqlTree.root.children[0]?.object, 'db.dbo.users.IX_users_email');
+assert.equal(mssqlTree.root.children[1]?.object, 'db.dbo.orders.PK_orders');
+assert.ok(
+  mssqlTree.root.children[1]?.warnings.includes('统计信息缺失'),
+  'MSSQL warning should be translated',
+);
+assert.ok(
+  mssqlTree.root.children[1]?.warnings.includes('隐式转换影响计划'),
+  'MSSQL convert warning should be translated',
+);
+assert.equal(mssqlTree.root.costPercent, 100);
+assert.equal(mssqlTree.root.children.length, 2);
+assert.ok(
+  mssqlTree.summary.some((item) => item.label === '语句类型' && item.value === 'SELECT'),
+);
+
+const mysqlJson = JSON.stringify({
+  query_block: {
+    select_id: 1,
+    cost_info: { query_cost: '0.35' },
+    nested_loop: [
+      {
+        table: {
+          table_name: 'users',
+          access_type: 'ref',
+          key: 'IX_users_email',
+          possible_keys: ['IX_users_email'],
+          rows_examined_per_scan: 1,
+          rows_produced_per_join: 42,
+          cost_info: { read_cost: '0.10', prefix_cost: '0.10' },
+          attached_condition: "(`db`.`users`.`email` = 'a@b.c')",
+        },
+      },
+      {
+        table: {
+          table_name: 'orders',
+          access_type: 'ALL',
+          rows_examined_per_scan: 5000,
+          cost_info: { read_cost: '0.25', prefix_cost: '0.35' },
+        },
+      },
+    ],
+  },
+});
+
+const mysqlTree = normalizeMysqlExplainJson(mysqlJson);
+assert.equal(mysqlTree.parseError, undefined, 'MySQL plan should parse');
+assert.equal(mysqlTree.root.operation, 'Query Block');
+assert.equal(mysqlTree.root.children[0]?.operation, 'Nested Loop');
+assert.equal(mysqlTree.root.children[0]?.children.length, 2);
+assert.equal(mysqlTree.root.children[0]?.children[0]?.object, 'users');
+assert.equal(mysqlTree.root.children[0]?.children[1]?.object, 'orders');
+assert.equal(mysqlTree.root.children[0]?.children[1]?.operation, 'Table Scan');
+assert.ok(mysqlTree.root.costPercent === 100);
+
+const badXml = normalizeMssqlShowplan('<ShowPlanXML><broken>');
+assert.ok(badXml.parseError, 'invalid XML should return parseError');
+const badJson = normalizeMysqlExplainJson('{ not json');
+assert.ok(badJson.parseError, 'invalid JSON should return parseError');
+
+const script = normalizeExplainScript({
+  statements: [
+    { index: 0, sql: 'SELECT 1', ok: true, elapsedMs: 3, plan: { dialect: 'mssql', mode: 'estimated', format: 'mssql-showplan-xml', text: mssqlXml, planCount: 1, elapsedMs: 3 } },
+    { index: 1, sql: 'SELECT missing', ok: false, elapsedMs: 1, error: { message: "Invalid object name 'missing'.", code: '208', sqlState: null, errno: 208, retryable: false } },
+    { index: 2, sql: 'SELECT * FROM users', ok: true, elapsedMs: 2, plan: { dialect: 'sqlite', mode: 'estimated', format: 'sqlite-query-plan', table: { columns: [{ name: 'detail', declaredType: 'TEXT' }], rows: [['SCAN users']] }, planCount: 1, elapsedMs: 2 } },
+  ],
+  total: 3,
+  elapsedMs: 6,
+  canceled: false,
+  timedOut: false,
+});
+assert.equal(script.length, 3);
+assert.ok(script[0]?.tree);
+assert.equal(script[0]?.tree?.root.operation, 'Nested Loops');
+assert.equal(script[1]?.error?.message, "Invalid object name 'missing'.");
+assert.ok(script[2]?.table);
+assert.equal(script[2]?.table?.rows[0]?.[0], 'SCAN users');
+
+// ---- 布局 ----
+const leaf = (id, rows = 10) => ({
+  id,
+  operation: id,
+  estimatedRows: rows,
+  warnings: [],
+  details: [],
+  children: [],
+});
+const tree = {
+  id: 'root',
+  operation: 'Nested Loops',
+  estimatedRows: 42,
+  warnings: [],
+  details: [],
+  children: [
+    { ...leaf('seek', 1), operation: 'Index Seek' },
+    { ...leaf('scan', 5000), operation: 'Clustered Index Scan' },
+  ],
+};
+
+const layout = layoutExplainPlan(tree);
+assert.equal(layout.nodes.length, 3);
+assert.equal(layout.edges.length, 2);
+assert.equal(layout.nodes.find((node) => node.id === 'root')?.x, 0);
+assert.equal(layout.nodes.find((node) => node.id === 'seek')?.x, 280);
+assert.ok(layout.width > 0 && layout.height > 0);
+assert.ok(
+  layout.edges.find((edge) => edge.to === 'scan')?.width > 1,
+  'edge width should scale with rows',
+);
+
+const collapsed = layoutExplainPlan(tree, { collapsed: new Set(['root']) });
+assert.equal(collapsed.nodes.length, 1);
+assert.equal(collapsed.edges.length, 0);
+
+// DAG / 环保护：共享节点和自引用都不应死循环。
+const shared = leaf('shared');
+const cyclic = {
+  id: 'cycle-root',
+  operation: 'Root',
+  warnings: [],
+  details: [],
+  children: [
+    {
+      id: 'a',
+      operation: 'A',
+      warnings: [],
+      details: [],
+      children: [shared],
+    },
+    {
+      id: 'b',
+      operation: 'B',
+      warnings: [],
+      details: [],
+      children: [shared],
+    },
+  ],
+};
+const dagLayout = layoutExplainPlan(cyclic);
+assert.equal(dagLayout.nodes.length, 4, 'shared node should be laid out once');
+cyclic.children[0].children.push(cyclic);
+const cyclicLayout = layoutExplainPlan(cyclic);
+assert.ok(cyclicLayout.nodes.length >= 4, 'cycle should not hang');
+
+// ---- 字符串工具 ----
+assert.equal(stripExplainSemicolon('SELECT 1;;;  '), 'SELECT 1');
+assert.equal(
+  stripExplainSemicolon('EXPLAIN QUERY PLAN SELECT * FROM t;'),
+  'EXPLAIN QUERY PLAN SELECT * FROM t',
+);
+assert.equal(
+  isExplainJsonUnsupported(
+    "You have an error in your SQL syntax; check the manual ... near 'FORMAT=JSON SELECT 1'",
+  ),
+  true,
+);
+assert.equal(
+  isExplainJsonUnsupported("Table 'db.missing' doesn't exist"),
+  false,
+  'normal SQL errors must not trigger JSON fallback',
+);
+assert.equal(
+  isShowplanPermissionError(
+    "SHOWPLAN permission denied in database 'db'.",
+  ),
+  true,
+);
+assert.equal(isShowplanPermissionError("Invalid object name 'x'."), false);
+
+console.log('explain-plan tests passed');

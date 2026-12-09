@@ -127,7 +127,7 @@
 
 ---
 
-## 5. 执行、结果、消息
+## 5. 执行、结果、消息与执行计划
 
 | 编号 | 类型 | 步骤 | 期望 |
 |---|---|---|---|
@@ -141,6 +141,14 @@
 | RES-08 | 手工 | 空结果 | 网格空态清楚，不显示“0 行”误导航 |
 | RES-09 | 手工 | 执行时切换标签 | 其他标签可继续操作；长查询不阻塞代码 |
 | RES-10 | 手工 | 状态栏耗时/行数/语句类型 | 与实际结果一致；取消/超时有明确状态 |
+| RES-11 | 自动 | 编辑器点击「执行计划」或按 `Ctrl+Shift+E` | 结果区切到「执行计划」；SQLite 显示 `EXPLAIN QUERY PLAN` 表格计划，MSSQL/MySQL 显示图形/树/原始计划 |
+| RES-12 | 自动 | 多语句脚本执行计划 | 每条语句一个计划块、按顺序纵向堆叠；中间某条失败时后续仍继续，失败块显示错误 |
+| RES-13 | 手工 | 图形视图平移/滚轮缩放/适配视图/折叠子树/点击节点 | 画布可拖动和缩放；节点与 SVG 连线一致；点击节点出现详情面板 |
+| RES-14 | 手工 | 切换「图形 / 树 / 原始 / 表格」 | 同一份计划在不同视图间切换；原始 XML/JSON 可读；MySQL 传统表格回退显示表格 |
+| RES-15 | 手工 | 查看计划后执行普通查询 | 自动回到「结果」视图；执行计划保留在「执行计划」页签，不互相清空 |
+| RES-16 | 手工 | 只读连接查看 `SELECT` / `UPDATE` 估计计划 | 允许查看；实际计划（P1）拒绝；计划请求不写入查询历史 |
+| RES-17 | 手工 | MSSQL 无 `SHOWPLAN` 权限账号 | 显示可理解的权限错误；不伪造计划；会话仍可用 |
+| RES-18 | 手工 | 计划渲染大量节点（约 1000） | 折叠/过滤可用，页面不明显卡顿 |
 
 ---
 
@@ -370,8 +378,18 @@ npm run self-test -- --with-mariadb   # 需要本机/便携 3308 MariaDB 实例
 ```powershell
 npm run typecheck
 npm run test:ddl
+npm run test:explain-plan
 npm run build
 npm run e2e:sqlite
+```
+
+执行计划真实实例联调：
+
+```powershell
+npm run check:mssql-explain       # Showplan XML + UPDATE 不执行 + 失败后恢复
+npm run check:mysql               # EXPLAIN FORMAT=JSON + DDL 不支持 + 会话恢复
+npm run e2e:mssql                 # 图形/树/原始视图 + 多语句计划堆叠
+npm run e2e:mysql                 # 图形/原始视图 + 节点详情
 ```
 
 完整纯逻辑测试：
@@ -404,6 +422,7 @@ npm run test:mssql
 npm run test:table-paste
 npm run test:object-search
 npm run test:sql-definition
+npm run test:explain-plan
 ```
 
 真实实例（按环境可用性）：

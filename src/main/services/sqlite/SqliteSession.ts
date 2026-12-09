@@ -4,6 +4,7 @@ import type {
   DatabaseInfo,
   DdlGetOptions,
   DdlObjectKind,
+  ExplainResult,
   QueryCell,
   QueryResult,
   SchemaGetOptions,
@@ -19,10 +20,12 @@ import type {
 } from '../../../shared/ipc-contract';
 import type {
   DatabaseSession,
+  ExplainOptions,
   ObjectSearchDatabaseOptions,
   ObjectSearchDatabaseResult,
 } from '../DatabaseSession';
 import { quoteIdent } from '../../../shared/dialect/identifiers';
+import { stripExplainSemicolon } from '../../../shared/dialect/explain';
 import { extractCheckExpressions } from '../../../shared/dialect/checks';
 import {
   buildSqliteObjectSearchQuery,
@@ -108,6 +111,25 @@ export class SqliteSession implements DatabaseSession {
 
   query(sql: string, params?: QueryCell[]): Promise<QueryResult> {
     return this.request<QueryResult>({ type: 'query', sql, params });
+  }
+
+  /** SQLite 只有表格计划；`EXPLAIN QUERY PLAN` 不执行语句。 */
+  async explain(sql: string, options: ExplainOptions): Promise<ExplainResult> {
+    if (options.mode !== 'estimated') {
+      throw new Error('SQLite 没有实际执行计划。');
+    }
+    const startedAt = Date.now();
+    const result = await this.query(
+      `EXPLAIN QUERY PLAN ${stripExplainSemicolon(sql)}`,
+    );
+    return {
+      dialect: 'sqlite',
+      mode: 'estimated',
+      format: 'sqlite-query-plan',
+      table: { columns: result.columns, rows: result.rows },
+      planCount: 1,
+      elapsedMs: Date.now() - startedAt,
+    };
   }
 
   async schema(options: SchemaGetOptions = {}): Promise<SchemaObject[]> {

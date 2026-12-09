@@ -3,6 +3,8 @@ import type {
   DatabaseType,
   DdlGetOptions,
   DdlObjectKind,
+  ExplainMode,
+  ExplainResult,
   ObjectSearchItem,
   ObjectSearchMatch,
   ObjectSearchType,
@@ -35,6 +37,10 @@ export interface ObjectSearchDatabaseResult {
   truncated: boolean;
 }
 
+export interface ExplainOptions {
+  mode: ExplainMode;
+}
+
 export interface DatabaseSession {
   readonly dialect: DatabaseType;
   readonly label: string;
@@ -49,6 +55,11 @@ export interface DatabaseSession {
   readonly alive: boolean;
   /** `params` 使用驱动占位符（SQLite/MySQL 系均为 `?`）；结果集全部返回，不做行数截断。 */
   query(sql: string, params?: QueryCell[]): Promise<QueryResult>;
+  /**
+   * 生成单条语句的执行计划。
+   * `estimated` 不得执行用户 SQL；不支持的模式/方言应明确抛错。
+   */
+  explain?(sql: string, options: ExplainOptions): Promise<ExplainResult>;
   schema(options?: SchemaGetOptions): Promise<SchemaObject[]>;
   /** 当前账号可见的数据库列表（SQLite 返回单库）。 */
   databases(): Promise<DatabaseInfo[]>;

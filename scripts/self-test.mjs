@@ -47,6 +47,7 @@ const logicTests = [
   'test:table-extras',
   'test:object-search',
   'test:sql-definition',
+  'test:explain-plan',
 ];
 
 const steps = [
@@ -57,6 +58,7 @@ const steps = [
 ];
 if (withMssql) {
   steps.push({ label: 'check:mssql', script: 'check:mssql' });
+  steps.push({ label: 'check:mssql-explain', script: 'check:mssql-explain' });
   steps.push({ label: 'check:mssql-multidb', script: 'check:mssql-multidb' });
 }
 if (withMysql) steps.push({ label: 'check:mysql', script: 'check:mysql' });

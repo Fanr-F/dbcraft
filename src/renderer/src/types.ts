@@ -1,6 +1,7 @@
 import type {
   ConnectionRecord,
   DatabaseInfo,
+  ExplainScriptResult,
   ObjectSearchMatch,
   ObjectSearchProgress,
   ObjectSearchResult,
@@ -130,6 +131,22 @@ export interface RunStatement {
   errorHint: string | null;
   canceled?: boolean;
   timedOut?: boolean;
+}
+
+/** 结果区视图：查询结果 / 执行计划。 */
+export type ResultView = 'results' | 'plan';
+
+/** 执行计划页内部的子视图；表格计划由数据自动决定。 */
+export type PlanView = 'graph' | 'tree' | 'raw' | 'table';
+
+export interface ExplainRuntime {
+  status: 'idle' | 'running' | 'done' | 'error';
+  /** 整段脚本的结果；多条语句按顺序堆叠。 */
+  result: ExplainScriptResult | null;
+  error: string | null;
+  errorMeta: string | null;
+  errorHint: string | null;
+  requestedAt: number | null;
 }
 
 export interface RunState {

@@ -44,8 +44,10 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - 表子对象模板/创建 SQL 测试：`npm run test:table-extras`（纯 Node，不启动 Electron）
 - 对象搜索测试：`npm run test:object-search`（纯 Node，覆盖类型/排序/片段与 MSSQL/MySQL/SQLite 查询构造器）
 - 转到定义解析测试：`npm run test:sql-definition`（纯 Node，覆盖标识符提取、方言拆分与候选选择）
+- 执行计划解析/布局测试：`npm run test:explain-plan`（纯 Node，覆盖 Showplan XML、MySQL JSON、表格计划、布局与降级判断）
 - 数据库导出测试：`npm run test:database-export`（纯 Node，覆盖结构脚本、限定表名与文件名清理）
 - MSSQL 真实实例联调：`npm run check:mssql`（读取 `.env.local`，建删临时表，需 SQL Server）
+- MSSQL 执行计划联调：`npm run check:mssql-explain`（读取 `.env.local`，验证 Showplan XML、UPDATE 不执行、失败后会话恢复）
 - MSSQL Agent 联调：`npm run check:mssql-agent`（读取 `.env.local`，创建/启动/停止/删除测试作业，需 Agent 服务）
 - MSSQL 多库联调：`npm run check:mssql-multidb`（列出数据库、跨库对象、切换库、约束/触发器/索引，需 SQL Server）
 - MySQL / MariaDB 会话联调：`npm run check:mysql` / `npm run check:mariadb`
@@ -195,6 +197,21 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   不要把这些方言查询/拼装写回渲染层或 App；DDL 查询用 `database` 参数跨库，不能依赖会话当前库。
   SQLite 约束随 `CREATE TABLE` 定义，没有可执行的 `ALTER TABLE ADD CONSTRAINT`，查看时返回子句/重建脚手架而不是伪造 ALTER；MSSQL 的 XML/SPATIAL/HASH 索引无法可靠还原时只返回说明注释。
   MSSQL 的 `CREATE TRIGGER ... ON` 只能写 `[schema].[table]`（带数据库名非法）；外键 `REFERENCES` 不能跨库，也只能写 `[schema].[table]`。
+- 执行计划（P0）：入口只在查询编辑器（工具栏「执行计划」、编辑器右键、`shortcuts.explain` 默认 `Ctrl+Shift+E`），
+  结果显示在现有结果区「结果 / 执行计划」切换里；不新开标签、不复用对象树/搜索会话。
+  `query:explain` 接收渲染层按方言分好的 `statements: string[]`，主进程
+  `executeExplainScript` 逐条分析：单条普通错误继续下一条，取消/超时/连接失效/SHOWPLAN 权限不足才停止；
+  结果按语句顺序纵向堆叠。默认只做估计计划（不执行用户 SQL），实际计划（MSSQL `SET STATISTICS XML`、
+  MySQL `EXPLAIN ANALYZE`、MariaDB `ANALYZE FORMAT=JSON`）仍是 P1，需危险确认与只读拒绝。
+  MSSQL 的 `SET SHOWPLAN_XML ON/OFF` 必须走 `connection.execSqlBatch`（`execSql` 走 `sp_executesql`，
+  SET 不会留在会话上），且 `ON → SQL → OFF` 必须作为一个原子 `enqueue` 单元；OFF 失败用
+  `showPlanXmlOn` 标记在下一次查询前自愈。MySQL 系默认 `EXPLAIN FORMAT=JSON`，只在错误明确指向
+  JSON 格式不支持时退回传统 `EXPLAIN`；SQLite 只做 `EXPLAIN QUERY PLAN` 表格计划。
+  计划不写查询历史，日志不记录 SQL。渲染层 `ExplainPlanView` 负责堆叠计划块与
+  `图形 / 树 / 原始 / 表格` 切换；`utils/explain-plan.ts` 归一化，`utils/plan-layout.ts` 做
+  根在左、叶子在右的 tidy tree 布局；`ExplainPlanGraph` 用 DOM 卡片 + SVG 连线（方案 A），
+  不引入 React Flow / dagre / elkjs。改动后跑 `npm run test:explain-plan`、`npm run typecheck`、
+  `npm run e2e:sqlite`；MSSQL/MySQL 计划改动再跑 `check:mssql-explain` / `check:mysql`。
 - 数据库导出（结构 / 数据）：入口是非 SQLite 的数据库右键「导出数据库…」，以及连接右键同名入口
   （非 SQLite 先选择数据库，SQLite 直接 `main`）；不要再把入口放回连接右键的「生成库级 DDL」。
   连接级入口由 `openDatabaseExport(connectionId, database?)` 处理：不带库时先建临时会话并
@@ -321,7 +338,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 
 ## 构建 / 测试细节
 
-- 没有 CI、lint；现有门槛是 `typecheck` + `test:safety` + `test:groups` + `test:ddl` + `test:dml` + `test:export` + `test:history` + `test:errors` + `test:connection-export` + `test:timeouts` + `test:pagination` + `test:settings` + `test:snippets` + `test:sql-highlight` + `test:sql-format` + `test:sql-completion` + `test:completion-core` + `typecheck:completion` + `test:metadata` + `test:sql-brackets` + `test:sql-mask` + `test:sql-script` + `test:xlsx` + `test:sqlite-rebuild` + `test:checks` + `test:mssql` + `test:table-paste` + `test:table-extras` + `test:object-search` + `test:sql-definition` + `test:database-export` + `build` + `e2e:sqlite`。
+- 没有 CI、lint；现有门槛是 `typecheck` + `test:safety` + `test:groups` + `test:ddl` + `test:dml` + `test:export` + `test:history` + `test:errors` + `test:connection-export` + `test:timeouts` + `test:pagination` + `test:settings` + `test:snippets` + `test:sql-highlight` + `test:sql-format` + `test:sql-completion` + `test:completion-core` + `typecheck:completion` + `test:metadata` + `test:sql-brackets` + `test:sql-mask` + `test:sql-script` + `test:xlsx` + `test:sqlite-rebuild` + `test:checks` + `test:mssql` + `test:table-paste` + `test:table-extras` + `test:object-search` + `test:sql-definition` + `test:explain-plan` + `test:database-export` + `build` + `e2e:sqlite`。
 - 纯逻辑模块（`shared/dialect/safety.ts`、`shared/dialect/ddl.ts`、`shared/table-paste.ts`、`renderer/src/utils/groups.ts`）
   由 Node 类型剥离直接跑测试；这些模块内部 import 其他 `.ts` 文件时要写显式 `.ts` 后缀
   （`tsconfig.json` 已开启 `allowImportingTsExtensions`）。

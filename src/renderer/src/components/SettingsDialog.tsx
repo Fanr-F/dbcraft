@@ -63,6 +63,7 @@ const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   history: '打开查询历史',
   toggleResults: '显示 / 隐藏查询结果',
   objectSearch: '对象搜索',
+  explain: '查看执行计划',
 };
 
 export function SettingsDialog({

@@ -1,0 +1,736 @@
+import { XMLParser } from 'fast-xml-parser';
+import type {
+  ExplainResult,
+  ExplainScriptResult,
+  ExplainTable,
+  QueryError,
+} from '@shared/ipc-contract';
+
+/** 统一后的计划节点；MSSQL Showplan 与 MySQL JSON 都归一化到这里。 */
+export interface ExplainPlanNode {
+  id: string;
+  /** 物理操作，如 Nested Loops / Index Seek / Table Scan。 */
+  operation: string;
+  /** 逻辑操作，如 Inner Join / Aggregate。 */
+  logicalOperation?: string;
+  /** 对象描述，如 dbo.users 或 dbo.users.IX_users_email。 */
+  object?: string;
+  /** 估算行数。 */
+  estimatedRows?: number;
+  /** 估算子树代价。 */
+  estimatedCost?: number;
+  /** 代价占比 0～100，按根节点子树代价归一化。 */
+  costPercent?: number;
+  /** 实际计划的运行数据；估计计划为空。 */
+  actualRows?: number;
+  actualTimeMs?: number;
+  /** 警告：隐式转换、无统计信息、溢出、并行等。 */
+  warnings: string[];
+  /** 详情面板使用的原始键值。 */
+  details: Array<{ label: string; value: string }>;
+  children: ExplainPlanNode[];
+}
+
+export interface ExplainPlanTree {
+  root: ExplainPlanNode;
+  /** 展示用摘要，例如总代价、估算行数、警告数。 */
+  summary: Array<{ label: string; value: string }>;
+  /** 无法归一化时的提示。 */
+  parseError?: string;
+}
+
+/** 一条语句的展示数据：计划树或表格计划二选一。 */
+export interface NormalizedExplainStatement {
+  index: number;
+  sql: string;
+  ok: boolean;
+  error?: QueryError;
+  elapsedMs: number;
+  canceled?: boolean;
+  timedOut?: boolean;
+  plan?: ExplainResult;
+  tree?: ExplainPlanTree;
+  table?: ExplainTable;
+}
+
+export function normalizeExplainScript(
+  result: ExplainScriptResult,
+): NormalizedExplainStatement[] {
+  return result.statements.map((statement) => {
+    const base: NormalizedExplainStatement = {
+      index: statement.index,
+      sql: statement.sql,
+      ok: statement.ok,
+      error: statement.error,
+      elapsedMs: statement.elapsedMs,
+      canceled: statement.canceled,
+      timedOut: statement.timedOut,
+      plan: statement.plan,
+    };
+    if (!statement.plan) return base;
+
+    const plan = statement.plan;
+    if (plan.format === 'explain-table' || plan.format === 'sqlite-query-plan') {
+      return { ...base, table: plan.table };
+    }
+    if (!plan.text) {
+      return {
+        ...base,
+        tree: {
+          root: emptyNode('计划', '服务端未返回计划内容'),
+          summary: [],
+          parseError: '服务端未返回计划内容。',
+        },
+      };
+    }
+    try {
+      return {
+        ...base,
+        tree:
+          plan.format === 'mssql-showplan-xml'
+            ? normalizeMssqlShowplan(plan.text)
+            : normalizeMysqlExplainJson(plan.text),
+      };
+    } catch (error) {
+      return {
+        ...base,
+        tree: {
+          root: emptyNode('计划', '计划解析失败'),
+          summary: [],
+          parseError: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// MSSQL Showplan XML
+// ---------------------------------------------------------------------------
+
+type XmlNode = Record<string, unknown>;
+
+const MSSQL_WARNING_LABELS: Record<string, string> = {
+  NoJoinPredicate: '无连接谓词',
+  ColumnsWithNoStatistics: '统计信息缺失',
+  SpillToTempDb: '溢出到 tempdb',
+  PlanAffectingConvert: '隐式转换影响计划',
+  UnmatchedIndexes: '索引未匹配',
+  Wait: '等待',
+};
+
+function isRecord(value: unknown): value is XmlNode {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asArray<T>(value: T | T[] | undefined | null): T[] {
+  if (value === undefined || value === null) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+function textValue(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (isRecord(value)) {
+    const text = value['#text'];
+    if (typeof text === 'string' || typeof text === 'number') return String(text);
+  }
+  return '';
+}
+
+function attr(node: XmlNode, name: string): string {
+  return textValue(node[`@_${name}`]).trim();
+}
+
+function numAttr(node: XmlNode, name: string): number | undefined {
+  const raw = attr(node, name);
+  if (!raw) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+/** 找到子树里第一个指定元素；默认不穿过子 RelOp，避免把子节点的对象算到父节点。 */
+function findFirst(
+  node: unknown,
+  name: string,
+  stopAtRelOp = true,
+  isRoot = true,
+): XmlNode | null {
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findFirst(item, name, stopAtRelOp, false);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isRecord(node)) return null;
+  for (const [key, value] of Object.entries(node)) {
+    if (key === `@_${name}`) continue;
+    if (isRoot && key === name && isRecord(value)) return value;
+    if (key === name) {
+      if (Array.isArray(value) && isRecord(value[0])) return value[0];
+      if (isRecord(value)) return value;
+    }
+    if (stopAtRelOp && !isRoot && key === 'RelOp') continue;
+    const found = findFirst(value, name, stopAtRelOp, false);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** RelOp 的直接子节点：操作元素里的 RelOp；遇到 RelOp 就停止向下。 */
+function childRelOps(relOp: XmlNode): XmlNode[] {
+  const children: XmlNode[] = [];
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (!isRecord(value)) return;
+    for (const [key, child] of Object.entries(value)) {
+      if (key === 'RelOp') {
+        for (const item of asArray(child as XmlNode | XmlNode[])) {
+          if (isRecord(item)) children.push(item);
+        }
+        continue;
+      }
+      if (key.startsWith('@_') || key === '#text') continue;
+      visit(child);
+    }
+  };
+  for (const [key, value] of Object.entries(relOp)) {
+    if (key.startsWith('@_') || key === '#text' || key === 'RelOp') continue;
+    visit(value);
+  }
+  return children;
+}
+
+function stripBrackets(value: string): string {
+  return value.replace(/^\[(.*)\]$/, '$1');
+}
+
+function objectName(node: XmlNode): string | undefined {
+  const object = findFirst(node, 'Object');
+  if (!object) return undefined;
+  const database = stripBrackets(attr(object, 'Database'));
+  const schema = stripBrackets(attr(object, 'Schema'));
+  const table = stripBrackets(attr(object, 'Table'));
+  const index = stripBrackets(attr(object, 'Index'));
+  const alias = stripBrackets(attr(object, 'Alias'));
+  const parts = [database, schema, table].filter(Boolean);
+  if (parts.length === 0 && alias) parts.push(alias);
+  let name = parts.join('.');
+  if (index) name = name ? `${name}.${index}` : index;
+  return name || undefined;
+}
+
+function collectWarnings(node: XmlNode): string[] {
+  const warnings: string[] = [];
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (!isRecord(value)) return;
+    for (const [key, child] of Object.entries(value)) {
+      if (key === 'RelOp') continue;
+      if (key === 'Warnings' && isRecord(child)) {
+        for (const warningKey of Object.keys(child)) {
+          if (warningKey.startsWith('@_') || warningKey === '#text') continue;
+          const label = MSSQL_WARNING_LABELS[warningKey] ?? warningKey;
+          if (!warnings.includes(label)) warnings.push(label);
+        }
+        continue;
+      }
+      visit(child);
+    }
+  };
+  visit(node);
+  return warnings;
+}
+
+function runTime(node: XmlNode): { rows?: number; timeMs?: number } {
+  const info = findFirst(node, 'RunTimeInformation');
+  if (!info) return {};
+  const counters = asArray(
+    (info['RunTimeCountersPerThread'] as XmlNode | XmlNode[] | undefined) ?? [],
+  );
+  let rows: number | undefined;
+  let timeMs: number | undefined;
+  for (const counter of counters) {
+    if (!isRecord(counter)) continue;
+    const actualRows = numAttr(counter, 'ActualRows');
+    if (actualRows !== undefined) rows = (rows ?? 0) + actualRows;
+    const elapsed = numAttr(counter, 'ActualElapsedms');
+    if (elapsed !== undefined) timeMs = Math.max(timeMs ?? 0, elapsed);
+  }
+  return { rows, timeMs };
+}
+
+function mssqlNode(relOp: XmlNode, path: string): ExplainPlanNode {
+  const physical = attr(relOp, 'PhysicalOp');
+  const logical = attr(relOp, 'LogicalOp');
+  const warnings = collectWarnings(relOp);
+  const runtime = runTime(relOp);
+  const details: Array<{ label: string; value: string }> = [];
+  const add = (label: string, value: string | number | undefined) => {
+    if (value === undefined || value === '') return;
+    details.push({ label, value: String(value) });
+  };
+  add('Node ID', attr(relOp, 'NodeId'));
+  add('估算 I/O', attr(relOp, 'EstimateIO'));
+  add('估算 CPU', attr(relOp, 'EstimateCPU'));
+  add('平均行宽', attr(relOp, 'AvgRowSize'));
+  add('并行', attr(relOp, 'Parallel'));
+  add('估算重新绑定', attr(relOp, 'EstimateRebinds'));
+  add('估算重绕', attr(relOp, 'EstimateRewinds'));
+
+  return {
+    id: path,
+    operation: physical || logical || 'Operator',
+    ...(logical && logical !== physical ? { logicalOperation: logical } : {}),
+    object: objectName(relOp),
+    estimatedRows:
+      numAttr(relOp, 'EstimateRows') ?? numAttr(relOp, 'EstimateRowsWithoutRowGoal'),
+    estimatedCost: numAttr(relOp, 'EstimatedTotalSubtreeCost'),
+    ...(runtime.rows !== undefined ? { actualRows: runtime.rows } : {}),
+    ...(runtime.timeMs !== undefined ? { actualTimeMs: runtime.timeMs } : {}),
+    warnings,
+    details,
+    children: childRelOps(relOp).map((child, index) =>
+      mssqlNode(child, `${path}.${index}`),
+    ),
+  };
+}
+
+function emptyNode(operation: string, detail: string): ExplainPlanNode {
+  return {
+    id: 'empty',
+    operation,
+    warnings: [],
+    details: detail ? [{ label: '说明', value: detail }] : [],
+    children: [],
+  };
+}
+
+function applyCostPercent(root: ExplainPlanNode): void {
+  const total = root.estimatedCost;
+  if (!total || total <= 0) return;
+  const visit = (node: ExplainPlanNode) => {
+    if (node.estimatedCost !== undefined) {
+      node.costPercent = Math.max(
+        0,
+        Math.min(100, (node.estimatedCost / total) * 100),
+      );
+    }
+    node.children.forEach(visit);
+  };
+  visit(root);
+}
+
+function countNodes(node: ExplainPlanNode): number {
+  return 1 + node.children.reduce((total, child) => total + countNodes(child), 0);
+}
+
+function normalizeRoots(
+  roots: ExplainPlanNode[],
+  summary: Array<{ label: string; value: string }>,
+): ExplainPlanTree {
+  if (roots.length === 1) {
+    applyCostPercent(roots[0]!);
+    return {
+      root: roots[0]!,
+      summary: [
+        ...summary,
+        { label: '节点数', value: String(countNodes(roots[0]!)) },
+      ],
+    };
+  }
+  const batch: ExplainPlanNode = {
+    id: 'batch',
+    operation: 'Batch',
+    warnings: [],
+    details: [{ label: '计划数', value: String(roots.length) }],
+    children: roots,
+  };
+  roots.forEach(applyCostPercent);
+  return {
+    root: batch,
+    summary: [...summary, { label: '计划数', value: String(roots.length) }],
+  };
+}
+
+const xmlParser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
+  trimValues: true,
+  parseAttributeValue: false,
+  isArray: (name) => name === 'RelOp' || name === 'StmtSimple',
+});
+
+function splitShowplanDocuments(text: string): string[] {
+  const documents: string[] = [];
+  let index = 0;
+  while (index < text.length) {
+    const start = text.indexOf('<ShowPlanXML', index);
+    if (start < 0) break;
+    const end = text.indexOf('</ShowPlanXML>', start);
+    if (end < 0) {
+      documents.push(text.slice(start));
+      break;
+    }
+    documents.push(text.slice(start, end + '</ShowPlanXML>'.length));
+    index = end + 1;
+  }
+  return documents.length > 0 ? documents : [text];
+}
+
+export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
+  const documents = splitShowplanDocuments(xml);
+  const roots: ExplainPlanNode[] = [];
+  let statementType = '';
+  let statementCost = '';
+  let statementRows = '';
+  let warnings = 0;
+
+  try {
+    for (const document of documents) {
+      const parsed = xmlParser.parse(document) as XmlNode;
+      const showPlan = parsed['ShowPlanXML'];
+      const batches = asArray(
+        (isRecord(showPlan) ? showPlan['BatchSequence'] : undefined) as
+          | XmlNode
+          | XmlNode[]
+          | undefined,
+      );
+      const statements: XmlNode[] = [];
+      for (const sequence of batches) {
+        if (!isRecord(sequence)) continue;
+        for (const batch of asArray(
+          sequence['Batch'] as XmlNode | XmlNode[] | undefined,
+        )) {
+          if (!isRecord(batch)) continue;
+          const statementsNode = batch['Statements'];
+          if (!isRecord(statementsNode)) continue;
+          statements.push(
+            ...asArray(
+              statementsNode['StmtSimple'] as XmlNode | XmlNode[] | undefined,
+            ).filter(isRecord),
+          );
+        }
+      }
+
+      for (let statementIndex = 0; statementIndex < statements.length; statementIndex += 1) {
+        const statement = statements[statementIndex]!;
+        if (!statementType) statementType = attr(statement, 'StatementType');
+        if (!statementCost) statementCost = attr(statement, 'StatementSubTreeCost');
+        if (!statementRows) statementRows = attr(statement, 'StatementEstRows');
+        const queryPlan = statement['QueryPlan'];
+        if (!isRecord(queryPlan)) continue;
+        const relOps = asArray(
+          queryPlan['RelOp'] as XmlNode | XmlNode[] | undefined,
+        ).filter(isRecord);
+        for (let index = 0; index < relOps.length; index += 1) {
+          const root = mssqlNode(relOps[index]!, `stmt${statementIndex}.${index}`);
+          warnings += countWarnings(root);
+          roots.push(root);
+        }
+      }
+    }
+  } catch (error) {
+    return {
+      root: emptyNode('计划', 'Showplan XML 解析失败'),
+      summary: [],
+      parseError: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  if (roots.length === 0) {
+    return {
+      root: emptyNode(statementType || 'Statement', '该语句没有返回执行计划'),
+      summary: statementType ? [{ label: '语句类型', value: statementType }] : [],
+      parseError: '该语句没有返回执行计划。',
+    };
+  }
+
+  const summary: Array<{ label: string; value: string }> = [];
+  if (statementType) summary.push({ label: '语句类型', value: statementType });
+  if (statementCost) summary.push({ label: '总代价', value: statementCost });
+  if (statementRows) summary.push({ label: '估算行数', value: statementRows });
+  if (warnings > 0) summary.push({ label: '警告', value: String(warnings) });
+  return normalizeRoots(roots, summary);
+}
+
+function countWarnings(node: ExplainPlanNode): number {
+  return (
+    node.warnings.length +
+    node.children.reduce((total, child) => total + countWarnings(child), 0)
+  );
+}
+
+// ---------------------------------------------------------------------------
+// MySQL / MariaDB EXPLAIN FORMAT=JSON
+// ---------------------------------------------------------------------------
+
+const MYSQL_ACCESS_LABELS: Record<string, string> = {
+  ALL: 'Table Scan',
+  index: 'Index Scan',
+  range: 'Index Range Scan',
+  ref: 'Index Lookup',
+  eq_ref: 'Unique Lookup',
+  const: 'Constant',
+  system: 'System',
+  fulltext: 'Full Text',
+  ref_or_null: 'Index Lookup',
+  index_merge: 'Index Merge',
+  unique_subquery: 'Unique Subquery',
+  index_subquery: 'Index Subquery',
+};
+
+const MYSQL_CHILD_KEYS = [
+  'query_block',
+  'nested_loop',
+  'table',
+  'ordering_operation',
+  'grouping_operation',
+  'duplicates_removal',
+  'union_result',
+  'query_specifications',
+  'subqueries',
+  'materialized_from_subquery',
+  'optimized_away_subqueries',
+  'having_subqueries',
+  'select_list_subqueries',
+  'update_value_subqueries',
+  'insert_from',
+  'buffer_result',
+  'window_functions',
+] as const;
+
+function humanizeKey(key: string): string {
+  return key
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function mysqlDetails(value: XmlNode): Array<{ label: string; value: string }> {
+  const details: Array<{ label: string; value: string }> = [];
+  const add = (label: string, raw: unknown) => {
+    if (raw === undefined || raw === null || raw === '') return;
+    if (Array.isArray(raw)) {
+      if (raw.length === 0) return;
+      details.push({ label, value: raw.map((item) => String(item)).join(', ') });
+      return;
+    }
+    if (typeof raw === 'object') {
+      if (label === 'cost_info') {
+        for (const [costKey, costValue] of Object.entries(raw as XmlNode)) {
+          if (typeof costValue === 'string' || typeof costValue === 'number') {
+            details.push({ label: `代价 · ${humanizeKey(costKey)}`, value: String(costValue) });
+          }
+        }
+      }
+      return;
+    }
+    details.push({ label, value: String(raw) });
+  };
+
+  add('访问类型', (value as XmlNode).access_type);
+  add('索引', (value as XmlNode).key);
+  add('可选索引', (value as XmlNode).possible_keys);
+  add('扫描行数', (value as XmlNode).rows_examined_per_scan);
+  add('产出行数', (value as XmlNode).rows_produced_per_join);
+  add('过滤比例', (value as XmlNode).filtered);
+  add('附加条件', (value as XmlNode).attached_condition);
+  add('使用临时表', (value as XmlNode).using_temporary_table);
+  add('使用文件排序', (value as XmlNode).using_filesort);
+  add('cost_info', (value as XmlNode).cost_info);
+  return details;
+}
+
+function mysqlTableNode(value: XmlNode, path: string): ExplainPlanNode {
+  const access = textValue(value['access_type']);
+  const rows =
+    Number(value['rows_examined_per_scan']) ||
+    Number(value['rows_produced_per_join']) ||
+    undefined;
+  const costInfo = value['cost_info'];
+  const cost =
+    isRecord(costInfo) && Number(costInfo['read_cost']) > 0
+      ? Number(costInfo['read_cost'])
+      : isRecord(costInfo) && Number(costInfo['prefix_cost']) > 0
+        ? Number(costInfo['prefix_cost'])
+        : undefined;
+  return {
+    id: path,
+    operation: MYSQL_ACCESS_LABELS[access] ?? (access || 'Table'),
+    object: textValue(value['table_name']) || undefined,
+    estimatedRows: rows,
+    estimatedCost: cost,
+    warnings: [],
+    details: mysqlDetails(value),
+    children: [],
+  };
+}
+
+function mysqlChildNodes(value: XmlNode, path: string): ExplainPlanNode[] {
+  const children: ExplainPlanNode[] = [];
+  for (const key of MYSQL_CHILD_KEYS) {
+    const raw = value[key];
+    if (raw === undefined) continue;
+    if (key === 'nested_loop' && Array.isArray(raw)) {
+      const nested = raw
+        .map((item, index) => {
+          if (isRecord(item) && isRecord(item['table'])) {
+            return mysqlTableNode(item['table'], `${path}.nested${index}.table`);
+          }
+          return mysqlItemNode(item, `${path}.nested${index}`);
+        })
+        .filter((item): item is ExplainPlanNode => item !== null);
+      if (nested.length > 0) {
+        children.push({
+          id: `${path}.nested_loop`,
+          operation: 'Nested Loop',
+          warnings: [],
+          details: [],
+          children: nested,
+        });
+      }
+      continue;
+    }
+    if (key === 'query_specifications' && Array.isArray(raw)) {
+      const specs = raw
+        .map((item, index) => mysqlItemNode(item, `${path}.spec${index}`))
+        .filter((item): item is ExplainPlanNode => item !== null);
+      if (specs.length > 0) {
+        children.push({
+          id: `${path}.union`,
+          operation: 'Union Result',
+          warnings: [],
+          details: [],
+          children: specs,
+        });
+      }
+      continue;
+    }
+    if (key === 'subqueries' && isRecord(raw)) {
+      const subqueries = Object.entries(raw)
+        .map(([subKey, subValue], index) =>
+          mysqlItemNode(subValue, `${path}.sub${index}.${subKey}`),
+        )
+        .filter((item): item is ExplainPlanNode => item !== null);
+      if (subqueries.length > 0) {
+        children.push({
+          id: `${path}.subqueries`,
+          operation: 'Subqueries',
+          warnings: [],
+          details: [],
+          children: subqueries,
+        });
+      }
+      continue;
+    }
+    if (key === 'table' && isRecord(raw)) {
+      children.push(mysqlTableNode(raw, `${path}.table`));
+      continue;
+    }
+    const node = mysqlItemNode(raw, `${path}.${key}`);
+    if (node) children.push(node);
+  }
+  return children;
+}
+
+function mysqlItemNode(
+  value: unknown,
+  path: string,
+  forceQueryBlock = false,
+): ExplainPlanNode | null {
+  if (Array.isArray(value)) {
+    const children = value
+      .map((item, index) => mysqlItemNode(item, `${path}.${index}`))
+      .filter((item): item is ExplainPlanNode => item !== null);
+    if (children.length === 0) return null;
+    return {
+      id: path,
+      operation: 'Operation',
+      warnings: [],
+      details: [],
+      children,
+    };
+  }
+  if (!isRecord(value)) return null;
+
+  if (value['table_name'] !== undefined) {
+    return mysqlTableNode(value, path);
+  }
+  if (value['query_block'] !== undefined) {
+    return mysqlItemNode(value['query_block'], path, true);
+  }
+
+  const children = mysqlChildNodes(value, path);
+  const selectId = value['select_id'];
+  const message = textValue(value['message']);
+  const costInfo = value['cost_info'];
+  const cost =
+    isRecord(costInfo) && costInfo['query_cost'] !== undefined
+      ? Number(costInfo['query_cost'])
+      : undefined;
+  const details = mysqlDetails(value);
+  if (selectId !== undefined) {
+    details.unshift({ label: 'Select ID', value: String(selectId) });
+  }
+  if (message) details.unshift({ label: '说明', value: message });
+  return {
+    id: path,
+    operation:
+      forceQueryBlock || selectId !== undefined
+        ? 'Query Block'
+        : humanizeKey(Object.keys(value)[0] ?? 'Operation'),
+    estimatedCost: cost,
+    warnings: [],
+    details,
+    children,
+  };
+}
+
+export function normalizeMysqlExplainJson(json: string): ExplainPlanTree {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (error) {
+    return {
+      root: emptyNode('计划', 'MySQL JSON 解析失败'),
+      summary: [],
+      parseError: error instanceof Error ? error.message : String(error),
+    };
+  }
+  if (!isRecord(parsed)) {
+    return {
+      root: emptyNode('计划', 'MySQL JSON 结构未知'),
+      summary: [],
+      parseError: 'MySQL JSON 结构未知。',
+    };
+  }
+
+  const rootValue = parsed['query_block'] ?? parsed;
+  const root = mysqlItemNode(rootValue, 'mysql', true);
+  if (!root) {
+    return {
+      root: emptyNode('计划', 'MySQL JSON 没有可展示的计划节点'),
+      summary: [],
+      parseError: 'MySQL JSON 没有可展示的计划节点。',
+    };
+  }
+
+  applyCostPercent(root);
+  const summary: Array<{ label: string; value: string }> = [];
+  const queryBlock = isRecord(rootValue) ? rootValue : null;
+  const costInfo = queryBlock?.['cost_info'];
+  if (isRecord(costInfo) && costInfo['query_cost'] !== undefined) {
+    summary.push({ label: '查询代价', value: String(costInfo['query_cost']) });
+  }
+  const message = queryBlock ? textValue(queryBlock['message']) : '';
+  if (message) summary.push({ label: '说明', value: message });
+  summary.push({ label: '节点数', value: String(countNodes(root)) });
+  return { root, summary };
+}

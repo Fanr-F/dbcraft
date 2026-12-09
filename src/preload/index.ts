@@ -47,6 +47,7 @@ const api: DBCraftApi = {
     execute: (request) => ipcRenderer.invoke(IPC_CHANNELS.queryExecute, request),
     executeScript: (request) =>
       ipcRenderer.invoke(IPC_CHANNELS.queryExecuteScript, request),
+    explain: (request) => ipcRenderer.invoke(IPC_CHANNELS.queryExplain, request),
     cancel: (requestId: string) => ipcRenderer.invoke(IPC_CHANNELS.queryCancel, requestId),
   },
   schema: {

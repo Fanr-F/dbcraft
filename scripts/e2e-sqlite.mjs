@@ -367,9 +367,11 @@ try {
     timeout: 5000,
   });
 
-  // 结果工具栏只保留状态，不再放操作按钮；查看单元格走右键菜单。
+  // 结果工具栏只保留「结果 / 执行计划」视图切换与状态，不再放操作按钮；查看单元格走右键菜单。
   assert(
-    (await page.locator('.result-pane .pane-toolbar button').count()) === 0,
+    (await page
+      .locator('.result-pane .pane-toolbar button:not(.result-view-tab)')
+      .count()) === 0,
     'result toolbar should not render action buttons',
   );
   await resultCell(1).click();
@@ -751,6 +753,62 @@ try {
     () => document.querySelector('revo-grid')?.textContent?.includes('7') ?? false,
     null,
     { timeout: 15000 },
+  );
+
+  // 执行计划：入口在编辑器，结果显示在结果区；SQLite 走 EXPLAIN QUERY PLAN 表格。
+  await page.locator('.cm-content').fill('SELECT * FROM demo_users;');
+  await page.keyboard.press('Control+Shift+E');
+  await page.waitForFunction(
+    () =>
+      Boolean(document.querySelector('.explain-view')) &&
+      document.querySelectorAll('.explain-block').length === 1,
+    null,
+    { timeout: 15000 },
+  );
+  assert(
+    (await page.locator('.result-view-tab.is-active').innerText()).includes('执行计划'),
+    'execution plan view should be active',
+  );
+  assert(
+    (await page.locator('.explain-block').innerText()).includes('语句 1'),
+    'plan block should show statement index',
+  );
+  assert(
+    (await page.locator('.explain-table revo-grid').count()) === 1,
+    'SQLite execution plan should render as a table',
+  );
+
+  // 多语句：逐条分析、按语句堆叠；中间失败不影响后续。
+  await page.locator('.cm-content').fill(
+    'SELECT 1 AS ok; SELECT * FROM missing_plan_table; SELECT 2 AS ok2;',
+  );
+  await page.keyboard.press('Control+Shift+E');
+  await page.waitForFunction(
+    () => document.querySelectorAll('.explain-block').length === 3,
+    null,
+    { timeout: 20000 },
+  );
+  const planBlockTexts = await page.locator('.explain-block').allInnerTexts();
+  assert(planBlockTexts[0].includes('成功'), 'first plan block should succeed');
+  assert(planBlockTexts[1].includes('失败'), 'second plan block should fail');
+  assert(planBlockTexts[2].includes('成功'), 'third plan block should still run');
+  assert(
+    (await page.locator('.explain-block-error').count()) === 1,
+    'failed statement should render its error in the block',
+  );
+
+  // 切回结果再切回执行计划，计划块仍然保留。
+  await page.getByRole('tab', { name: '结果', exact: true }).click();
+  await page.waitForFunction(
+    () => !document.querySelector('.explain-view'),
+    null,
+    { timeout: 5000 },
+  );
+  await page.getByRole('tab', { name: '执行计划', exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll('.explain-block').length === 3,
+    null,
+    { timeout: 5000 },
   );
 
   // F12 转到定义：光标放在对象名上，读取 DDL 并在新标签打开（不自动执行）。

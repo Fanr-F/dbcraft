@@ -10,6 +10,9 @@ import type {
   DdlGetResult,
   DdlObjectKind,
   DdlStatementResult,
+  ExplainRequest,
+  ExplainResponse,
+  ExplainStatement,
   ObjectSearchFailure,
   ObjectSearchItem,
   ObjectSearchProgress,
@@ -37,6 +40,7 @@ import type {
 import { buildConflictCheckStatement, buildTableEditStatements } from '../../shared/dialect/dml';
 import { quoteIdent } from '../../shared/dialect/identifiers';
 import { isReadOnlyStatement } from '../../shared/dialect/readonly';
+import { isShowplanPermissionError } from '../../shared/dialect/explain';
 import { isSystemDatabase } from '../../shared/dialect/system-databases';
 import {
   compareObjectSearchItems,
@@ -783,6 +787,228 @@ export async function executeQueryScript(
     requestId: request.requestId,
     executed: statements.length,
     total: request.statements.length,
+    canceled,
+    timedOut,
+    elapsedMs: Date.now() - startedAt,
+  });
+
+  return {
+    ok: true,
+    result: {
+      statements,
+      total: request.statements.length,
+      elapsedMs: Date.now() - startedAt,
+      canceled,
+      timedOut,
+    },
+  };
+}
+
+/**
+ * 执行计划脚本：按渲染层分好的语句逐条分析。
+ * - 单条普通错误继续下一条（用户要求“都要分析”）；
+ * - 取消/超时/连接失效/SHOWPLAN 权限不足则停止；
+ * - 不写查询历史，日志不记录 SQL。
+ */
+export async function executeExplainScript(
+  request: ExplainRequest,
+): Promise<ExplainResponse> {
+  const startedAt = Date.now();
+  if (runningQueries.has(request.requestId)) {
+    return {
+      ok: false,
+      error: {
+        message: '重复的查询请求 ID。',
+        code: 'DUPLICATE_REQUEST',
+        ...NOT_RETRYABLE,
+      },
+    };
+  }
+
+  const session = sessions.get(request.sessionId);
+  if (!session) {
+    return {
+      ok: false,
+      error: {
+        message: '会话未打开，请重新执行或切换标签页。',
+        code: 'NOT_CONNECTED',
+        ...NOT_RETRYABLE,
+      },
+    };
+  }
+  if (!session.alive) {
+    sessions.delete(request.sessionId);
+    return {
+      ok: false,
+      error: {
+        message: '会话已失效，请重新连接。',
+        code: 'NOT_CONNECTED',
+        ...NOT_RETRYABLE,
+        connectionClosed: true,
+      },
+    };
+  }
+  if (!session.explain) {
+    return {
+      ok: false,
+      error: {
+        message: '当前连接暂不支持执行计划。',
+        code: 'EXPLAIN_UNSUPPORTED',
+        ...NOT_RETRYABLE,
+      },
+    };
+  }
+  if (request.mode === 'actual' && session.isReadOnly) {
+    return { ok: false, error: readOnlyError() };
+  }
+  const explain = session.explain.bind(session);
+
+  const entry: RunningQuery = {
+    sessionId: request.sessionId,
+    session,
+    canceled: false,
+    timedOut: false,
+  };
+  runningQueries.set(request.requestId, entry);
+  const timeoutMs =
+    request.timeoutMs !== undefined ? request.timeoutMs : resolveQueryTimeoutMs();
+  const statements: ExplainStatement[] = [];
+  let canceled = false;
+  let timedOut = false;
+
+  log.debug('开始分析执行计划', {
+    requestId: request.requestId,
+    sessionId: request.sessionId,
+    statementCount: request.statements.length,
+    mode: request.mode,
+  });
+
+  try {
+    for (let index = 0; index < request.statements.length; index += 1) {
+      if (entry.canceled) {
+        canceled = true;
+        break;
+      }
+      if (!session.alive) break;
+
+      const sql = request.statements[index]!;
+      const statementStartedAt = Date.now();
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              entry.timedOut = true;
+              log.warn('执行计划分析超时，请求取消', {
+                requestId: request.requestId,
+                index,
+                timeoutMs,
+              });
+              void session.cancel().catch(() => undefined);
+            }, timeoutMs)
+          : null;
+
+      try {
+        const plan = await explain(sql, { mode: request.mode });
+        if (timer) clearTimeout(timer);
+
+        if (entry.canceled) {
+          canceled = true;
+          statements.push({
+            index,
+            sql,
+            ok: false,
+            canceled: true,
+            elapsedMs: Date.now() - statementStartedAt,
+            error: canceledError(session),
+          });
+          break;
+        }
+        if (entry.timedOut) {
+          timedOut = true;
+          statements.push({
+            index,
+            sql,
+            ok: false,
+            timedOut: true,
+            elapsedMs: Date.now() - statementStartedAt,
+            error: timeoutError(session, timeoutMs),
+          });
+          break;
+        }
+
+        statements.push({
+          index,
+          sql,
+          ok: true,
+          plan,
+          elapsedMs: plan.elapsedMs,
+        });
+      } catch (error) {
+        if (timer) clearTimeout(timer);
+
+        if (entry.canceled) {
+          canceled = true;
+          statements.push({
+            index,
+            sql,
+            ok: false,
+            canceled: true,
+            elapsedMs: Date.now() - statementStartedAt,
+            error: canceledError(session),
+          });
+          break;
+        }
+        if (entry.timedOut) {
+          timedOut = true;
+          statements.push({
+            index,
+            sql,
+            ok: false,
+            timedOut: true,
+            elapsedMs: Date.now() - statementStartedAt,
+            error: timeoutError(session, timeoutMs),
+          });
+          break;
+        }
+
+        const details = errorDetails(error);
+        const sessionFatal =
+          isShowplanPermissionError(error) || !session.alive;
+        log.warn('执行计划分析失败', {
+          requestId: request.requestId,
+          index,
+          code: details.code,
+          sqlState: details.sqlState,
+          errno: details.errno,
+          sessionFatal,
+        });
+        if (!session.alive) {
+          sessions.delete(request.sessionId);
+        }
+        statements.push({
+          index,
+          sql,
+          ok: false,
+          elapsedMs: Date.now() - statementStartedAt,
+          error: session.alive ? details : { ...details, connectionClosed: true },
+        });
+        if (sessionFatal) break;
+      }
+    }
+  } finally {
+    runningQueries.delete(request.requestId);
+  }
+
+  if ((canceled || timedOut) && session.cancelDisconnects) {
+    sessions.delete(request.sessionId);
+  }
+
+  const succeeded = statements.filter((statement) => statement.ok).length;
+  log.info('执行计划分析完成', {
+    requestId: request.requestId,
+    analyzed: statements.length,
+    total: request.statements.length,
+    succeeded,
+    failed: statements.length - succeeded,
     canceled,
     timedOut,
     elapsedMs: Date.now() - startedAt,
