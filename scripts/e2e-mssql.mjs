@@ -205,7 +205,7 @@ try {
 
   // 执行计划：MSSQL Showplan XML → 图形视图；节点/边/代价占比可见，树与原始视图可切换。
   await page.locator('.cm-content').fill(
-    `SELECT a.id, b.name FROM dbo.${tableName} a JOIN dbo.${tableName} b ON b.id = a.id;`,
+    `SELECT a.id, b.name FROM dbo.${tableName} a JOIN dbo.${tableName} b ON b.id = a.id JOIN dbo.${tableName} c ON c.id = a.id JOIN dbo.${tableName} d ON d.id = a.id;`,
   );
   await page.keyboard.press('Control+Shift+E');
   await page.waitForSelector('.plan-graph .plan-node', { timeout: 20000 });
@@ -219,6 +219,10 @@ try {
     (await page.locator('.plan-node-cost').count()) >= 1,
     'expected cost percentages in plan nodes',
   );
+  assert(
+    (await page.locator('.explain-summary-line').innerText()).includes('并行计划'),
+    'plan summary should show parallel status',
+  );
   await page.locator('.explain-subtab', { hasText: '树' }).click();
   await page.waitForSelector('.plan-tree-row', { timeout: 5000 });
   await page.locator('.explain-subtab', { hasText: '原始' }).click();
@@ -230,6 +234,50 @@ try {
   await page.locator('.explain-subtab', { hasText: '图形' }).click();
   await page.locator('.plan-graph .plan-node').first().click();
   await page.waitForSelector('.explain-detail', { timeout: 5000 });
+
+  // 放大图形后必须出现左右滚动条，能滚动看到最右侧节点（W-20261209-05）。
+  const zoomIn = page.locator('.plan-graph-controls button[title="放大"]');
+  for (let index = 0; index < 6; index += 1) await zoomIn.click();
+  const graphScroll = await page.evaluate(() => {
+    const viewport = document.querySelector('.plan-graph-viewport');
+    if (!viewport) return null;
+    const canScroll = viewport.scrollWidth > viewport.clientWidth + 1;
+    viewport.scrollLeft = viewport.scrollWidth;
+    return {
+      canScroll,
+      scrolled: viewport.scrollLeft > 0,
+      scrollWidth: viewport.scrollWidth,
+      clientWidth: viewport.clientWidth,
+    };
+  });
+  assert(
+    graphScroll?.canScroll,
+    `expected a horizontal plan scrollbar, got ${JSON.stringify(graphScroll)}`,
+  );
+  assert(graphScroll?.scrolled, 'plan graph should scroll horizontally');
+
+  // 并行计划：QUERYTRACEON 8649 把并行代价阈值降到 0，小表也能生成并行计划，
+  // 用于验证摘要、计划块徽标、并行节点图标和左侧亮条。
+  await page.locator('.cm-content').fill(
+    `SELECT a.id FROM dbo.${tableName} a CROSS JOIN dbo.${tableName} b CROSS JOIN dbo.${tableName} c CROSS JOIN dbo.${tableName} d OPTION (MAXDOP 4, QUERYTRACEON 8649);`,
+  );
+  await page.keyboard.press('Control+Shift+E');
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('.explain-summary-line')
+        ?.textContent?.includes('并行计划 是') ?? false,
+    null,
+    { timeout: 20000 },
+  );
+  assert(
+    (await page.locator('.plan-node.is-parallel').count()) > 0,
+    'parallel plan should mark parallel graph nodes',
+  );
+  assert(
+    (await page.locator('.explain-block .badge-info').first().innerText()).includes('并行'),
+    'parallel plan badge missing',
+  );
 
   // 实际计划：会执行 SELECT；确认后显示「实际计划」并带实际行数。
   await page.locator('.cm-content').fill(

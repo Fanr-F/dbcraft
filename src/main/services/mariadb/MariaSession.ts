@@ -33,6 +33,7 @@ import type {
 } from '../DatabaseSession';
 import {
   isExplainJsonUnsupported,
+  isExplainRewriteNote,
   stripExplainSemicolon,
 } from '../../../shared/dialect/explain.ts';
 import { encodeCell } from '../query-values.ts';
@@ -166,13 +167,23 @@ export class MariaSession implements DatabaseSession {
   private async readWarnings(): Promise<QueryMessage[]> {
     try {
       const rows = await this.connection.query('SHOW WARNINGS');
-      return (rows as Array<{ Level?: string; Code?: number; Message?: string }>).map((row) => {
+      const messages: QueryMessage[] = [];
+      for (const row of rows as Array<{
+        Level?: string;
+        Code?: number;
+        Message?: string;
+      }>) {
+        const code = Number(row.Code ?? 0);
+        const message = String(row.Message ?? '');
+        // EXPLAIN 后会附带改写后语句的 Note 1003，属于计划器回显，不展示。
+        if (isExplainRewriteNote(code, message)) continue;
         const level = String(row.Level ?? '').toLowerCase();
-        return {
+        messages.push({
           level: level.includes('error') ? 'error' : level.includes('warn') ? 'warn' : 'info',
-          text: `${row.Code ?? ''}: ${row.Message ?? ''}`,
-        };
-      });
+          text: `${code}: ${message}`,
+        });
+      }
+      return messages;
     } catch {
       return [];
     }

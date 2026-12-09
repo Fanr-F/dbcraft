@@ -103,11 +103,51 @@ try {
   assert(recovered.rows[0]?.[0] === 1, 'session should recover after a failed plan');
   console.log('[失败恢复] 编译错误后会话仍可用');
 
+  // 并行计划：大表 + GROUP BY 会在 MAXDOP 4 下走并行；估计计划看 Parallel="1"，
+  // 实际计划还有 QueryPlan DegreeOfParallelism。
+  await session.query(
+    "IF OBJECT_ID(N'dbo.dbcraft_explain_parallel', N'U') IS NOT NULL DROP TABLE dbo.dbcraft_explain_parallel",
+  );
+  await session.query(
+    'CREATE TABLE dbo.dbcraft_explain_parallel (id int NOT NULL, grp int NOT NULL, pad char(100) NOT NULL)',
+  );
+  await session.query(
+    "INSERT INTO dbo.dbcraft_explain_parallel (id, grp, pad) SELECT TOP (800000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ABS(CHECKSUM(NEWID())) % 100, 'x' FROM sys.all_objects a CROSS JOIN sys.all_columns b",
+  );
+  const parallelSql =
+    'SELECT grp, COUNT_BIG(*) FROM dbo.dbcraft_explain_parallel GROUP BY grp OPTION (MAXDOP 4)';
+  const parallelPlan = await session.explain(parallelSql, { mode: 'estimated' });
+  assert(parallelPlan.text, 'parallel plan missing XML');
+  const parallelTree = normalizeMssqlShowplan(parallelPlan.text);
+  assert(!parallelTree.parseError, `parallel plan parse failed: ${parallelTree.parseError}`);
+  assert(parallelTree.parallel === true, 'estimated parallel plan was not detected');
+  assert(
+    parallelTree.summary.some((item) => item.label === '并行计划' && item.value === '是'),
+    'parallel summary missing',
+  );
+  const actualParallelPlan = await session.explain(parallelSql, { mode: 'actual' });
+  assert(actualParallelPlan.text, 'actual parallel plan missing XML');
+  const actualParallelTree = normalizeMssqlShowplan(actualParallelPlan.text);
+  assert(!actualParallelTree.parseError, 'actual parallel plan parse failed');
+  assert(actualParallelTree.parallel === true, 'actual parallel plan was not detected');
+  assert(
+    (actualParallelTree.degreeOfParallelism ?? 0) > 1,
+    'actual parallel plan should expose DOP',
+  );
+  console.log(
+    `[并行计划] 估计 / 实际均识别为并行 · 实际 DOP ${actualParallelTree.degreeOfParallelism}`,
+  );
+
   console.log('[check:mssql-explain] passed');
 } finally {
   await session
     .query(
       "IF OBJECT_ID(N'dbo.dbcraft_explain', N'U') IS NOT NULL DROP TABLE dbo.dbcraft_explain",
+    )
+    .catch(() => undefined);
+  await session
+    .query(
+      "IF OBJECT_ID(N'dbo.dbcraft_explain_parallel', N'U') IS NOT NULL DROP TABLE dbo.dbcraft_explain_parallel",
     )
     .catch(() => undefined);
   await session.close();

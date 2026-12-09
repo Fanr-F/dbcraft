@@ -47,7 +47,7 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
 - 执行计划解析/布局测试：`npm run test:explain-plan`（纯 Node，覆盖 Showplan XML、MySQL JSON、表格计划、布局与降级判断）
 - 数据库导出测试：`npm run test:database-export`（纯 Node，覆盖结构脚本、限定表名与文件名清理）
 - MSSQL 真实实例联调：`npm run check:mssql`（读取 `.env.local`，建删临时表，需 SQL Server）
-- MSSQL 执行计划联调：`npm run check:mssql-explain`（读取 `.env.local`，验证 Showplan XML、UPDATE 不执行、失败后会话恢复）
+- MSSQL 执行计划联调：`npm run check:mssql-explain`（读取 `.env.local`，验证 Showplan XML、UPDATE 不执行、失败后会话恢复、并行计划与 DOP）
 - MSSQL Agent 联调：`npm run check:mssql-agent`（读取 `.env.local`，创建/启动/停止/删除测试作业，需 Agent 服务）
 - MSSQL 多库联调：`npm run check:mssql-multidb`（列出数据库、跨库对象、切换库、约束/触发器/索引，需 SQL Server）
 - MySQL / MariaDB 会话联调：`npm run check:mysql` / `npm run check:mariadb`
@@ -221,7 +221,18 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   （`.sqlplan` / `.json` / `.txt`）。计划页支持「对比上次」（`PlanCompareView`，比较节点数/代价/
   行数/警告/缺失索引与新增/移除节点）、节点搜索与代价阈值过滤（只加 class，不改布局）、
   选中节点的子树高亮；>1000 节点自动折叠深层节点；图形视图用 `utils/plan-svg.ts` 直接导出
-  SVG，不序列化 DOM。查询历史的「查看执行计划」复用 `prepareHistoryTab` 回到原连接/原库。
+  SVG，不序列化 DOM。`ExplainPlanGraph` 的平移走原生滚动的 `scrollLeft/scrollTop`（`.plan-graph-viewport`），
+  缩放仍用 transform；计划放大超出视口时必须保留左右/上下滚动条，不要再把外层设成 `overflow: hidden`
+  裁掉超宽内容（W-20261209-05）。MySQL / MariaDB 的 `readWarnings` 过滤 EXPLAIN 计划器回显
+  （`Code=1003` 的 `/* select#N */ ...` Note），结果区不再展示；判断逻辑在
+  `shared/dialect/explain.ts` 的 `isExplainRewriteNote`，不要在渲染层按文本二次过滤。
+  MSSQL 并行计划在 `normalizeMssqlShowplan` 里按 `RelOp/@Parallel`（`1`/`true`）或
+  `PhysicalOp="Parallelism"` 标记节点；实际计划的 `QueryPlan/@DegreeOfParallelism` 作为 DOP，
+  估计计划通常没有 DOP，只能显示「并行」不能臆造并行度。摘要固定输出「并行计划 是/否」，
+  计划块/图形/树/节点详情显示并行徽标；图形节点用 `components/ParallelIcon.tsx` 的三条竖线图标
+  加 `is-parallel` 左侧亮条区分串行节点，不要再往图形工具栏加图例/提示（W-20261209-06）；
+  不要在渲染层重新抠 XML，也不要只加文字而不给图形区分。
+  查询历史的「查看执行计划」复用 `prepareHistoryTab` 回到原连接/原库。
   改动后跑 `npm run test:explain-plan`、`npm run typecheck`、`npm run e2e:sqlite`；
   MSSQL/MySQL 计划改动再跑 `check:mssql-explain` / `check:mysql`。
 - 数据库导出（结构 / 数据）：入口是非 SQLite 的数据库右键「导出数据库…」，以及连接右键同名入口
@@ -329,6 +340,10 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   右键只负责打开菜单：在 revo-grid 宿主捕获阶段拦掉 `button === 2` 的 `mousedown`
   （`stopPropagation`），否则 RevoGrid 会把右键当成一次 focus，把拖选/整列高亮收缩成单格；
   菜单目标单元格按 `event.target` 计算，不依赖这次 focus。
+  只读结果（`editable === false`）里超过 120 字符的字符串单元格双击直接打开
+  `CellViewerDialog`，与右键「查看单元格…」同一入口；`cellProperties` 会加
+  `grid-cell-long` 光标并在 title 末尾提示「双击查看完整内容」。这是对网格裁切长文本
+  （例如手动 `EXPLAIN FORMAT=JSON` 的 JSON）的补偿，不要再往结果工具栏加按钮。
 - 生产连接（`env === 'prod'`）执行 `DROP` / `TRUNCATE` / 无顶层 `WHERE` 的 `UPDATE`、`DELETE` 前必须经过
   `src/shared/dialect/safety.ts` 的检查与确认弹窗；改动检查逻辑后跑 `npm run test:safety`。
   该检查在渲染层执行，属于防误操作，不是权限边界；不要把它描述成数据库级保护。

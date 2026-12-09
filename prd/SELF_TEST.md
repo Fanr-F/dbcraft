@@ -154,6 +154,7 @@
 | RES-21 | 自动/手工 | 连续执行两次计划后点「对比上次」 | 显示节点数/代价/行数/警告/缺失索引变化与新增/移除节点；SQL 变化有提示 |
 | RES-22 | 自动/手工 | 节点搜索、代价阈值过滤、大计划折叠、导出 SVG | 匹配节点高亮、低代价压暗；>1000 节点自动折叠可展开；SVG 可打开 |
 | RES-23 | 自动/手工 | 查询历史选中记录 →「查看执行计划」 | 回到原连接/原库，打开查询标签并显示估计计划；原连接删除时提示 |
+| RES-24 | 自动/手工 | MSSQL 并行执行计划（大表 `GROUP BY ... OPTION (MAXDOP 4)`） | 摘要显示「并行计划 是」；并行节点显示「并行」；计划块显示「并行」；实际计划显示「并行 ×DOP」；串行计划显示「并行计划 否」 |
 
 ---
 
@@ -391,7 +392,7 @@ npm run e2e:sqlite
 执行计划真实实例联调：
 
 ```powershell
-npm run check:mssql-explain       # Showplan XML + UPDATE 不执行 + 失败后恢复
+npm run check:mssql-explain       # Showplan XML + UPDATE 不执行 + 失败后恢复 + 并行计划/DOP
 npm run check:mysql               # EXPLAIN FORMAT=JSON + DDL 不支持 + 会话恢复
 npm run e2e:mssql                 # 图形/树/原始视图 + 多语句计划堆叠
 npm run e2e:mysql                 # 图形/原始视图 + 节点详情

@@ -135,6 +135,36 @@ try {
   assert(multiText.includes('SELECT 2 AS b;'), 'script results missing second statement');
   assert(multiText.includes('结果 1') && multiText.includes('结果 2'), 'script result order missing');
 
+  // 手动执行 EXPLAIN 时，MySQL 会返回 Note 1003 改写语句回显；结果区不应显示这条噪音。
+  await page.locator('.cm-content').fill('EXPLAIN FORMAT=JSON SELECT * FROM items;');
+  await page.getByRole('button', { name: '执行', exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      (document.querySelector('revo-grid')?.textContent ?? '').includes(
+        'query_block',
+      ),
+    null,
+    { timeout: 20000 },
+  );
+  assert(
+    (await page.locator('.result-messages').count()) === 0,
+    'EXPLAIN rewrite Note 1003 should not be shown in result messages',
+  );
+
+  // 网格单元格会裁掉长 JSON；双击长文本单元格应打开完整值查看器。
+  // 用 role=gridcell 排除行号列（行号列同样带 data-rgrow/data-rgcol）。
+  await page
+    .locator('revo-grid [role="gridcell"][data-rgrow="0"][data-rgcol="0"]')
+    .first()
+    .dblclick();
+  await page.waitForSelector('.cell-viewer-modal', { timeout: 5000 });
+  assert(
+    (await page.locator('.cell-viewer-value').innerText()).includes('query_block'),
+    'cell viewer should show the full EXPLAIN JSON',
+  );
+  await page.locator('.cell-viewer-modal .modal-footer .btn', { hasText: '关闭' }).click();
+  await page.waitForSelector('.cell-viewer-modal', { state: 'detached', timeout: 5000 });
+
   // 执行计划：MySQL EXPLAIN FORMAT=JSON → 图形视图；原始视图保留 query_block。
   await page.locator('.cm-content').fill('SELECT * FROM items WHERE id = 1;');
   await page.keyboard.press('Control+Shift+E');

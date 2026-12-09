@@ -13,6 +13,7 @@ import {
   type NormalizedExplainStatement,
 } from '../utils/explain-plan';
 import { ExplainPlanGraph } from './ExplainPlanGraph';
+import { ParallelIcon } from './ParallelIcon';
 import { PlanCompareView } from './PlanCompareView';
 
 interface ExplainPlanViewProps {
@@ -148,6 +149,12 @@ function PlanTreeView({
         >
           <span className="plan-tree-indent" style={{ width: depth * 18 }} />
           <span className="plan-tree-op">{node.operation}</span>
+          {node.parallel && (
+            <span className="plan-tree-parallel" title="并行执行">
+              <ParallelIcon size={10} />
+              并行
+            </span>
+          )}
           {node.logicalOperation && (
             <span className="plan-tree-logical">{node.logicalOperation}</span>
           )}
@@ -216,6 +223,11 @@ function NodeDetail({ node, onClose }: NodeDetailProps) {
         {node.actualTimeMs !== undefined && (
           <span>
             实际耗时 <strong>{node.actualTimeMs} ms</strong>
+          </span>
+        )}
+        {node.parallel && (
+          <span>
+            并行执行 <strong>是</strong>
           </span>
         )}
       </div>
@@ -503,6 +515,9 @@ export function ExplainPlanView({
         <div className="explain-summary-line">
           {firstTree.summary.map((item) => (
             <span key={item.label}>
+              {item.label === '并行计划' && item.value === '是' && (
+                <ParallelIcon size={11} className="explain-summary-parallel-icon" />
+              )}
               {item.label} <strong>{item.value}</strong>
             </span>
           ))}
@@ -600,6 +615,22 @@ export function ExplainPlanView({
                 </button>
                 <span className="explain-block-index">语句 {statement.index + 1}</span>
                 <span className={`badge ${badge.tone}`}>{badge.label}</span>
+                {statement.tree?.parallel && (
+                  <span
+                    className="badge badge-info"
+                    title={
+                      statement.tree.degreeOfParallelism
+                        ? `并行执行计划（DOP ${statement.tree.degreeOfParallelism}）`
+                        : '并行执行计划；估计计划通常不返回并行度（DOP）'
+                    }
+                  >
+                    <ParallelIcon size={10} />
+                    并行
+                    {statement.tree.degreeOfParallelism
+                      ? ` ×${statement.tree.degreeOfParallelism}`
+                      : ''}
+                  </span>
+                )}
                 <span className="explain-block-meta">{statement.elapsedMs} ms</span>
                 {statement.plan?.note && (
                   <span className="badge badge-warn" title={statement.plan.note}>

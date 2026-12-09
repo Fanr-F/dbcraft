@@ -1222,6 +1222,19 @@ body.is-resizing-panes {
   color: #fca5a5;
 }
 
+.badge-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+}
+
+[data-theme='light'] .badge-info {
+  background: rgba(2, 132, 199, 0.1);
+  color: #0369a1;
+}
+
 .spacer {
   flex: 1;
 }
@@ -1498,6 +1511,11 @@ body.is-resizing-panes {
 .grid-cell-date {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* 只读结果里被截断的长文本：双击打开完整值查看器。 */
+.grid-cell-long {
+  cursor: zoom-in;
 }
 
 /* 粘贴后按列类型校验失败：只做提示，不阻止用户继续修改或提交。 */

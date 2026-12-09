@@ -35,6 +35,7 @@ import type {
 } from '../DatabaseSession';
 import {
   isExplainJsonUnsupported,
+  isExplainRewriteNote,
   stripExplainSemicolon,
 } from '../../../shared/dialect/explain.ts';
 import { encodeCell } from '../query-values.ts';
@@ -193,13 +194,19 @@ export class MysqlSession implements DatabaseSession {
         sql: 'SHOW WARNINGS',
         rowsAsArray: true,
       });
-      return (rows as unknown[][]).map((row) => {
+      const messages: QueryMessage[] = [];
+      for (const row of rows as unknown[][]) {
+        const code = Number(row[1] ?? 0);
+        const message = String(row[2] ?? '');
+        // EXPLAIN 后会附带改写后语句的 Note 1003，属于计划器回显，不展示。
+        if (isExplainRewriteNote(code, message)) continue;
         const level = String(row[0] ?? '').toLowerCase();
-        return {
+        messages.push({
           level: level.includes('error') ? 'error' : level.includes('warn') ? 'warn' : 'info',
-          text: `${String(row[1] ?? '')}: ${String(row[2] ?? '')}`,
-        };
-      });
+          text: `${code}: ${message}`,
+        });
+      }
+      return messages;
     } catch {
       return [];
     }

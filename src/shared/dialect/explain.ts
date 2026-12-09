@@ -22,6 +22,14 @@ export function isExplainJsonUnsupported(error: unknown): boolean {
   );
 }
 
+/**
+ * MySQL / MariaDB 在 EXPLAIN 后会把改写后的语句作为 Note 1003 返回，
+ * 形如「1003: select#1 改写后的 SELECT」。这只是计划器回显，不是用户需要的警告。
+ */
+export function isExplainRewriteNote(code: number, message: string): boolean {
+  return code === 1003 && /^\s*\/\* select#\d+ \*\//.test(message);
+}
+
 /** MSSQL SHOWPLAN 权限不足：属于会话级失败，脚本循环应停止后续语句。 */
 export function isShowplanPermissionError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');

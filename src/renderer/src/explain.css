@@ -118,6 +118,16 @@
   font-weight: 600;
 }
 
+.explain-summary-parallel-icon {
+  margin-right: 4px;
+  color: #7dd3fc;
+  vertical-align: -1px;
+}
+
+[data-theme='light'] .explain-summary-parallel-icon {
+  color: #0369a1;
+}
+
 .explain-index-hints {
   display: flex;
   flex-direction: column;
@@ -349,12 +359,44 @@
     radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.14) 1px, transparent 0)
       0 0 / 22px 22px,
     var(--bg);
+}
+
+/* 独立滚动视口：计划放大后保留原生左右/上下滑块，不再把超宽内容裁掉。 */
+.plan-graph-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
   cursor: grab;
   touch-action: none;
 }
 
-.plan-graph:active {
+.plan-graph-viewport:active {
   cursor: grabbing;
+}
+
+.plan-graph-viewport::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.plan-graph-viewport::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+.plan-graph-viewport::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+.plan-graph-viewport::-webkit-scrollbar-track,
+.plan-graph-viewport::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.plan-graph-scroll {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
 }
 
 .plan-graph-canvas {
@@ -390,7 +432,7 @@
 .plan-graph-controls {
   position: absolute;
   top: 8px;
-  right: 8px;
+  right: 16px;
   z-index: 3;
   display: flex;
   align-items: center;
@@ -415,6 +457,7 @@
   white-space: nowrap;
 }
 
+
 .plan-graph-empty {
   padding: 24px;
   color: var(--faint);
@@ -423,8 +466,8 @@
 
 .plan-zoom-badge {
   position: absolute;
-  left: 8px;
-  bottom: 8px;
+  left: 12px;
+  bottom: 18px;
   padding: 2px 7px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -578,6 +621,53 @@
 .plan-node-depth {
   margin-left: auto;
   opacity: 0.6;
+}
+
+.plan-node.is-parallel {
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+/* 左侧亮条：即使不看图标也能一眼看出并行节点。 */
+.plan-node.is-parallel::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--accent);
+  content: '';
+  opacity: 0.75;
+}
+
+.plan-node-parallel {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  place-items: center;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
+.plan-tree-parallel {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  font-size: 9px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+[data-theme='light'] .plan-node-parallel,
+[data-theme='light'] .plan-tree-parallel {
+  background: rgba(2, 132, 199, 0.1);
+  color: #0369a1;
 }
 
 .plan-warning-badge {

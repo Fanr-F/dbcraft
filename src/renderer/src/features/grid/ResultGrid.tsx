@@ -154,6 +154,7 @@ function horizontalPadding(style: CSSStyleDeclaration | null): number {
 function cellProperties(
   props: { model?: Record<string, unknown>; prop?: string },
   rightAlign = false,
+  canViewFullValue = false,
 ): Record<string, unknown> | undefined {
   const value = props.prop ? props.model?.[props.prop] : undefined;
 
@@ -171,9 +172,39 @@ function cellProperties(
     return { class: 'grid-cell-date', style: { textAlign: 'right' } };
   }
   if (typeof value === 'string' && value.length > 120) {
-    return { title: value.length > 4096 ? `${value.slice(0, 4096)}…` : value };
+    const preview = value.length > 4096 ? `${value.slice(0, 4096)}…` : value;
+    if (!canViewFullValue) return { title: preview };
+    return {
+      class: 'grid-cell-long',
+      title: `${preview}\n\n双击查看完整内容`,
+    };
   }
   return undefined;
+}
+
+/**
+ * 从鼠标落点定位单元格。列头点选整列后网格内部焦点可能为空，
+ * 所以右键菜单和双击查看都必须按 data-rgrow/data-rgcol 计算。
+ */
+function cellFromPointer(
+  target: EventTarget | null,
+  visibleIndexes: number[],
+  pinnedVisibleCount: number,
+): { rowIndex: number; columnIndex: number } | null {
+  const cellElement = (target as HTMLElement | null)?.closest?.(
+    '[data-rgrow][data-rgcol]',
+  ) as HTMLElement | null;
+  if (!cellElement) return null;
+  const viewport = cellElement.closest('revogr-viewport-scroll');
+  const colType = viewport?.querySelector('revogr-data')?.getAttribute('col-type');
+  const row = Number(cellElement.getAttribute('data-rgrow'));
+  const visible = Number(cellElement.getAttribute('data-rgcol'));
+  const columnIndex =
+    colType && colType !== 'rowHeaders'
+      ? visibleIndexes[colType === 'colPinStart' ? 0 : pinnedVisibleCount + visible]
+      : undefined;
+  if (!Number.isInteger(row) || row < 0 || columnIndex === undefined) return null;
+  return { rowIndex: row, columnIndex };
 }
 
 export function ResultGrid({
@@ -644,7 +675,8 @@ export function ResultGrid({
             model?: Record<string, unknown>;
             prop?: string;
           }) => {
-            const base: Record<string, unknown> = cellProperties(props, dateLike) ?? {};
+            const base: Record<string, unknown> =
+              cellProperties(props, dateLike, !editable && Boolean(onViewCell)) ?? {};
             const reason =
               props.rowIndex === undefined
                 ? undefined
@@ -678,6 +710,7 @@ export function ResultGrid({
     columns,
     rows,
     editable,
+    onViewCell,
     readOnlySet,
     editableFromRow,
     headerLabelFor,
@@ -822,23 +855,7 @@ export function ResultGrid({
     const handler = (event: MouseEvent) => {
       // 以右键落点为准：表头点选整列后网格内部焦点可能已经清空，
       // 只靠 focusedCell 会导致右键菜单打不开、或定位到旧单元格。
-      const cellElement = (event.target as HTMLElement | null)?.closest?.(
-        '[data-rgrow][data-rgcol]',
-      ) as HTMLElement | null;
-      let target: { rowIndex: number; columnIndex: number } | null = null;
-      if (cellElement) {
-        const viewport = cellElement.closest('revogr-viewport-scroll');
-        const colType = viewport?.querySelector('revogr-data')?.getAttribute('col-type');
-        const row = Number(cellElement.getAttribute('data-rgrow'));
-        const visible = Number(cellElement.getAttribute('data-rgcol'));
-        const columnIndex =
-          colType && colType !== 'rowHeaders'
-            ? visibleIndexes[viewportOffset(colType) + visible]
-            : undefined;
-        if (Number.isInteger(row) && row >= 0 && columnIndex !== undefined) {
-          target = { rowIndex: row, columnIndex };
-        }
-      }
+      let target = cellFromPointer(event.target, visibleIndexes, pinnedVisibleCount);
       if (!target) {
         if (!focusedCell) return;
         target = focusedCell;
@@ -858,6 +875,25 @@ export function ResultGrid({
     element.addEventListener('contextmenu', handler);
     return () => element.removeEventListener('contextmenu', handler);
   }, [focusedCell, visibleIndexes, pinnedVisibleCount]);
+
+  // 只读结果中双击被截断的长文本，直接打开完整值查看器（例如 EXPLAIN JSON）。
+  useEffect(() => {
+    const element = gridRef.current;
+    if (!element || !onViewCell || editable) return;
+
+    const handler = (event: MouseEvent) => {
+      const cell = cellFromPointer(event.target, visibleIndexes, pinnedVisibleCount);
+      if (!cell) return;
+      const value = rows[cell.rowIndex]?.[cell.columnIndex];
+      if (typeof value !== 'string' || value.length <= 120) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onViewCell(cell.rowIndex, cell.columnIndex);
+    };
+
+    element.addEventListener('dblclick', handler);
+    return () => element.removeEventListener('dblclick', handler);
+  }, [editable, onViewCell, rows, visibleIndexes, pinnedVisibleCount]);
 
   const copySelection = async () => {
     const range =

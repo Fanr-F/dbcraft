@@ -13,6 +13,7 @@ import { buildExplainPlanSvg } from '../src/renderer/src/utils/plan-svg.ts';
 import {
   isActualExplainStatement,
   isExplainJsonUnsupported,
+  isExplainRewriteNote,
   isShowplanPermissionError,
   stripExplainSemicolon,
 } from '../src/shared/dialect/explain.ts';
@@ -91,6 +92,62 @@ assert.ok(
   'missing index columns wrong',
 );
 assert.equal(mssqlTree.missingIndexes?.[0]?.impact, 91.5);
+assert.equal(mssqlTree.parallel, false, 'serial plan should not be parallel');
+assert.ok(
+  mssqlTree.summary.some((item) => item.label === '并行计划' && item.value === '否'),
+  'serial plan summary should say 否',
+);
+
+const parallelXml = `<?xml version="1.0" encoding="utf-16"?>
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.539" Build="16.0.1000.6">
+  <BatchSequence><Batch><Statements>
+    <StmtSimple StatementText="SELECT grp, COUNT_BIG(*) FROM t GROUP BY grp" StatementType="SELECT" StatementSubTreeCost="12.1" StatementEstRows="200">
+      <QueryPlan CachedPlanSize="32">
+        <RelOp NodeId="0" PhysicalOp="Parallelism" LogicalOp="Gather Streams" EstimateRows="200" EstimateIO="0" EstimateCPU="0.02" AvgRowSize="19" EstimatedTotalSubtreeCost="12.1" Parallel="1">
+          <Parallel>
+            <RelOp NodeId="1" PhysicalOp="Hash Match" LogicalOp="Aggregate" EstimateRows="200" EstimateIO="0" EstimateCPU="0.1" AvgRowSize="19" EstimatedTotalSubtreeCost="12" Parallel="1">
+              <Hash>
+                <RelOp NodeId="2" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="800000" EstimateIO="1" EstimateCPU="1" AvgRowSize="111" EstimatedTotalSubtreeCost="10" Parallel="1">
+                  <TableScan Ordered="0"><Object Database="[db]" Schema="[dbo]" Table="[t]" /></TableScan>
+                </RelOp>
+              </Hash>
+            </RelOp>
+          </Parallel>
+        </RelOp>
+      </QueryPlan>
+    </StmtSimple>
+  </Statements></Batch></BatchSequence>
+</ShowPlanXML>`;
+const parallelTree = normalizeMssqlShowplan(parallelXml);
+assert.equal(parallelTree.parallel, true, 'parallel plan should be detected');
+assert.equal(parallelTree.root.parallel, true, 'parallel root should be marked');
+assert.equal(parallelTree.root.children[0]?.parallel, true, 'parallel child should be marked');
+assert.ok(
+  parallelTree.summary.some((item) => item.label === '并行计划' && item.value === '是'),
+  'parallel summary missing',
+);
+assert.ok(
+  parallelTree.summary.some((item) => item.label === '并行节点' && item.value === '3'),
+  'parallel node count wrong',
+);
+assert.equal(
+  parallelTree.degreeOfParallelism,
+  undefined,
+  'estimated plans usually have no DegreeOfParallelism',
+);
+const actualParallelTree = normalizeMssqlShowplan(
+  parallelXml.replace(
+    '<QueryPlan CachedPlanSize="32">',
+    '<QueryPlan DegreeOfParallelism="4" CachedPlanSize="32">',
+  ),
+);
+assert.equal(actualParallelTree.degreeOfParallelism, 4);
+assert.ok(
+  actualParallelTree.summary.some(
+    (item) => item.label === '并行度' && item.value === '4',
+  ),
+  'actual parallel DOP missing',
+);
 
 const mysqlJson = JSON.stringify({
   query_block: {
@@ -342,6 +399,14 @@ assert.equal(
   true,
 );
 assert.equal(isShowplanPermissionError("Invalid object name 'x'."), false);
+
+// EXPLAIN 后 MySQL 回显的改写语句 Note 1003 不展示
+assert.equal(
+  isExplainRewriteNote(1003, '/* select#1 */ select 1 AS `1`'),
+  true,
+);
+assert.equal(isExplainRewriteNote(1003, 'Note: something else'), false);
+assert.equal(isExplainRewriteNote(1265, '/* select#1 */ select 1'), false);
 
 // 实际计划只允许只读 SELECT
 assert.equal(isActualExplainStatement('SELECT * FROM users'), true);

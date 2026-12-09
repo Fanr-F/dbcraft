@@ -24,6 +24,8 @@ export interface ExplainPlanNode {
   /** 实际计划的运行数据；估计计划为空。 */
   actualRows?: number;
   actualTimeMs?: number;
+  /** MSSQL：该操作在并行分支中执行（Showplan `Parallel="1"`）。 */
+  parallel?: boolean;
   /** 警告：隐式转换、无统计信息、溢出、并行等。 */
   warnings: string[];
   /** 详情面板使用的原始键值。 */
@@ -48,6 +50,10 @@ export interface ExplainPlanTree {
   root: ExplainPlanNode;
   /** 展示用摘要，例如总代价、估算行数、警告数。 */
   summary: Array<{ label: string; value: string }>;
+  /** MSSQL：计划中是否存在并行操作。其他方言不设置。 */
+  parallel?: boolean;
+  /** MSSQL 实际计划的并行度（QueryPlan `DegreeOfParallelism`）；估计计划通常没有。 */
+  degreeOfParallelism?: number;
   /** MSSQL Showplan 的 MissingIndexes；其他方言为空。 */
   missingIndexes?: ExplainIndexSuggestion[];
   /** 无法归一化时的提示。 */
@@ -164,6 +170,12 @@ function numAttr(node: XmlNode, name: string): number | undefined {
   if (!raw) return undefined;
   const value = Number(raw);
   return Number.isFinite(value) ? value : undefined;
+}
+
+/** Showplan 的布尔属性既有 `0/1` 也有 `false/true`。 */
+function boolAttr(node: XmlNode, name: string): boolean {
+  const raw = attr(node, name).toLowerCase();
+  return raw === '1' || raw === 'true';
 }
 
 /** 找到子树里第一个指定元素；默认不穿过子 RelOp，避免把子节点的对象算到父节点。 */
@@ -287,6 +299,8 @@ function runTime(node: XmlNode): { rows?: number; timeMs?: number } {
 function mssqlNode(relOp: XmlNode, path: string): ExplainPlanNode {
   const physical = attr(relOp, 'PhysicalOp');
   const logical = attr(relOp, 'LogicalOp');
+  const parallel =
+    boolAttr(relOp, 'Parallel') || /parallelism/i.test(physical);
   const warnings = collectWarnings(relOp);
   const runtime = runTime(relOp);
   const details: Array<{ label: string; value: string }> = [];
@@ -298,7 +312,7 @@ function mssqlNode(relOp: XmlNode, path: string): ExplainPlanNode {
   add('估算 I/O', attr(relOp, 'EstimateIO'));
   add('估算 CPU', attr(relOp, 'EstimateCPU'));
   add('平均行宽', attr(relOp, 'AvgRowSize'));
-  add('并行', attr(relOp, 'Parallel'));
+  if (parallel) add('并行执行', '是');
   add('估算重新绑定', attr(relOp, 'EstimateRebinds'));
   add('估算重绕', attr(relOp, 'EstimateRewinds'));
 
@@ -312,6 +326,7 @@ function mssqlNode(relOp: XmlNode, path: string): ExplainPlanNode {
     estimatedCost: numAttr(relOp, 'EstimatedTotalSubtreeCost'),
     ...(runtime.rows !== undefined ? { actualRows: runtime.rows } : {}),
     ...(runtime.timeMs !== undefined ? { actualTimeMs: runtime.timeMs } : {}),
+    ...(parallel ? { parallel: true } : {}),
     warnings,
     details,
     children: childRelOps(relOp).map((child, index) =>
@@ -524,6 +539,8 @@ export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
   let statementCost = '';
   let statementRows = '';
   let warnings = 0;
+  let degreeOfParallelism: number | undefined;
+  let nonParallelReason = '';
 
   try {
     for (const document of documents) {
@@ -559,6 +576,14 @@ export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
         if (!statementRows) statementRows = attr(statement, 'StatementEstRows');
         const queryPlan = statement['QueryPlan'];
         if (!isRecord(queryPlan)) continue;
+        // 实际计划的 QueryPlan 会带 DegreeOfParallelism；估计计划通常没有。
+        const dop = numAttr(queryPlan, 'DegreeOfParallelism');
+        if (dop !== undefined && dop > 1) {
+          degreeOfParallelism = Math.max(degreeOfParallelism ?? 0, dop);
+        }
+        if (!nonParallelReason) {
+          nonParallelReason = attr(queryPlan, 'NonParallelPlanReason');
+        }
         suggestions.push(...missingIndexSuggestions(queryPlan));
         const relOps = asArray(
           queryPlan['RelOp'] as XmlNode | XmlNode[] | undefined,
@@ -586,12 +611,34 @@ export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
     };
   }
 
+  const parallelNodeCount = roots.reduce(
+    (total, root) => total + countParallelNodes(root),
+    0,
+  );
+  const parallel =
+    parallelNodeCount > 0 ||
+    (degreeOfParallelism !== undefined && degreeOfParallelism > 1);
+
   const summary: Array<{ label: string; value: string }> = [];
   if (statementType) summary.push({ label: '语句类型', value: statementType });
   if (statementCost) summary.push({ label: '总代价', value: statementCost });
   if (statementRows) summary.push({ label: '估算行数', value: statementRows });
   if (warnings > 0) summary.push({ label: '警告', value: String(warnings) });
+  summary.push({ label: '并行计划', value: parallel ? '是' : '否' });
+  if (parallel && degreeOfParallelism !== undefined) {
+    summary.push({ label: '并行度', value: String(degreeOfParallelism) });
+  }
+  if (parallelNodeCount > 0) {
+    summary.push({ label: '并行节点', value: String(parallelNodeCount) });
+  }
+  if (!parallel && nonParallelReason) {
+    summary.push({ label: '未并行原因', value: nonParallelReason });
+  }
   const tree = normalizeRoots(roots, summary);
+  tree.parallel = parallel;
+  if (degreeOfParallelism !== undefined && degreeOfParallelism > 1) {
+    tree.degreeOfParallelism = degreeOfParallelism;
+  }
   const uniqueSuggestions = dedupeIndexSuggestions(suggestions);
   if (uniqueSuggestions.length > 0) {
     tree.missingIndexes = uniqueSuggestions;
@@ -607,6 +654,13 @@ function countWarnings(node: ExplainPlanNode): number {
   return (
     node.warnings.length +
     node.children.reduce((total, child) => total + countWarnings(child), 0)
+  );
+}
+
+function countParallelNodes(node: ExplainPlanNode): number {
+  return (
+    (node.parallel ? 1 : 0) +
+    node.children.reduce((total, child) => total + countParallelNodes(child), 0)
   );
 }
 

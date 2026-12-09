@@ -123,6 +123,7 @@ export function buildExplainPlanSvg(
     const meta = [
       node.costPercent !== undefined ? `${Math.round(node.costPercent)}%` : '',
       rows !== undefined ? `${formatRows(rows)} 行` : '',
+      node.parallel ? '并行' : '',
     ]
       .filter(Boolean)
       .join(' · ');
