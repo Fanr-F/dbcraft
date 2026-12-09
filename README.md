@@ -22,7 +22,9 @@
 - SQL 片段：内置常用片段与自定义片段，短码加 Tab 展开，多字段 Tab 跳转
 - 多语句执行：按 `;`、MSSQL `GO`、MySQL `DELIMITER` 分句，逐条执行、遇错停止，多个结果按语句顺序纵向堆叠成网格
 - 转到定义：光标放在对象名上按 F12（可在设置改键），或在编辑器内右键「转到定义」，直接打开表、视图、存储过程、函数的 DDL；支持 `[dbo].[x]`、`db.schema.name`、MSSQL `db..name`（省略 schema 按 `dbo`）等写法
-- 执行计划：查询编辑器工具栏下拉 / 右键 / `Ctrl+Shift+E` 查看；MSSQL Showplan XML、MySQL 系 `EXPLAIN FORMAT=JSON`、SQLite `EXPLAIN QUERY PLAN`；实际计划支持 MSSQL `SET STATISTICS XML`、MySQL `EXPLAIN ANALYZE`、MariaDB `ANALYZE FORMAT=JSON`（仅只读 SELECT，执行前确认）；结果显示在结果区的「执行计划」页签，支持图形（根左叶右）、树、原始与表格视图，多语句按顺序堆叠
+- 执行计划：查询编辑器工具栏下拉 / 右键 / `Ctrl+Shift+E` 查看；MSSQL Showplan XML、MySQL 系 `EXPLAIN FORMAT=JSON`、SQLite `EXPLAIN QUERY PLAN`；实际计划支持 MSSQL `SET STATISTICS XML`、MySQL `EXPLAIN ANALYZE`、MariaDB `ANALYZE FORMAT=JSON`（仅只读 SELECT，执行前确认）；结果显示在结果区的「执行计划」页签，多语句按顺序堆叠
+- 执行计划视图：图形（根左叶右）、树、原始、表格四种；图形支持滚轮缩放、拖拽/滚动条平移、双击空白适配视图，可导出 SVG；节点卡片与树显示成本百分比，MSSQL 并行计划显示并行徽标与并行度（DOP）
+- 执行计划分析：节点搜索与代价阈值过滤、与上次计划对比、MSSQL 缺失索引建议；点击节点在右侧查看完整属性（MSSQL 谓词 / Seek / 输出列 / 实际 CPU 与读取 / 内存 / 等待）；原始计划可复制或保存为文件
 - 查询历史自动保存，支持搜索、预览并重新插入
 - 快捷键：F5 执行/取消、Ctrl+Enter 执行当前语句、Ctrl+Space 手动补全、F12 转到定义、Ctrl+Shift+E 执行计划、Shift+Alt+F 格式化、Ctrl+Shift+F 对象搜索
 
@@ -44,6 +46,7 @@
 - 表数据页：50/200/500 行分页、列头排序、条件过滤、单元格编辑、新增/删除行
 - 支持从 Excel / TSV 粘贴，按列类型校验
 - 导出 CSV / JSON / SQL / XLSX，可导出整表或选中区域
+- 只读结果中的超长文本（例如手动 `EXPLAIN FORMAT=JSON` 的 JSON）可双击单元格查看完整内容
 - DATETIME、DECIMAL、JSON、BIGINT 等按数据库返回形态展示，不做隐式精度转换
 
 ### 数据编辑与安全
@@ -106,10 +109,10 @@ resources/                  # 应用图标与构建资源
 - `prd/FEATURE_MATRIX.md`：功能清单与实现状态
 - `prd/PROJECT_MASTER.md`：项目主文档（模型、现状、验收与变更记录）
 - `prd/PRD.md`：需求基线
-- `prd/OBJECT_SEARCH_DESIGN.md`：数据库对象搜索设计（MOD-09，设计稿）
-- `prd/GO_TO_DEFINITION_DESIGN.md`：编辑器 F12「转到定义」设计（W-20261208-03）
-- `prd/DATABASE_EXPORT.md`：数据库结构 / 数据导出设计（W-20261208-10）
-- `prd/EXECUTION_PLAN_DESIGN.md`：SQL 执行计划查看设计（MSSQL / MySQL 系，P0 已实现）
+- `prd/OBJECT_SEARCH_DESIGN.md`：数据库对象搜索设计
+- `prd/GO_TO_DEFINITION_DESIGN.md`：编辑器 F12「转到定义」设计
+- `prd/DATABASE_EXPORT.md`：数据库结构 / 数据导出设计
+- `prd/EXECUTION_PLAN_DESIGN.md`：SQL 执行计划查看设计（MSSQL / MySQL 系 / SQLite）
 - `prd/TECH_DESIGN.md`：技术设计
 
 ## 许可证
