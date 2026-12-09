@@ -149,6 +149,91 @@ assert.ok(
   'actual parallel DOP missing',
 );
 
+const mssqlActualXml = `<?xml version="1.0" encoding="utf-16"?>
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.539" Build="16.0.1000.6">
+  <BatchSequence><Batch><Statements>
+    <StmtSimple StatementText="SELECT id, email FROM users WHERE email = @email AND active = 1" StatementType="SELECT" StatementSubTreeCost="0.0032" StatementEstRows="1">
+      <QueryPlan DegreeOfParallelism="4" CachedPlanSize="32">
+        <MemoryGrantInfo SerialRequiredMemory="0" SerialDesiredMemory="0" RequiredMemory="2048" DesiredMemory="2048" RequestedMemory="2048" GrantWaitTime="0" GrantedMemory="2048" MaxUsedMemory="1024" MaxQueryMemory="1684976" />
+        <QueryTimeStats ElapsedTime="34" CpuTime="12" />
+        <WaitStats><Wait WaitType="CXPACKET" WaitTimeMs="5" WaitCount="2" /></WaitStats>
+        <RelOp NodeId="0" PhysicalOp="Index Seek" LogicalOp="Index Seek" EstimateRows="1" EstimatedRowsRead="1" EstimateIO="0.003" EstimateCPU="0.0001" AvgRowSize="45" EstimatedTotalSubtreeCost="0.0032" TableCardinality="100" Parallel="1" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+          <RunTimeInformation>
+            <RunTimeCountersPerThread Thread="0" ActualRows="1" ActualRowsRead="1" ActualElapsedms="2" ActualCPUms="1" ActualExecutions="1" ActualLogicalReads="3" ActualPhysicalReads="1" Batches="0" />
+            <RunTimeCountersPerThread Thread="1" ActualRows="2" ActualRowsRead="2" ActualElapsedms="3" ActualCPUms="2" ActualExecutions="1" ActualLogicalReads="4" ActualPhysicalReads="0" Batches="0" />
+          </RunTimeInformation>
+          <ThreadStat Branches="1" UsedThreads="2" />
+          <IndexScan Ordered="1" ScanDirection="FORWARD">
+            <Object Database="[db]" Schema="[dbo]" Table="[users]" Index="[IX_users_email]" Alias="[u]" IndexKind="NonClustered" Storage="RowStore" />
+            <SeekPredicates><SeekPredicateNew><SeekKeys><Prefix ScanType="EQ"><RangeColumns><ColumnReference Database="[db]" Schema="[dbo]" Table="[users]" Alias="[u]" Column="email" /></RangeColumns><RangeExpressions><ScalarOperator ScalarString="[@email]" /></RangeExpressions></Prefix></SeekKeys></SeekPredicateNew></SeekPredicates>
+            <Predicate><ScalarOperator ScalarString="[u].[active]=(1)" /></Predicate>
+          </IndexScan>
+          <OutputList><ColumnReference Database="[db]" Schema="[dbo]" Table="[users]" Alias="[u]" Column="id" /><ColumnReference Database="[db]" Schema="[dbo]" Table="[users]" Alias="[u]" Column="email" /></OutputList>
+          <OuterReferences><ColumnReference Database="[db]" Schema="[dbo]" Table="[users]" Alias="[u]" Column="user_id" /></OuterReferences>
+          <DefinedValues><DefinedValue><ColumnReference Database="[db]" Schema="[dbo]" Table="[users]" Alias="[u]" Column="computed" /><ScalarOperator ScalarString="[u].[salary]*(2)" /></DefinedValue></DefinedValues>
+        </RelOp>
+      </QueryPlan>
+    </StmtSimple>
+  </Statements></Batch></BatchSequence>
+</ShowPlanXML>`;
+const actualMssqlTree = normalizeMssqlShowplan(mssqlActualXml);
+assert.equal(actualMssqlTree.parseError, undefined, 'actual MSSQL plan should parse');
+assert.equal(actualMssqlTree.root.actualRows, 3, 'actual rows should sum threads');
+assert.equal(actualMssqlTree.root.actualTimeMs, 3, 'actual time should max threads');
+const actualDetails = new Map(
+  actualMssqlTree.root.details.map((item) => [item.label, item.value]),
+);
+assert.equal(actualDetails.get('谓词'), '[u].[active]=(1)');
+assert.equal(actualDetails.get('Seek 列'), 'u.email');
+assert.equal(actualDetails.get('Seek 值'), '[@email]');
+assert.equal(actualDetails.get('输出列'), 'u.id, u.email');
+assert.equal(actualDetails.get('外部引用'), 'u.user_id');
+assert.ok(
+  actualDetails.get('计算/定义')?.includes('[u].[salary]*(2)'),
+  'defined value expression missing',
+);
+assert.equal(actualDetails.get('索引类型'), 'NonClustered');
+assert.equal(actualDetails.get('存储引擎'), 'RowStore');
+assert.equal(actualDetails.get('有序扫描'), '是');
+assert.equal(actualDetails.get('扫描方向'), '向前');
+assert.equal(actualDetails.get('执行模式'), 'Row');
+assert.equal(actualDetails.get('实际 CPU'), '3 ms');
+assert.equal(actualDetails.get('实际读取行数'), '3');
+assert.equal(actualDetails.get('实际逻辑读'), '7');
+assert.equal(actualDetails.get('实际物理读'), '1');
+assert.equal(actualDetails.get('实际线程'), '2');
+assert.equal(actualDetails.get('已用线程'), '2');
+assert.ok(
+  actualMssqlTree.summary.some(
+    (item) => item.label === '执行耗时' && item.value === '34 ms',
+  ),
+  'query elapsed time missing',
+);
+assert.ok(
+  actualMssqlTree.summary.some(
+    (item) => item.label === '执行 CPU' && item.value === '12 ms',
+  ),
+  'query cpu time missing',
+);
+assert.ok(
+  actualMssqlTree.summary.some(
+    (item) => item.label === '内存授予' && item.value === '2.0 MB',
+  ),
+  'memory grant missing',
+);
+assert.ok(
+  actualMssqlTree.summary.some(
+    (item) => item.label === '内存峰值' && item.value === '1.0 MB',
+  ),
+  'memory used missing',
+);
+assert.ok(
+  actualMssqlTree.summary.some(
+    (item) => item.label === '等待' && item.value.includes('CXPACKET 5 ms ×2'),
+  ),
+  'wait stats missing',
+);
+
 const mysqlJson = JSON.stringify({
   query_block: {
     select_id: 1,

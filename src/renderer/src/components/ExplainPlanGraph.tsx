@@ -15,8 +15,6 @@ import {
   type ExplainPlanTree,
 } from '../utils/explain-plan';
 import { layoutExplainPlan } from '../utils/plan-layout';
-import { buildExplainPlanSvg } from '../utils/plan-svg';
-import { saveExportText } from '../utils/export-save';
 import { ParallelIcon } from './ParallelIcon';
 
 interface ExplainPlanGraphProps {
@@ -80,7 +78,6 @@ export function ExplainPlanGraph({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [scale, setScale] = useState(1);
-  const [exportStatus, setExportStatus] = useState<string | null>(null);
   const markerId = `plan-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   const layout = useMemo(
@@ -239,17 +236,6 @@ export function ExplainPlanGraph({
     return () => viewport.removeEventListener('wheel', handler);
   }, [zoomAt]);
 
-  const zoomBy = (factor: number) => {
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    const rect = viewport.getBoundingClientRect();
-    zoomAt(
-      factor,
-      rect.left + viewport.clientWidth / 2,
-      rect.top + viewport.clientHeight / 2,
-    );
-  };
-
   const startPan = (event: ReactPointerEvent<HTMLDivElement>) => {
     const viewport = event.currentTarget;
     const target = event.target as HTMLElement;
@@ -291,16 +277,6 @@ export function ExplainPlanGraph({
     }
   };
 
-  const exportSvg = async () => {
-    const svg = buildExplainPlanSvg(layout, tree, theme);
-    const result = await saveExportText(
-      svg,
-      `execution-plan-${Date.now()}.svg`,
-    );
-    if (result.ok) setExportStatus('已导出 SVG');
-    else if (!result.canceled) setExportStatus(result.message ?? '导出失败');
-  };
-
   const toggleCollapse = (nodeId: string) => {
     setCollapsed((current) => {
       const next = new Set(current);
@@ -331,6 +307,12 @@ export function ExplainPlanGraph({
         onPointerUp={endPan}
         onPointerCancel={endPan}
         onLostPointerCapture={endPan}
+        onDoubleClick={(event) => {
+          // 双击空白处适配视图（节点上的双击保留给选中/折叠）。
+          const target = event.target as HTMLElement;
+          if (target.closest('.plan-node')) return;
+          fit();
+        }}
       >
         <div
           className="plan-graph-scroll"
@@ -503,37 +485,6 @@ export function ExplainPlanGraph({
             })}
           </div>
         </div>
-      </div>
-
-      <div className="plan-graph-controls">
-        <button type="button" className="btn" onClick={() => zoomBy(1 / 1.2)} title="缩小">
-          −
-        </button>
-        <button type="button" className="btn" onClick={() => zoomBy(1.2)} title="放大">
-          +
-        </button>
-        <button type="button" className="btn" onClick={fit} title="适配视图">
-          适配视图
-        </button>
-        {collapsed.size > 0 && (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setCollapsed(new Set())}
-            title="展开全部折叠的子树"
-          >
-            展开全部
-          </button>
-        )}
-        <button type="button" className="btn" onClick={() => void exportSvg()}>
-          导出 SVG
-        </button>
-        <span className="plan-graph-hint">
-          {exportStatus ??
-            (totalNodes > 1000
-              ? `计划较大（${totalNodes} 节点），已折叠深层节点`
-              : '拖拽或滚动条平移 · 滚轮缩放')}
-        </span>
       </div>
 
       {scale !== 1 && (

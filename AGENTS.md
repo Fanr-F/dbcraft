@@ -218,12 +218,17 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   根在左、叶子在右的 tidy tree 布局；`ExplainPlanGraph` 用 DOM 卡片 + SVG 连线（方案 A），
   不引入 React Flow / dagre / elkjs。MSSQL 的 `MissingIndexes` 在 `normalizeMssqlShowplan` 里
   解析为建议 SQL（只展示/复制，不自动执行）；原始计划支持复制与 `saveExportText` 保存
-  （`.sqlplan` / `.json` / `.txt`）。计划页支持「对比上次」（`PlanCompareView`，比较节点数/代价/
+  （`.sqlplan` / `.json` / `.txt`）。计划块标题的「显示」必须按 `ExplainResult.format` 选展示格式：
+  MSSQL Showplan → XML，MySQL/MariaDB JSON → JSON，`EXPLAIN ANALYZE` → TXT，
+  传统 `EXPLAIN` / SQLite 表格 → `toCsv` 的 CSV；点击后经 `onShowPlanText` →
+  `App.showPlanText` → `openQueryForConnection` 在当前连接/当前库打开新标签，不要在渲染层改写
+  计划内容，也不要改回保存文件（W-20261209-08）。计划页支持「对比上次」（`PlanCompareView`，比较节点数/代价/
   行数/警告/缺失索引与新增/移除节点）、节点搜索与代价阈值过滤（只加 class，不改布局）、
   选中节点的子树高亮；>1000 节点自动折叠深层节点；图形视图用 `utils/plan-svg.ts` 直接导出
   SVG，不序列化 DOM。`ExplainPlanGraph` 的平移走原生滚动的 `scrollLeft/scrollTop`（`.plan-graph-viewport`），
   缩放仍用 transform；计划放大超出视口时必须保留左右/上下滚动条，不要再把外层设成 `overflow: hidden`
-  裁掉超宽内容（W-20261209-05）。MySQL / MariaDB 的 `readWarnings` 过滤 EXPLAIN 计划器回显
+  裁掉超宽内容（W-20261209-05）。图形内不要再放浮动控件条/提示遮住节点：滚轮缩放、拖拽/滚动条平移，
+  双击空白处适配视图；导出 SVG 放在计划块标题（W-20261209-07）。MySQL / MariaDB 的 `readWarnings` 过滤 EXPLAIN 计划器回显
   （`Code=1003` 的 `/* select#N */ ...` Note），结果区不再展示；判断逻辑在
   `shared/dialect/explain.ts` 的 `isExplainRewriteNote`，不要在渲染层按文本二次过滤。
   MSSQL 并行计划在 `normalizeMssqlShowplan` 里按 `RelOp/@Parallel`（`1`/`true`）或
@@ -233,6 +238,11 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   加 `is-parallel` 左侧亮条区分串行节点，不要再往图形工具栏加图例/提示（W-20261209-06）；
   不要在渲染层重新抠 XML，也不要只加文字而不给图形区分。
   查询历史的「查看执行计划」复用 `prepareHistoryTab` 回到原连接/原库。
+  节点详情固定显示在计划块右侧（`.explain-main` 左块右栏），不要再放回底部横条；列表单列、长谓词换行。
+  MSSQL 详情解析统一放在 `normalizeMssqlShowplan`：RelOp 估算属性、Object 的 IndexKind/Storage、
+  Predicate/Residual/SeekPredicates/HashKeys/OrderBy/GroupBy/OutputList/OuterReferences/DefinedValues、
+  RunTime 每线程汇总（CPU/读取/执行次数/线程）和 QueryPlan 的 QueryTimeStats/MemoryGrantInfo/WaitStats
+  摘要；不要在组件里重新抠 XML，也不要只展示 Parallel 0/1（W-20261209-09）。
   改动后跑 `npm run test:explain-plan`、`npm run typecheck`、`npm run e2e:sqlite`；
   MSSQL/MySQL 计划改动再跑 `check:mssql-explain` / `check:mysql`。
 - 数据库导出（结构 / 数据）：入口是非 SQLite 的数据库右键「导出数据库…」，以及连接右键同名入口

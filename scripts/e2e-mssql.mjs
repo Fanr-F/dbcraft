@@ -223,6 +223,25 @@ try {
     (await page.locator('.explain-summary-line').innerText()).includes('并行计划'),
     'plan summary should show parallel status',
   );
+  const showRawPlan = page.getByRole('button', { name: '显示', exact: true }).first();
+  assert(
+    ((await showRawPlan.getAttribute('title')) ?? '').includes('XML'),
+    'MSSQL raw plan viewer should use XML',
+  );
+  await showRawPlan.click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.tab.is-active')?.textContent?.includes('执行计划 XML') ??
+      false,
+    null,
+    { timeout: 15000 },
+  );
+  assert(
+    (await page.locator('.cm-content').innerText()).includes('<ShowPlanXML'),
+    'plan text tab should contain Showplan XML',
+  );
+  await page.locator('.tab.is-active .tab-close').click();
+  await page.waitForSelector('.plan-graph .plan-node', { timeout: 10000 });
   await page.locator('.explain-subtab', { hasText: '树' }).click();
   await page.waitForSelector('.plan-tree-row', { timeout: 5000 });
   await page.locator('.explain-subtab', { hasText: '原始' }).click();
@@ -234,10 +253,34 @@ try {
   await page.locator('.explain-subtab', { hasText: '图形' }).click();
   await page.locator('.plan-graph .plan-node').first().click();
   await page.waitForSelector('.explain-detail', { timeout: 5000 });
+  const blocksBox = await page.locator('.explain-blocks').boundingBox();
+  const detailBox = await page.locator('.explain-detail').boundingBox();
+  assert(
+    blocksBox &&
+      detailBox &&
+      detailBox.x >= blocksBox.x + blocksBox.width - 1,
+    'node detail should render on the right side',
+  );
+  const detailText = await page.locator('.explain-detail').innerText();
+  assert(detailText.includes('Node ID'), 'node detail should include Node ID');
+  assert(
+    detailText.includes('输出列') ||
+      detailText.includes('外部引用') ||
+      detailText.includes('谓词'),
+    'node detail should include predicate/output information',
+  );
 
   // 放大图形后必须出现左右滚动条，能滚动看到最右侧节点（W-20261209-05）。
-  const zoomIn = page.locator('.plan-graph-controls button[title="放大"]');
-  for (let index = 0; index < 6; index += 1) await zoomIn.click();
+  // 图形内已移除浮动控件条，用滚轮缩放验证（W-20261209-07）。
+  const graphBox = await page.locator('.plan-graph-viewport').boundingBox();
+  assert(graphBox, 'plan graph viewport missing');
+  await page.mouse.move(
+    graphBox.x + graphBox.width / 2,
+    graphBox.y + graphBox.height / 2,
+  );
+  for (let index = 0; index < 8; index += 1) {
+    await page.mouse.wheel(0, -120);
+  }
   const graphScroll = await page.evaluate(() => {
     const viewport = document.querySelector('.plan-graph-viewport');
     if (!viewport) return null;

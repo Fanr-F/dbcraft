@@ -73,8 +73,28 @@ try {
     actualTree.root.actualRows !== undefined,
     'actual plan should expose actual rows',
   );
+  const actualDetailLabels = new Set(
+    actualTree.root.details.map((item) => item.label),
+  );
+  assert(actualDetailLabels.has('实际 CPU'), 'actual CPU detail missing');
+  assert(
+    actualDetailLabels.has('实际执行次数'),
+    'actual executions detail missing',
+  );
+  assert(
+    actualTree.root.details.some((item) => item.label === '输出列'),
+    'output column detail missing',
+  );
+  assert(
+    actualTree.summary.some((item) => item.label === '执行耗时'),
+    'query elapsed time summary missing',
+  );
+  assert(
+    actualTree.summary.some((item) => item.label === '执行 CPU'),
+    'query CPU summary missing',
+  );
   console.log(
-    `[实际计划] ${actualPlan.text.length} 字符 · 实际行数 ${actualTree.root.actualRows}`,
+    `[实际计划] ${actualPlan.text.length} 字符 · 实际行数 ${actualTree.root.actualRows} · 明细 ${actualTree.root.details.length} 项`,
   );
 
   const before = await session.query('SELECT COUNT(*) AS n FROM dbo.dbcraft_explain');

@@ -278,22 +278,122 @@ function collectWarnings(node: XmlNode): string[] {
   return warnings;
 }
 
-function runTime(node: XmlNode): { rows?: number; timeMs?: number } {
+/** 在当前 RelOp 子树内收集同名元素；不穿过子 RelOp。 */
+function findAll(node: unknown, name: string, out: XmlNode[] = []): XmlNode[] {
+  if (Array.isArray(node)) {
+    for (const item of node) findAll(item, name, out);
+    return out;
+  }
+  if (!isRecord(node)) return out;
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'RelOp' || key.startsWith('@_') || key === '#text') continue;
+    if (key === name) {
+      out.push(...asArray(value).filter(isRecord));
+      continue;
+    }
+    findAll(value, name, out);
+  }
+  return out;
+}
+
+/** 列引用显示成 `别名.列`，没有别名时只显示列名。 */
+function columnLabel(node: XmlNode): string {
+  const column = stripBrackets(attr(node, 'Column'));
+  if (!column) return '';
+  const alias = stripBrackets(attr(node, 'Alias'));
+  return alias ? `${alias}.${column}` : column;
+}
+
+function columnNames(value: unknown, max = 12): string {
+  const names = asArray(value)
+    .filter(isRecord)
+    .map(columnLabel)
+    .filter(Boolean);
+  const unique = [...new Set(names)];
+  if (unique.length > max) {
+    return `${unique.slice(0, max).join(', ')} 等 ${unique.length} 列`;
+  }
+  return unique.join(', ');
+}
+
+/** 取 Predicate / Residual / TopExpression 等元素里的 ScalarString。 */
+function scalarText(node: XmlNode, name: string): string | undefined {
+  const element = findFirst(node, name);
+  if (!element) return undefined;
+  const scalar = findFirst(element, 'ScalarOperator');
+  const text = scalar ? attr(scalar, 'ScalarString') : '';
+  return text || undefined;
+}
+
+/** Showplan 的内存值单位是 KB。 */
+function formatKb(value: number): string {
+  if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} GB`;
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} MB`;
+  return `${Math.round(value)} KB`;
+}
+
+interface MssqlRuntime {
+  rows?: number;
+  timeMs?: number;
+  cpuMs?: number;
+  rowsRead?: number;
+  executions?: number;
+  logicalReads?: number;
+  physicalReads?: number;
+  readAheads?: number;
+  lobLogicalReads?: number;
+  lobPhysicalReads?: number;
+  batches?: number;
+  threads?: number;
+}
+
+function runTime(node: XmlNode): MssqlRuntime {
   const info = findFirst(node, 'RunTimeInformation');
   if (!info) return {};
   const counters = asArray(
     (info['RunTimeCountersPerThread'] as XmlNode | XmlNode[] | undefined) ?? [],
-  );
+  ).filter(isRecord);
   let rows: number | undefined;
   let timeMs: number | undefined;
+  let cpuMs: number | undefined;
+  let rowsRead: number | undefined;
+  let executions: number | undefined;
+  let logicalReads: number | undefined;
+  let physicalReads: number | undefined;
+  let readAheads: number | undefined;
+  let lobLogicalReads: number | undefined;
+  let lobPhysicalReads: number | undefined;
+  let batches: number | undefined;
+  const sum = (current: number | undefined, value: number | undefined) =>
+    value === undefined ? current : (current ?? 0) + value;
+
   for (const counter of counters) {
-    if (!isRecord(counter)) continue;
-    const actualRows = numAttr(counter, 'ActualRows');
-    if (actualRows !== undefined) rows = (rows ?? 0) + actualRows;
-    const elapsed = numAttr(counter, 'ActualElapsedms');
-    if (elapsed !== undefined) timeMs = Math.max(timeMs ?? 0, elapsed);
+    rows = sum(rows, numAttr(counter, 'ActualRows'));
+    timeMs = Math.max(timeMs ?? 0, numAttr(counter, 'ActualElapsedms') ?? 0);
+    cpuMs = sum(cpuMs, numAttr(counter, 'ActualCPUms'));
+    rowsRead = sum(rowsRead, numAttr(counter, 'ActualRowsRead'));
+    executions = sum(executions, numAttr(counter, 'ActualExecutions'));
+    logicalReads = sum(logicalReads, numAttr(counter, 'ActualLogicalReads'));
+    physicalReads = sum(physicalReads, numAttr(counter, 'ActualPhysicalReads'));
+    readAheads = sum(readAheads, numAttr(counter, 'ActualReadAheads'));
+    lobLogicalReads = sum(lobLogicalReads, numAttr(counter, 'ActualLobLogicalReads'));
+    lobPhysicalReads = sum(lobPhysicalReads, numAttr(counter, 'ActualLobPhysicalReads'));
+    batches = sum(batches, numAttr(counter, 'Batches'));
   }
-  return { rows, timeMs };
+  return {
+    rows,
+    ...(timeMs !== undefined ? { timeMs } : {}),
+    ...(cpuMs !== undefined ? { cpuMs } : {}),
+    ...(rowsRead !== undefined ? { rowsRead } : {}),
+    ...(executions !== undefined ? { executions } : {}),
+    ...(logicalReads !== undefined ? { logicalReads } : {}),
+    ...(physicalReads !== undefined ? { physicalReads } : {}),
+    ...(readAheads !== undefined ? { readAheads } : {}),
+    ...(lobLogicalReads !== undefined ? { lobLogicalReads } : {}),
+    ...(lobPhysicalReads !== undefined ? { lobPhysicalReads } : {}),
+    ...(batches !== undefined ? { batches } : {}),
+    ...(counters.length > 0 ? { threads: counters.length } : {}),
+  };
 }
 
 function mssqlNode(relOp: XmlNode, path: string): ExplainPlanNode {
@@ -312,9 +412,173 @@ function mssqlNode(relOp: XmlNode, path: string): ExplainPlanNode {
   add('估算 I/O', attr(relOp, 'EstimateIO'));
   add('估算 CPU', attr(relOp, 'EstimateCPU'));
   add('平均行宽', attr(relOp, 'AvgRowSize'));
-  if (parallel) add('并行执行', '是');
+  add('估算行读取', attr(relOp, 'EstimatedRowsRead'));
   add('估算重新绑定', attr(relOp, 'EstimateRebinds'));
   add('估算重绕', attr(relOp, 'EstimateRewinds'));
+  add('表基数', attr(relOp, 'TableCardinality'));
+  add('执行模式', attr(relOp, 'EstimatedExecutionMode'));
+  if (parallel) add('并行执行', '是');
+
+  const object = findFirst(relOp, 'Object');
+  if (object) {
+    add('索引类型', attr(object, 'IndexKind'));
+    add('存储引擎', attr(object, 'Storage'));
+    const alias = stripBrackets(attr(object, 'Alias'));
+    if (alias) add('别名', alias);
+  }
+
+  const scan = findFirst(relOp, 'IndexScan') ?? findFirst(relOp, 'TableScan');
+  if (scan) {
+    const ordered = attr(scan, 'Ordered');
+    if (ordered) {
+      add(
+        '有序扫描',
+        ordered === '1' || ordered.toLowerCase() === 'true' ? '是' : '否',
+      );
+    }
+    const direction = attr(scan, 'ScanDirection');
+    if (direction) {
+      add(
+        '扫描方向',
+        direction === 'FORWARD'
+          ? '向前'
+          : direction === 'BACKWARD'
+            ? '向后'
+            : direction,
+      );
+    }
+    const forced = attr(scan, 'ForcedIndex');
+    if (forced === '1' || forced.toLowerCase() === 'true') add('强制索引', '是');
+    const lookup = attr(scan, 'Lookup');
+    if (lookup === '1' || lookup.toLowerCase() === 'true') add('Lookup', '是');
+  }
+
+  const predicate = scalarText(relOp, 'Predicate');
+  if (predicate) add('谓词', predicate);
+  const residual = scalarText(relOp, 'Residual');
+  if (residual) add('残余谓词', residual);
+  const probeResidual = scalarText(relOp, 'ProbeResidual');
+  if (probeResidual) add('探测残余', probeResidual);
+  const passThru = scalarText(relOp, 'PassThru');
+  if (passThru) add('传递谓词', passThru);
+  const startup = scalarText(relOp, 'StartupExpression');
+  if (startup) add('启动表达式', startup);
+  const topExpression = scalarText(relOp, 'TopExpression');
+  if (topExpression) add('Top 表达式', topExpression);
+  const setPredicate = scalarText(relOp, 'SetPredicate');
+  if (setPredicate) add('集合谓词', setPredicate);
+
+  const seekPredicates = findFirst(relOp, 'SeekPredicates');
+  if (seekPredicates) {
+    const seekColumns = findAll(seekPredicates, 'RangeColumns')
+      .flatMap((item) =>
+        asArray(item['ColumnReference']).filter(isRecord).map(columnLabel),
+      )
+      .filter(Boolean);
+    const seekValues = findAll(seekPredicates, 'RangeExpressions')
+      .flatMap((item) =>
+        asArray(item['ScalarOperator'])
+          .filter(isRecord)
+          .map((operator) => attr(operator, 'ScalarString')),
+      )
+      .filter(Boolean);
+    const scanTypes = [
+      ...findAll(seekPredicates, 'Prefix'),
+      ...findAll(seekPredicates, 'StartRange'),
+      ...findAll(seekPredicates, 'EndRange'),
+    ]
+      .map((item) => attr(item, 'ScanType'))
+      .filter(Boolean);
+    if (scanTypes.length > 0) add('Seek 类型', [...new Set(scanTypes)].join(', '));
+    if (seekColumns.length > 0) add('Seek 列', [...new Set(seekColumns)].join(', '));
+    if (seekValues.length > 0) add('Seek 值', [...new Set(seekValues)].join(', '));
+  }
+
+  const hashBuild = findFirst(relOp, 'HashKeysBuild');
+  if (hashBuild) add('Hash 建立键', columnNames(hashBuild['ColumnReference']));
+  const hashProbe = findFirst(relOp, 'HashKeysProbe');
+  if (hashProbe) add('Hash 探测键', columnNames(hashProbe['ColumnReference']));
+
+  const orderBy = findFirst(relOp, 'OrderBy');
+  if (orderBy) {
+    const parts = asArray(orderBy['OrderByColumn'])
+      .filter(isRecord)
+      .flatMap((item) => {
+        const reference = findFirst(item, 'ColumnReference');
+        if (!reference) return [];
+        const ascending = attr(item, 'Ascending');
+        const descending =
+          ascending === '0' || ascending.toLowerCase() === 'false';
+        return [`${columnLabel(reference)} ${descending ? 'DESC' : 'ASC'}`];
+      });
+    if (parts.length > 0) add('排序', parts.join(', '));
+  }
+
+  const groupBy = findFirst(relOp, 'GroupBy');
+  if (groupBy) {
+    const columns = columnNames(groupBy['ColumnReference']);
+    if (columns) add('分组', columns);
+  }
+
+  const outputList = findFirst(relOp, 'OutputList');
+  if (outputList) {
+    const columns = columnNames(outputList['ColumnReference']);
+    if (columns) add('输出列', columns);
+  }
+
+  const outerReferences = findFirst(relOp, 'OuterReferences');
+  if (outerReferences) {
+    const columns = columnNames(outerReferences['ColumnReference']);
+    if (columns) add('外部引用', columns);
+  }
+
+  const definedValues = findFirst(relOp, 'DefinedValues');
+  if (definedValues) {
+    const values = asArray(definedValues['DefinedValue'])
+      .filter(isRecord)
+      .flatMap((item) => {
+        const reference = findFirst(item, 'ColumnReference');
+        const scalar = findFirst(item, 'ScalarOperator');
+        const name = reference ? columnLabel(reference) : '';
+        if (!name) return [];
+        const expression = scalar ? attr(scalar, 'ScalarString') : '';
+        return [expression ? `${name} = ${expression}` : name];
+      });
+    if (values.length > 0) {
+      add(
+        '计算/定义',
+        `${values.slice(0, 8).join('; ')}${
+          values.length > 8 ? ` …（${values.length} 项）` : ''
+        }`,
+      );
+    }
+  }
+
+  if (runtime.rows !== undefined) add('实际行数', runtime.rows);
+  if (runtime.timeMs !== undefined) add('实际耗时', `${runtime.timeMs} ms`);
+  if (runtime.cpuMs !== undefined) add('实际 CPU', `${runtime.cpuMs} ms`);
+  if (runtime.rowsRead !== undefined) add('实际读取行数', runtime.rowsRead);
+  if (runtime.executions !== undefined) add('实际执行次数', runtime.executions);
+  if (runtime.logicalReads !== undefined) add('实际逻辑读', runtime.logicalReads);
+  if (runtime.physicalReads !== undefined) {
+    add('实际物理读', runtime.physicalReads);
+  }
+  if (runtime.readAheads !== undefined) add('实际预读', runtime.readAheads);
+  if (runtime.lobLogicalReads !== undefined) {
+    add('LOB 逻辑读', runtime.lobLogicalReads);
+  }
+  if (runtime.lobPhysicalReads !== undefined) {
+    add('LOB 物理读', runtime.lobPhysicalReads);
+  }
+  if (runtime.batches !== undefined) add('实际批次数', runtime.batches);
+  if (runtime.threads !== undefined && runtime.threads > 1) {
+    add('实际线程', runtime.threads);
+  }
+  const threadStat = findFirst(relOp, 'ThreadStat');
+  if (threadStat) {
+    add('已用线程', attr(threadStat, 'UsedThreads'));
+    add('分支数', attr(threadStat, 'Branches'));
+  }
 
   return {
     id: path,
@@ -541,6 +805,11 @@ export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
   let warnings = 0;
   let degreeOfParallelism: number | undefined;
   let nonParallelReason = '';
+  let memoryGranted: number | undefined;
+  let memoryUsed: number | undefined;
+  let actualElapsedMs: number | undefined;
+  let actualCpuMs: number | undefined;
+  let waits: string[] = [];
 
   try {
     for (const document of documents) {
@@ -584,6 +853,38 @@ export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
         if (!nonParallelReason) {
           nonParallelReason = attr(queryPlan, 'NonParallelPlanReason');
         }
+        const memoryGrant = findFirst(queryPlan, 'MemoryGrantInfo');
+        if (memoryGrant) {
+          if (memoryGranted === undefined) {
+            memoryGranted = numAttr(memoryGrant, 'GrantedMemory');
+          }
+          if (memoryUsed === undefined) {
+            memoryUsed = numAttr(memoryGrant, 'MaxUsedMemory');
+          }
+        }
+        const queryTimeStats = findFirst(queryPlan, 'QueryTimeStats');
+        if (queryTimeStats) {
+          if (actualElapsedMs === undefined) {
+            actualElapsedMs = numAttr(queryTimeStats, 'ElapsedTime');
+          }
+          if (actualCpuMs === undefined) {
+            actualCpuMs = numAttr(queryTimeStats, 'CpuTime');
+          }
+        }
+        const waitStats = findFirst(queryPlan, 'WaitStats');
+        if (waitStats && waits.length === 0) {
+          waits = asArray(waitStats['Wait'])
+            .filter(isRecord)
+            .flatMap((wait) => {
+              const type = attr(wait, 'WaitType');
+              const milliseconds = numAttr(wait, 'WaitTimeMs');
+              if (!type || milliseconds === undefined) return [];
+              const count = numAttr(wait, 'WaitCount');
+              return [
+                `${type} ${milliseconds} ms${count !== undefined ? ` ×${count}` : ''}`,
+              ];
+            });
+        }
         suggestions.push(...missingIndexSuggestions(queryPlan));
         const relOps = asArray(
           queryPlan['RelOp'] as XmlNode | XmlNode[] | undefined,
@@ -624,6 +925,26 @@ export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
   if (statementCost) summary.push({ label: '总代价', value: statementCost });
   if (statementRows) summary.push({ label: '估算行数', value: statementRows });
   if (warnings > 0) summary.push({ label: '警告', value: String(warnings) });
+  if (actualElapsedMs !== undefined) {
+    summary.push({ label: '执行耗时', value: `${actualElapsedMs} ms` });
+  }
+  if (actualCpuMs !== undefined) {
+    summary.push({ label: '执行 CPU', value: `${actualCpuMs} ms` });
+  }
+  if (memoryGranted !== undefined) {
+    summary.push({ label: '内存授予', value: formatKb(memoryGranted) });
+  }
+  if (memoryUsed !== undefined) {
+    summary.push({ label: '内存峰值', value: formatKb(memoryUsed) });
+  }
+  if (waits.length > 0) {
+    summary.push({
+      label: '等待',
+      value: `${waits.slice(0, 3).join('，')}${
+        waits.length > 3 ? ` 等 ${waits.length} 项` : ''
+      }`,
+    });
+  }
   summary.push({ label: '并行计划', value: parallel ? '是' : '否' });
   if (parallel && degreeOfParallelism !== undefined) {
     summary.push({ label: '并行度', value: String(degreeOfParallelism) });

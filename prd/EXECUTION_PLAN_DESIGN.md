@@ -173,7 +173,7 @@ resultViews[tabId] = 'results' | 'plan';
 ┌ 结果区（与查询结果同一个位置）──────────────────────────────────────────┐
 │ [结果] [执行计划]                                                       │
 ├────────────────────────────────────────────────────────────────────────┤
-│ [图形] [树] [原始]   估计计划 · MSSQL · 12 ms · 1 条语句  [刷新] [适配视图]│
+│ [图形] [树] [原始]   估计计划 · MSSQL · 12 ms · 1 条语句                 │
 ├────────────────────────────────────────────────────────────────────────┤
 │ 根（最终结果）                                          叶子（数据源）   │
 │                                                                        │
@@ -189,7 +189,7 @@ resultViews[tabId] = 'results' | 'plan';
 │                                                  │ 5,000 rows           │
 │                                                  └──────────────────────┘
 │                                                                        │
-│ 选中节点详情：对象 / 谓词 / 输出列 / 估算代价 / 警告                    │
+│ 右侧详情栏：对象 / 谓词 / Seek / 输出列 / 实际 CPU / 内存 / 警告        │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -199,7 +199,7 @@ resultViews[tabId] = 'results' | 'plan';
 - **箭头从子节点指向父节点（向左）**，与 SSMS 图形计划阅读方向一致；
 - **同一父节点的多个子节点在右侧上下排列**，父节点垂直居中于首尾子节点之间；
 - **连线粗细按行数缩放**（`sqrt(rows)` 映射到 1～8px），边上标注估算行数；
-- 节点卡片显示操作名、对象/索引名、代价占比、估算行数；点击节点在底部显示详情。
+- 节点卡片显示操作名、对象/索引名、代价占比、估算行数；点击节点在**右侧详情栏**显示完整属性（W-20261209-09）。
 
 多条语句时，执行计划页按语句顺序**纵向堆叠多个计划块**，和现在的多语句查询结果一致：
 
@@ -225,8 +225,9 @@ resultViews[tabId] = 'results' | 'plan';
 
 - 每个节点是一张 DOM 卡片：操作名、对象名、代价占比、估算行数；按操作类型显示简单图标（扫描、查找、连接、排序、聚合、并行、DML）。
 - 节点之间用 SVG 连线：箭头从子节点指向父节点；连线粗细按行数缩放（`sqrt(rows)` 映射到 1～8px），边上标注行数。
-- 平移：拖拽空白区域；缩放：滚轮以光标为中心、工具栏「+ / − / 适配视图」；双击空白处适配视图。
-- 点击节点选中，右侧/底部详情面板显示完整属性；支持键盘 Tab 聚焦节点、Enter 打开详情。
+- 平移：拖拽空白区域或拖动原生滚动条；缩放：滚轮以光标为中心；双击空白处适配视图。
+  图形内部不再放浮动控件条（缩放按钮 / 适配 / 导出 / 提示），避免遮挡计划节点（W-20261209-07）。
+- 点击节点选中，右侧详情面板显示完整属性；支持键盘 Tab 聚焦节点、Enter 打开详情。
 - 高代价节点按 `costPercent` 着色；有警告的节点显示角标；并行节点显示三条竖线的并行图标，
   左侧加一条强调色亮条，与串行节点明显区分（不额外占用图形工具栏空间）。
 - 计划块标题在并行计划时显示带图标「并行」/「并行 ×DOP」徽标；顶部摘要固定显示「并行计划 是/否」，
@@ -244,7 +245,12 @@ resultViews[tabId] = 'results' | 'plan';
 
 - 显示主进程返回的原始 Showplan XML / MySQL JSON；
 - 解析失败时自动切到「原始」并提示「计划已返回，但结构解析失败，可查看原始计划」；
-- 超过 5 MB 时默认只显示前 1 MB，提供「显示全部」。
+- 超过 5 MB 时默认只显示前 1 MB，提供「显示全部」；
+- 每个计划块标题提供「显示」按钮，按数据库实际返回的 `ExplainResult.format` 决定展示格式：
+  MSSQL Showplan XML、MySQL / MariaDB JSON、`EXPLAIN ANALYZE` 文本、传统 `EXPLAIN` / SQLite
+  表格计划（`toCsv` 生成 CSV）；点击后通过 `openQueryForConnection` 在当前连接/当前库打开
+  新查询标签（标题如「执行计划 XML · 语句 1」），内容不重新拼装（W-20261209-08）。
+- 「导出 SVG」与「显示」并排放在计划块标题，避免在图形内增加遮挡节点。
 
 MySQL 传统表格 `EXPLAIN` 没有树结构时，不显示「图形 / 树」，直接复用 `ResultGrid` 显示列 / 行，并在标题栏标注「表格计划」。
 
@@ -712,6 +718,15 @@ export function normalizeMysqlExplainJson(json: string): ExplainPlanTree;
 
 实际计划（P1）额外读 `RunTimeInformation/RunTimeCountersPerThread` 的 `ActualRows`、`ActualElapsedms`，多线程时求和。
 
+节点详情与查询摘要补充（W-20261209-09）：
+
+- RelOp 属性：`EstimatedRowsRead`、`TableCardinality`、`EstimatedExecutionMode`、`EstimateIO`、`EstimateCPU`、`AvgRowSize`、rebind/rewind；
+- Object：`IndexKind`、`Storage`、别名；
+- 运算符细节：`Ordered` / `ScanDirection` / `ForcedIndex` / `Lookup`，`Predicate` / `Residual` / `ProbeResidual` / `PassThru` / `StartupExpression` / `TopExpression` / `SetPredicate`，`SeekPredicates`（ScanType / Seek 列 / Seek 值），Hash 建立/探测键，OrderBy、GroupBy、OutputList、OuterReferences、DefinedValues；
+- 实际运行：按线程汇总 `ActualRows`、`ActualRowsRead`、`ActualExecutions`、`ActualCPUms`、`ActualLogicalReads`、`ActualPhysicalReads`、`ActualReadAheads`、LOB 读、`Batches`、线程数，以及 `ThreadStat` 的 `UsedThreads` / `Branches`；
+- 查询摘要：`QueryTimeStats`（执行耗时/执行 CPU）、`MemoryGrantInfo`（内存授予/内存峰值，KB/MB/GB）、`WaitStats`（等待类型/耗时/次数，最多 3 项）；
+- UI：节点详情固定在计划块右侧（340px，窄窗口 280px），长谓词/输出列自动换行，不再底部横条。
+
 并行计划识别（W-20261209-06）：
 
 - `RelOp/@Parallel` 为 `1`/`true`，或 `PhysicalOp="Parallelism"`（Gather/Repartition/Distribute Streams）时，节点标记 `parallel=true`；
@@ -785,8 +800,9 @@ ExplainPlanView
 **交互**
 
 - 平移：在空白处按下并拖动，或直接拖动原生滚动条，更新滚动视口的 `scrollLeft/scrollTop`；
-- 缩放：滚轮以光标为中心缩放（0.25～2），工具栏「+ / − / 适配视图」；缩放后按光标锚点恢复滚动位置；
-- 适配：`scale = min(containerWidth / planWidth, containerHeight / planHeight, 1)`，留 24px 内边距；
+- 缩放：滚轮以光标为中心缩放（0.25～2）；缩放后按光标锚点恢复滚动位置；
+- 适配：双击空白处调用 `scale = min(containerWidth / planWidth, containerHeight / planHeight, 1)`，留 24px 内边距；
+- 图形内部不放浮动控件条；导出 SVG 放在计划块标题，导出完整布局，不受当前缩放/折叠影响（W-20261209-07）；
 - 计划放大到超出视口时保留原生左右/上下滚动条，不再把超宽内容裁掉（W-20261209-05）；
 - 折叠：节点卡片上的折叠按钮切换子树可见性，重新计算布局；
 - 选中：点击/键盘 Enter 选中节点，详情面板与树视图共用；
@@ -942,13 +958,16 @@ ExplainPlanView
 ### 8.4 人工验收清单
 
 - [ ] MSSQL 估计计划：图形节点/边、树、节点详情、原始 XML。
+- [ ] 节点详情：点击节点后显示在计划块右侧，MSSQL 至少能看到对象/索引类型、谓词/Seek、输出列/定义值、实际 CPU/读取/执行次数/线程，计划摘要看到执行耗时、内存授予和等待。
 - [ ] 实际计划：MSSQL/MySQL 确认后执行 SELECT，标注「实际计划 · 已执行 SQL」，显示实际行数/耗时；UPDATE/WITH/INTO/FOR UPDATE 被拒绝且不执行。
 - [ ] MSSQL 缺失索引建议：显示表/Impact/列与建议 SQL，可复制；在测试环境评估后再执行。
 - [ ] 原始计划「复制 / 保存为文件…」：MSSQL `.sqlplan`、MySQL JSON `.json`，保存内容完整。
 - [ ] 「对比上次」：第二次计划后出现按钮，指标表显示节点数/代价/行数/警告/缺失索引变化，SQL 改变时有提示。
 - [ ] 节点搜索与代价过滤：匹配节点高亮、非匹配/低代价节点压暗；选中节点的子树保持可见。
+- [ ] 计划块标题「导出 SVG」：导出当前语句完整计划（不依赖图形缩放/折叠状态）。
+- [ ] 计划块标题「显示」：在新标签页打开原始计划文本；MSSQL 为 XML，MySQL/MariaDB JSON 为 JSON，`EXPLAIN ANALYZE` 为文本，传统 `EXPLAIN` / SQLite 表格为 CSV，内容与数据库返回一致。
 - [ ] 大计划（>1000 节点）自动折叠深层节点，「展开全部」可恢复；图形导出 SVG 可被浏览器打开。
-- [ ] 图形视图：平移、滚轮缩放、适配视图、折叠子树、点击节点联动详情；放大后出现左右/上下滚动条，能滚动看到最右侧节点。
+- [ ] 图形视图：拖拽/滚动条平移、滚轮缩放、双击空白适配视图、折叠子树、点击节点联动详情；放大后出现左右/上下滚动条，能滚动看到最右侧节点；图形内没有浮动控件条遮挡节点。
 - [ ] MSSQL 并行计划：摘要显示「并行计划 是/否」，并行节点显示「并行」徽标，计划块显示「并行」/「并行 ×DOP」；实际计划显示并行度，估计计划通常只显示「并行」。
 - [ ] 节点卡片与 SVG 连线数量与归一化树一致；边宽随行数变化。
 - [ ] MSSQL `UPDATE/DELETE` 估计计划：数据未变化。

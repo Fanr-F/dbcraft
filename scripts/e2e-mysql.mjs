@@ -177,6 +177,15 @@ try {
     (await page.locator('.plan-graph-edges path.plan-edge').count()) >= 1,
     'MySQL plan should render graph edges',
   );
+  assert(
+    (
+      (await page
+        .getByRole('button', { name: '显示', exact: true })
+        .first()
+        .getAttribute('title')) ?? ''
+    ).includes('JSON'),
+    'MySQL raw plan viewer should use JSON',
+  );
   await page.locator('.explain-subtab', { hasText: '原始' }).click();
   await page.waitForFunction(
     () => document.querySelector('.explain-raw')?.textContent?.includes('query_block') ?? false,

@@ -190,6 +190,7 @@ interface WorkspaceProps {
   explainMode: ExplainMode;
   onExplainModeChange: (mode: ExplainMode) => void;
   onExplain: (sql?: string, mode?: ExplainMode) => void;
+  onShowPlanText: (text: string, title: string) => void;
   running: boolean;
   connectionType: DatabaseType | null;
   /** SQL 片段；补全弹层与直接 Tab 展开共用。 */
@@ -325,6 +326,7 @@ export function Workspace({
   explainMode,
   onExplainModeChange,
   onExplain,
+  onShowPlanText,
   running,
   connectionType,
   snippets,
@@ -1243,11 +1245,6 @@ export function Workspace({
             </>
           )}
           <span className="chip">{connectionType ? DIALECT_LABELS[connectionType] : 'SQL'}</span>
-          <span className="pane-hint">
-            F5 执行/取消；Ctrl+Enter 当前语句；Ctrl+Space 补全；{shortcuts.definition}{' '}
-            查看对象定义；{shortcuts.explain} 查看执行计划；Ctrl+R 显示/隐藏结果；Tab
-            缩进/接受补全；有选区只处理选区
-          </span>
           <span className="spacer" />
           <span className={`badge ${badge.tone}`}>{badge.text}</span>
         </div>
@@ -1377,6 +1374,7 @@ export function Workspace({
             view={planView}
             onViewChange={onPlanViewChange}
             onExplain={(sql) => onExplain(sql)}
+            onShowPlanText={onShowPlanText}
             theme={theme}
           />
         )}
