@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { QueryError } from '@shared/ipc-contract';
+import type { ExplainFormat, QueryError } from '@shared/ipc-contract';
 import { explainQueryError } from '@shared/errors';
+import { saveExportText } from '../utils/export-save';
 import { Icon } from './Icon';
 import { ResultGrid } from '../features/grid/ResultGrid';
 import type { ExplainRuntime, PlanView } from '../types';
@@ -56,13 +57,51 @@ function StatementError({ error }: { error: QueryError }) {
   );
 }
 
-function RawPlan({ text }: { text: string }) {
+function rawPlanExtension(format: ExplainFormat | undefined): string {
+  if (format === 'mssql-showplan-xml') return 'sqlplan';
+  if (format === 'mysql-explain-json') return 'json';
+  return 'txt';
+}
+
+function RawPlan({ text, format }: { text: string; format?: ExplainFormat }) {
   const [showAll, setShowAll] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
   const limit = 1_000_000;
   const truncated = text.length > limit;
-  useEffect(() => setShowAll(false), [text]);
+  useEffect(() => {
+    setShowAll(false);
+    setStatus(null);
+  }, [text]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('已复制到剪贴板');
+    } catch {
+      setStatus('复制失败');
+    }
+  };
+
+  const save = async () => {
+    const result = await saveExportText(
+      text,
+      `execution-plan-${Date.now()}.${rawPlanExtension(format)}`,
+    );
+    if (result.ok) setStatus(result.path ? `已保存：${result.path}` : '已保存');
+    else if (!result.canceled) setStatus(result.message ?? '保存失败');
+  };
+
   return (
     <div className="explain-raw-wrap">
+      <div className="explain-raw-actions">
+        <button type="button" className="btn" onClick={() => void copy()}>
+          复制
+        </button>
+        <button type="button" className="btn" onClick={() => void save()}>
+          保存为文件…
+        </button>
+        {status && <span className="pane-hint">{status}</span>}
+      </div>
       <pre className="explain-raw">{showAll || !truncated ? text : text.slice(0, limit)}</pre>
       {truncated && !showAll && (
         <button type="button" className="btn" onClick={() => setShowAll(true)}>
@@ -383,6 +422,58 @@ export function ExplainPlanView({
         </div>
       )}
 
+      {firstTree?.missingIndexes && firstTree.missingIndexes.length > 0 && (
+        <div className="explain-index-hints">
+          <div className="explain-index-hints-head">
+            <strong>缺失索引建议</strong>
+            <span className="pane-hint">
+              来自 SQL Server MissingIndexes，请在测试环境评估后再执行
+            </span>
+          </div>
+          {firstTree.missingIndexes.map((suggestion, index) => (
+            <div
+              className="explain-index-hint"
+              key={`${suggestion.schema ?? ''}-${suggestion.table}-${index}`}
+            >
+              <div className="explain-index-hint-head">
+                <code>
+                  {suggestion.schema ? `${suggestion.schema}.` : ''}
+                  {suggestion.table}
+                </code>
+                {suggestion.impact !== undefined && (
+                  <span className="badge badge-warn">
+                    影响 {suggestion.impact}%
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(suggestion.suggestion)
+                      .catch(() => undefined);
+                  }}
+                >
+                  复制 SQL
+                </button>
+              </div>
+              <pre className="explain-index-sql">{suggestion.suggestion}</pre>
+              <div className="explain-index-cols">
+                {suggestion.equality.length > 0 && (
+                  <span>EQUALITY: {suggestion.equality.join(', ')}</span>
+                )}
+                {suggestion.inequality.length > 0 && (
+                  <span>INEQUALITY: {suggestion.inequality.join(', ')}</span>
+                )}
+                {suggestion.include.length > 0 && (
+                  <span>INCLUDE: {suggestion.include.join(', ')}</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="explain-blocks">
         {normalized.map((statement) => {
           const badge = statementBadge(statement);
@@ -439,7 +530,10 @@ export function ExplainPlanView({
                       </button>
                     </div>
                   ) : activeView === 'raw' && statement.plan?.text ? (
-                    <RawPlan text={statement.plan.text} />
+                    <RawPlan
+                      text={statement.plan.text}
+                      format={statement.plan.format}
+                    />
                   ) : statement.table ? (
                     <div className="explain-table">
                       <ResultGrid

@@ -31,10 +31,25 @@ export interface ExplainPlanNode {
   children: ExplainPlanNode[];
 }
 
+export interface ExplainIndexSuggestion {
+  database?: string;
+  schema?: string;
+  table: string;
+  /** SQL Server 估计的改善百分比。 */
+  impact?: number;
+  equality: string[];
+  inequality: string[];
+  include: string[];
+  /** 生成的建议 SQL；仅供评估，不保证命名/存储参数与线上一致。 */
+  suggestion: string;
+}
+
 export interface ExplainPlanTree {
   root: ExplainPlanNode;
   /** 展示用摘要，例如总代价、估算行数、警告数。 */
   summary: Array<{ label: string; value: string }>;
+  /** MSSQL Showplan 的 MissingIndexes；其他方言为空。 */
+  missingIndexes?: ExplainIndexSuggestion[];
   /** 无法归一化时的提示。 */
   parseError?: string;
 }
@@ -305,6 +320,79 @@ function mssqlNode(relOp: XmlNode, path: string): ExplainPlanNode {
   };
 }
 
+function missingIndexSuggestions(queryPlan: XmlNode | null): ExplainIndexSuggestion[] {
+  if (!queryPlan) return [];
+  const container = queryPlan['MissingIndexes'];
+  if (!isRecord(container)) return [];
+  const groups = asArray(
+    container['MissingIndexGroup'] as XmlNode | XmlNode[] | undefined,
+  ).filter(isRecord);
+  const result: ExplainIndexSuggestion[] = [];
+
+  for (const group of groups) {
+    const impact = numAttr(group, 'Impact');
+    const missingRaw = group['MissingIndex'];
+    const missing = Array.isArray(missingRaw) ? missingRaw[0] : missingRaw;
+    if (!isRecord(missing)) continue;
+    const table = stripBrackets(attr(missing, 'Table'));
+    if (!table) continue;
+    const database = stripBrackets(attr(missing, 'Database')) || undefined;
+    const schema = stripBrackets(attr(missing, 'Schema')) || undefined;
+    const equality: string[] = [];
+    const inequality: string[] = [];
+    const include: string[] = [];
+
+    for (const columnGroup of asArray(
+      missing['ColumnGroup'] as XmlNode | XmlNode[] | undefined,
+    ).filter(isRecord)) {
+      const usage = attr(columnGroup, 'Usage').toUpperCase();
+      const columns = asArray(
+        columnGroup['Column'] as XmlNode | XmlNode[] | undefined,
+      )
+        .filter(isRecord)
+        .map((column) => stripBrackets(attr(column, 'Name')))
+        .filter((name) => name.length > 0);
+      if (usage === 'EQUALITY') equality.push(...columns);
+      else if (usage === 'INEQUALITY') inequality.push(...columns);
+      else if (usage === 'INCLUDE') include.push(...columns);
+    }
+
+    const keyColumns = [...equality, ...inequality];
+    if (keyColumns.length === 0) continue;
+    const indexName = `IX_${table}_${keyColumns.join('_')}`
+      .replace(/[^A-Za-z0-9_]/g, '_')
+      .slice(0, 120);
+    const target = schema ? `[${schema}].[${table}]` : `[${table}]`;
+    const suggestion = `CREATE NONCLUSTERED INDEX [${indexName}] ON ${target} (${keyColumns
+      .map((column) => `[${column}]`)
+      .join(', ')})${include.length > 0 ? ` INCLUDE (${include.map((column) => `[${column}]`).join(', ')})` : ''};`;
+    result.push({
+      ...(database ? { database } : {}),
+      ...(schema ? { schema } : {}),
+      table,
+      ...(impact !== undefined ? { impact } : {}),
+      equality,
+      inequality,
+      include,
+      suggestion,
+    });
+  }
+
+  return result;
+}
+
+function dedupeIndexSuggestions(
+  suggestions: ExplainIndexSuggestion[],
+): ExplainIndexSuggestion[] {
+  const seen = new Set<string>();
+  return suggestions.filter((item) => {
+    const key = `${item.schema ?? ''}.${item.table}|${item.equality.join(',')}|${item.inequality.join(',')}|${item.include.join(',')}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function emptyNode(operation: string, detail: string): ExplainPlanNode {
   return {
     id: 'empty',
@@ -390,6 +478,7 @@ function splitShowplanDocuments(text: string): string[] {
 export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
   const documents = splitShowplanDocuments(xml);
   const roots: ExplainPlanNode[] = [];
+  const suggestions: ExplainIndexSuggestion[] = [];
   let statementType = '';
   let statementCost = '';
   let statementRows = '';
@@ -429,6 +518,7 @@ export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
         if (!statementRows) statementRows = attr(statement, 'StatementEstRows');
         const queryPlan = statement['QueryPlan'];
         if (!isRecord(queryPlan)) continue;
+        suggestions.push(...missingIndexSuggestions(queryPlan));
         const relOps = asArray(
           queryPlan['RelOp'] as XmlNode | XmlNode[] | undefined,
         ).filter(isRecord);
@@ -460,7 +550,16 @@ export function normalizeMssqlShowplan(xml: string): ExplainPlanTree {
   if (statementCost) summary.push({ label: '总代价', value: statementCost });
   if (statementRows) summary.push({ label: '估算行数', value: statementRows });
   if (warnings > 0) summary.push({ label: '警告', value: String(warnings) });
-  return normalizeRoots(roots, summary);
+  const tree = normalizeRoots(roots, summary);
+  const uniqueSuggestions = dedupeIndexSuggestions(suggestions);
+  if (uniqueSuggestions.length > 0) {
+    tree.missingIndexes = uniqueSuggestions;
+    tree.summary.push({
+      label: '缺失索引',
+      value: String(uniqueSuggestions.length),
+    });
+  }
+  return tree;
 }
 
 function countWarnings(node: ExplainPlanNode): number {

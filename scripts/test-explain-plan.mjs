@@ -20,6 +20,15 @@ const mssqlXml = `<?xml version="1.0" encoding="utf-16"?>
       <Statements>
         <StmtSimple StatementText="SELECT u.id, o.total FROM users u JOIN orders o ON o.user_id = u.id WHERE u.email = @email" StatementId="1" StatementCompId="1" StatementType="SELECT" StatementSubTreeCost="0.0032831" StatementEstRows="42">
           <QueryPlan DegreeOfParallelism="1" CachedPlanSize="32" CompileTime="12" CompileCPU="12" CompileMemory="256">
+            <MissingIndexes>
+              <MissingIndexGroup Impact="91.5">
+                <MissingIndex Database="[db]" Schema="[dbo]" Table="[orders]">
+                  <ColumnGroup Usage="EQUALITY"><Column Name="[user_id]" ColumnId="2" /></ColumnGroup>
+                  <ColumnGroup Usage="INEQUALITY"><Column Name="[created_at]" ColumnId="3" /></ColumnGroup>
+                  <ColumnGroup Usage="INCLUDE"><Column Name="[total]" ColumnId="4" /></ColumnGroup>
+                </MissingIndex>
+              </MissingIndexGroup>
+            </MissingIndexes>
             <RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="42" EstimateIO="0" EstimateCPU="0.0001" AvgRowSize="45" EstimatedTotalSubtreeCost="0.0032" Parallel="0" EstimateRebinds="0" EstimateRewinds="0">
               <OutputList><ColumnReference Database="[db]" Schema="[dbo]" Table="[users]" Column="id" /></OutputList>
               <NestedLoops Optimized="0">
@@ -65,6 +74,19 @@ assert.equal(mssqlTree.root.children.length, 2);
 assert.ok(
   mssqlTree.summary.some((item) => item.label === '语句类型' && item.value === 'SELECT'),
 );
+assert.equal(mssqlTree.missingIndexes?.length, 1, 'missing index suggestion should parse');
+assert.ok(
+  mssqlTree.missingIndexes?.[0]?.suggestion.includes('CREATE NONCLUSTERED INDEX'),
+  'missing index suggestion SQL missing',
+);
+assert.ok(
+  mssqlTree.missingIndexes?.[0]?.suggestion.includes('[dbo].[orders]') &&
+    mssqlTree.missingIndexes?.[0]?.suggestion.includes('[user_id]') &&
+    mssqlTree.missingIndexes?.[0]?.suggestion.includes('[created_at]') &&
+    mssqlTree.missingIndexes?.[0]?.suggestion.includes('INCLUDE ([total])'),
+  'missing index columns wrong',
+);
+assert.equal(mssqlTree.missingIndexes?.[0]?.impact, 91.5);
 
 const mysqlJson = JSON.stringify({
   query_block: {

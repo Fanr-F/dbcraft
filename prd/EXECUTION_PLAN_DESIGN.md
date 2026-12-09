@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档状态 | P0 估计计划已实现（W-20261208-26）；P1 实际计划已实现（W-20261209-01，仅只读 SELECT）。SQLite / MSSQL / MySQL 自动化与真实实例联调通过；MariaDB 与图形交互人工验收待补 |
+| 文档状态 | P0 估计计划已实现（W-20261208-26）；P1 实际计划已实现（W-20261209-01，仅只读 SELECT）；P2 部分实现：MSSQL 缺失索引建议、原始计划复制/保存（W-20261209-02）。SQLite / MSSQL / MySQL 自动化与真实实例联调通过；MariaDB 与图形交互人工验收待补 |
 | 关联需求 | 「查看 SQL 的执行计划，MSSQL、MySQL 都要支持」 |
 | 目标读者 | 产品、研发、测试 |
 | 创建日期 | 2026-12-08 |
@@ -697,7 +697,7 @@ export function normalizeMysqlExplainJson(json: string): ExplainPlanTree;
 3. `RelOp` 的直接子节点是它内部操作元素（`NestedLoops`、`IndexScan`、`Hash` 等）里的 `RelOp`；递归时**遇到第一个 `RelOp` 就停止**，避免把孙节点当成子节点；
 4. 取属性：`PhysicalOp`、`LogicalOp`、`EstimateRows`、`EstimatedTotalSubtreeCost`、`AvgRowSize`、`Parallel`；
 5. 对象：在子树中找 `Object` 的 `Database`/`Schema`/`Table`/`Index`/`Alias`；
-6. 警告：`Warnings` 下的元素名（如 `NoJoinPredicate`、`ColumnsWithNoStatistics`、`SpillToTempDb`、`PlanAffectingConvert`）转成可读文本；`MissingIndexes` 可作为 P1 的「缺失索引建议」；
+6. 警告：`Warnings` 下的元素名（如 `NoJoinPredicate`、`ColumnsWithNoStatistics`、`SpillToTempDb`、`PlanAffectingConvert`）转成可读文本；`MissingIndexes` / `MissingIndexGroup` / `ColumnGroup` 解析为「缺失索引建议」（表、Impact、EQUALITY/INEQUALITY/INCLUDE 列，并生成 `CREATE NONCLUSTERED INDEX` 建议 SQL）；
 7. 代价占比：`node.estimatedCost / root.estimatedCost * 100`，根为 100%；
 8. 解析失败（非法 XML、结构变化）时返回 `parseError`，UI 自动切到原始计划。
 
@@ -736,7 +736,7 @@ MySQL 传统 `EXPLAIN` / SQLite `EXPLAIN QUERY PLAN` 直接复用 `ResultGrid`�
 ### 5.7 原始计划
 
 - `<pre className="explain-raw">`，等宽字体、可横向/纵向滚动；
-- 提供「复制」与「保存为文件…」（P1，可复用 `export-save`）；
+- 提供「复制」与「保存为文件…」：复用 `saveExportText`，按格式使用 `.sqlplan`（MSSQL）/ `.json`（MySQL JSON）/ `.txt`；
 - 超过 5 MB 时默认只显示前 1 MB，并提供「显示全部」按钮，避免卡顿。
 
 ### 5.8 图形化计划（方案 A：DOM + SVG 自研布局）
@@ -847,6 +847,7 @@ ExplainPlanView
 
 ### P2 — 对比与扩展
 
+- **已实现**：MSSQL `MissingIndexes` 缺失索引建议（表/Impact/列 + 建议 SQL，可复制）；原始计划复制与保存（`.sqlplan` / `.json` / `.txt`）。
 - 两次计划对比（改索引前后）；
 - 与查询历史关联，快速重看某条 SQL 的计划；
 - 计划节点搜索、按代价过滤、共享子树高亮。
@@ -873,6 +874,7 @@ ExplainPlanView
 - MySQL `EXPLAIN ANALYZE` 缩进树文本：深度、`cost/rows`、`actual time/rows/loops`、`on <table>` 对象名、空文本 → `parseError`。
 - MariaDB 实际 JSON：`r_rows` / `r_total_time_ms` / `r_loops` → `actualRows` / `actualTimeMs` / 详情。
 - 实际计划语句校验：`SELECT` 允许；`WITH`、`SELECT ... INTO`、`FOR UPDATE` / `FOR SHARE` / `LOCK IN SHARE MODE` 拒绝；字符串里的 `into` 不误判。
+- MSSQL `MissingIndexes`：Impact、EQUALITY/INEQUALITY/INCLUDE 列、生成的 `CREATE NONCLUSTERED INDEX` 建议；相同建议去重。
 - 表格计划：列/行原样保留，不伪造树。
 - 多语句结果：语句顺序与输入一致、单条失败不影响后续、`total` 与实际分析数在取消/超时时的关系。
 - 图形布局（`utils/plan-layout.ts`）：
@@ -917,6 +919,8 @@ ExplainPlanView
 
 - [ ] MSSQL 估计计划：图形节点/边、树、节点详情、原始 XML。
 - [ ] 实际计划：MSSQL/MySQL 确认后执行 SELECT，标注「实际计划 · 已执行 SQL」，显示实际行数/耗时；UPDATE/WITH/INTO/FOR UPDATE 被拒绝且不执行。
+- [ ] MSSQL 缺失索引建议：显示表/Impact/列与建议 SQL，可复制；在测试环境评估后再执行。
+- [ ] 原始计划「复制 / 保存为文件…」：MSSQL `.sqlplan`、MySQL JSON `.json`，保存内容完整。
 - [ ] 图形视图：平移、滚轮缩放、适配视图、折叠子树、点击节点联动详情。
 - [ ] 节点卡片与 SVG 连线数量与归一化树一致；边宽随行数变化。
 - [ ] MSSQL `UPDATE/DELETE` 估计计划：数据未变化。
@@ -941,6 +945,7 @@ ExplainPlanView
 | MSSQL 会话状态污染 | SHOWPLAN/STATISTICS 是会话级；OFF 失败会让后续查询返回计划 | 原子队列 + `finally` + `planCapture` 自愈 |
 | 实际计划误执行 | `SET STATISTICS XML` / `EXPLAIN ANALYZE` 会真正执行 SQL | 只允许只读 SELECT，拒绝 WITH/INTO/FOR UPDATE；执行前二次确认；ConnectionsManager 在开始前整体校验，任何一条不符合都不执行 |
 | 实际计划结果集过大 | 实际计划会返回完整查询结果 | MSSQL `execOn` 的 `rowFilter` 只保留 Showplan XML 行；MySQL EXPLAIN ANALYZE 本身只返回树文本 |
+| 缺失索引建议不完整 | Showplan 的 MissingIndexes 不含完整谓词/参数化信息，生成的索引名也是推测 | UI 明确标注「请在测试环境评估」；只生成建议 SQL，不自动执行 |
 | 与补全元数据请求交错 | 队列按单次请求入队，ON/OFF 之间可能插入其它查询 | 整个 ON→SQL→OFF 作为一个 `enqueue` 单元 |
 | 计划 XML 很大 | 复杂计划可能数 MB，渲染卡顿 | 原始视图截断/折叠；树/图形只保留展示字段 |
 | 新增 XML 依赖 | `fast-xml-parser` 增加包体 | 纯 JS、体积小；留在 `devDependencies`，Vite 打包 |

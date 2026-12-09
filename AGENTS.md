@@ -216,7 +216,9 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   计划不写查询历史，日志不记录 SQL。渲染层 `ExplainPlanView` 负责堆叠计划块与
   `图形 / 树 / 原始 / 表格` 切换；`utils/explain-plan.ts` 归一化，`utils/plan-layout.ts` 做
   根在左、叶子在右的 tidy tree 布局；`ExplainPlanGraph` 用 DOM 卡片 + SVG 连线（方案 A），
-  不引入 React Flow / dagre / elkjs。改动后跑 `npm run test:explain-plan`、`npm run typecheck`、
+  不引入 React Flow / dagre / elkjs。MSSQL 的 `MissingIndexes` 在 `normalizeMssqlShowplan` 里
+  解析为建议 SQL（只展示/复制，不自动执行）；原始计划支持复制与 `saveExportText` 保存
+  （`.sqlplan` / `.json` / `.txt`）。改动后跑 `npm run test:explain-plan`、`npm run typecheck`、
   `npm run e2e:sqlite`；MSSQL/MySQL 计划改动再跑 `check:mssql-explain` / `check:mysql`。
 - 数据库导出（结构 / 数据）：入口是非 SQLite 的数据库右键「导出数据库…」，以及连接右键同名入口
   （非 SQLite 先选择数据库，SQLite 直接 `main`）；不要再把入口放回连接右键的「生成库级 DDL」。

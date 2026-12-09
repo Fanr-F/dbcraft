@@ -149,6 +149,8 @@
 | RES-16 | 自动/手工 | 「执行计划」下拉选择实际计划 | MSSQL/MySQL 确认后执行 SELECT，显示「实际计划 · 已执行 SQL」和实际行数/耗时；`WITH` / `SELECT ... INTO` / `FOR UPDATE` / DML 被拒绝且不执行；SQLite 与只读连接的实际计划被拒绝；计划请求不写入查询历史 |
 | RES-17 | 手工 | MSSQL 无 `SHOWPLAN` 权限账号 | 显示可理解的权限错误；不伪造计划；会话仍可用 |
 | RES-18 | 手工 | 计划渲染大量节点（约 1000） | 折叠/过滤可用，页面不明显卡顿 |
+| RES-19 | 自动/手工 | MSSQL 计划带 MissingIndexes | 「缺失索引建议」卡片显示表、Impact、EQUALITY/INEQUALITY/INCLUDE 列与建议 SQL；可复制，不自动执行 |
+| RES-20 | 手工 | 原始计划「复制 / 保存为文件…」 | MSSQL 保存为 `.sqlplan`、MySQL JSON 保存为 `.json`；内容完整，取消不写文件 |
 
 ---
 
