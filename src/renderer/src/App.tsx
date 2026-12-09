@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import type {
   AppInfo,
   AppSettings,
@@ -128,6 +129,31 @@ const MAX_DRAFT_TABS = 20;
 const RECENT_SQL_KEY = 'dbcraft:recent-sql:v1';
 const MAX_RECENT_SQL = 10;
 const OBJECT_SEARCH_PREFS_KEY = 'dbcraft.objectSearch.prefs.v1';
+/** 左侧对象树宽度（px）；拖动中间分隔条调整。 */
+const SIDEBAR_WIDTH_KEY = 'dbcraft.sidebar.width.v1';
+const DEFAULT_SIDEBAR_WIDTH = 260;
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 720;
+
+function clampSidebarWidth(width: number, bodyWidth: number): number {
+  // 最宽不超过容器一半，避免把查询区挤到无法使用。
+  const upper = Math.max(
+    MIN_SIDEBAR_WIDTH,
+    Math.min(MAX_SIDEBAR_WIDTH, bodyWidth * 0.5),
+  );
+  return Math.round(Math.min(Math.max(width, MIN_SIDEBAR_WIDTH), upper));
+}
+
+function readSidebarWidth(): number {
+  let width = DEFAULT_SIDEBAR_WIDTH;
+  try {
+    const stored = Number(window.localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (Number.isFinite(stored) && stored > 0) width = stored;
+  } catch {
+    // 读不到就用默认宽度。
+  }
+  return clampSidebarWidth(width, document.body.clientWidth || window.innerWidth);
+}
 const OBJECT_SEARCH_DEFAULT_TYPES: ObjectSearchType[] = [
   'procedure',
   'function',
@@ -677,6 +703,10 @@ export default function App() {
   /** 并发保护：状态更新前避免同一连接重复发起作业列表请求。 */
   const agentJobsLoadingRef = useRef<Record<string, boolean>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
+  /** 左侧对象树宽度；拖动对象树与查询区之间的分隔条调整。 */
+  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
+  const appBodyRef = useRef<HTMLDivElement | null>(null);
+  const sidebarResizingRef = useRef(false);
 
   const tabCounter = useRef(
     nextTabNumber(RESTORED_DRAFTS?.tabs ?? [INITIAL_TAB]),
@@ -815,6 +845,58 @@ export default function App() {
   useEffect(() => {
     sessionsRef.current = sessions;
   }, [sessions]);
+
+  // 记住左侧对象树宽度，下次启动沿用。
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+    } catch {
+      // 存不下也不影响本次拖动。
+    }
+  }, [sidebarWidth]);
+
+  // 窗口变窄时把对象树宽度收回上限内，避免把查询区挤坏。
+  useEffect(() => {
+    const onResize = () => {
+      const bodyWidth =
+        appBodyRef.current?.getBoundingClientRect().width ?? window.innerWidth;
+      setSidebarWidth((current) => clampSidebarWidth(current, bodyWidth));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const beginSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    sidebarResizingRef.current = true;
+    document.body.classList.add('is-resizing-sidebar');
+  };
+
+  const moveSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!sidebarResizingRef.current) return;
+    const body = appBodyRef.current;
+    if (!body) return;
+    const rect = body.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    setSidebarWidth(clampSidebarWidth(event.clientX - rect.left, rect.width));
+  };
+
+  const endSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!sidebarResizingRef.current) return;
+    sidebarResizingRef.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    document.body.classList.remove('is-resizing-sidebar');
+  };
+
+  const resetSidebarWidth = () => {
+    const bodyWidth =
+      appBodyRef.current?.getBoundingClientRect().width ?? window.innerWidth;
+    setSidebarWidth(clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH, bodyWidth));
+  };
 
   // 每 30 秒把标签 SQL 写入 localStorage；退出前再保存一次，作为崩溃恢复草稿。
   useEffect(() => {
@@ -6142,7 +6224,11 @@ export default function App() {
         searchDisabled={!activeConnection}
       />
 
-      <div className="app-body">
+      <div
+        className="app-body"
+        ref={appBodyRef}
+        style={{ '--sidebar-width': `${sidebarWidth}px` } as CSSProperties}
+      >
         <Sidebar
           connections={connections}
           activeConnectionId={activeTab.connectionId}
@@ -6296,6 +6382,20 @@ export default function App() {
           onAgentJobAction={(connectionId, jobName, action) =>
             void runAgentJobActionFromTree(connectionId, jobName, action)
           }
+        />
+
+        <div
+          className="sidebar-splitter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整对象树与查询区域的宽度"
+          title="拖动调整对象树宽度；双击恢复默认"
+          onPointerDown={beginSidebarResize}
+          onPointerMove={moveSidebarResize}
+          onPointerUp={endSidebarResize}
+          onPointerCancel={endSidebarResize}
+          onLostPointerCapture={endSidebarResize}
+          onDoubleClick={resetSidebarWidth}
         />
 
         <Workspace

@@ -1324,6 +1324,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - [~] 切换标签/连接后，展开状态与作业缓存行为符合预期
 - [ ] 作业很多（>100）时树的滚动与渲染可接受
 - [ ] 对象树与连接列表在窄窗口下的宽度/换行/横向溢出
+- [~] 对象树与查询区之间新增可拖动分隔条：拖动调整宽度（最小 180px，最大 720px 且不超过窗口一半），双击恢复默认 260px，宽度写入 localStorage 下次启动沿用（W-20261209-14；SQLite E2E 覆盖拖动与双击复位，待人工验收）
 
 #### 5.1.2 多数据库树（MSSQL / MySQL 系）
 
@@ -2032,6 +2033,7 @@ R-01～R-06、H-10、H-11、K-01/K-03～K-08/K-10 按模块排期；K 组不改�
 - **W-20261209-12 MSSQL 代价占比改为 SSMS 算法**：诉求是确认 MSSQL 执行计划是否返回「开销 / 占百分之多少」的信息，并反馈图形视图里所有节点都显示 0%。结论：Showplan 不直接返回百分比，只返回 `EstimateIO`、`EstimateCPU`、`EstimatedTotalSubtreeCost`，百分比由客户端计算。首次尝试用 `EstimateIO + EstimateCPU`，但它们是**单次执行**代价；用户真实计划的嵌套循环内侧 Index Seek 按 rebinds 重复执行上万次，单次代价相对语句总代价只有 0.005%，因此全部节点四舍五入为 0%。改为 SSMS 的算法：运算符自身代价 = 本节点 `EstimatedTotalSubtreeCost` − 所有直接子节点 `EstimatedTotalSubtreeCost` 之和，再除以根节点 `EstimatedTotalSubtreeCost`。`ExplainPlanNode` 保留 `operatorCost` 存该差值，详情新增「估算运算代价」；`applyCostPercent` 增加 `operator` / `subtree` 模式，MSSQL 用 operator，MySQL / SQLite 保持原子树归一化。用用户那份并行计划（语句总代价 60.4489）验证：两个嵌套循环内侧 Index Seek 分别 49.59% / 49.80%，其余节点 0%～0.29%，合计约 100%，与 SSMS 一致。`test:explain-plan` 改为断言子树差值（根 0.1765%、叶 2.7361% / 97.0874%）。涉及 `src/renderer/src/utils/explain-plan.ts`、`scripts/test-explain-plan.mjs`、`AGENTS.md`、`prd/EXECUTION_PLAN_DESIGN.md`、`prd/PROJECT_MASTER.md`。验证：`npm run typecheck`、`npm run test:explain-plan`、`npm run e2e:mssql` 通过。遗留/风险：占比仍是优化器估算值，不是实际耗时占比；实际计划可用实际 CPU/耗时分项参考；小代价节点四舍五入后显示 0% 属正常现象。
 
 - **W-20261209-13 README 补充执行计划新功能说明**：诉求是把近期新增的功能说明加入 README，且 README 只保留项目功能、不写修改过程。变更：执行计划条目拆成三条，补充图形/树/原始/表格四种视图、滚轮缩放与拖拽/滚动条平移、双击空白适配、SVG 导出、成本百分比、MSSQL 并行徽标与 DOP、节点搜索与代价过滤、计划对比、缺失索引建议、右侧节点详情（谓词/Seek/输出列/实际 CPU/内存/等待）、原始计划复制/保存；结果网格补充只读超长文本双击查看完整内容；文档索引去掉 W 编号、MOD 编号与「P0–P2 已实现/设计稿」等进度描述，只保留文档名称与用途。涉及 `README.md`、`prd/PROJECT_MASTER.md`。验证：文档改动，无需运行测试。遗留/风险：README 面向使用者，未列出内部实现细节与已知限制（如 MySQL/SQLite 代价语义不同），详见 `prd/EXECUTION_PLAN_DESIGN.md`。
+- **W-20261209-14 对象树与查询区之间支持拖动调整宽度**：诉求是左侧树结构和右侧查询编辑区中间可以用鼠标拖动，调整两边尺寸。变更：`App` 在 `Sidebar` 与 `Workspace` 之间渲染 `.sidebar-splitter`（`role="separator"`、`aria-orientation="vertical"`），使用 pointer capture 拖动设置 `sidebarWidth`，宽度限制在 180px～min(720px, 容器一半)，双击恢复默认 260px，并写入 localStorage（`dbcraft.sidebar.width.v1`）下次启动沿用；窗口变窄时自动收回上限。`.app-body` 新增 `--sidebar-width` CSS 变量，`.sidebar` 改为 `width/flex-basis: var(--sidebar-width)`，移除原来的 `border-right`（分隔线由分隔条绘制，避免双线）；拖动时给 `body` 加 `is-resizing-sidebar`（`col-resize` + 禁止选中）。`e2e:sqlite` 新增用例：拖动分隔条后侧栏变宽，双击后恢复原宽度。涉及 `src/renderer/src/App.tsx`、`src/renderer/src/styles.css`、`scripts/e2e-sqlite.mjs`、`README.md`、`AGENTS.md`、`prd/PROJECT_MASTER.md`。验证：`npm run typecheck`、`npm run e2e:sqlite` 通过。遗留/风险：宽度按全局记忆、不区分连接；窄窗口下的极限宽度仍需人工验收。
 
 ## 7. 附录：旧文档合并映射
 

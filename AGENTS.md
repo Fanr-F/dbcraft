@@ -191,6 +191,10 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   以及展开「表 / 视图 / 存储过程」文件夹都走 `ObjectTree.onReloadDatabase` → `reloadBrowseDatabase`
   （只强刷该库对象、不清表子对象缓存），不要改回只渲染缓存或只按需加载。
   MySQL 补全的系统库/列路径已在 MySQL 8.4 真实实例回归；MySQL / MariaDB 多库对象树其余路径仍需真实实例回归。
+  左侧对象树宽度由 `.app-body` 的 `--sidebar-width` CSS 变量控制：`App` 在 `Sidebar` 与 `Workspace`
+  之间渲染 `.sidebar-splitter`（拖动调整、双击复位 260px，范围 180px～min(720px, 容器一半)，
+  宽度存 localStorage），不要把 `.sidebar` 写死回 260px，也不要重新加 `border-right`
+  （分隔线由分隔条绘制，否则会出现双线，W-20261209-14）。
   表子对象的「新建」模板在 `shared/dialect/table-extra-templates.ts`，只打开查询、不自动执行；
   具体项「查看 SQL」走 `schema:table-extra-ddl` → `DatabaseSession.tableExtraDdl(database, table, kind, name)`，
   渲染层用 browse session 读取后打开新查询。MySQL 系共用 `services/mysql/table-extra-ddl.ts`，

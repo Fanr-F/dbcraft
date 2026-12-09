@@ -243,6 +243,28 @@ try {
     `double click splitter should reset height: ${editorBoxReset?.height} vs ${editorBoxBefore.height}`,
   );
 
+  // 对象树与查询区之间的分隔条：拖动改变宽度，双击恢复默认。
+  const sidebarBoxBefore = await page.locator('.sidebar').boundingBox();
+  const sidebarSplitterBox = await page.locator('.sidebar-splitter').boundingBox();
+  assert(sidebarBoxBefore && sidebarSplitterBox, 'sidebar splitter not rendered');
+  const sidebarSplitterX = sidebarSplitterBox.x + sidebarSplitterBox.width / 2;
+  const sidebarSplitterY = sidebarSplitterBox.y + sidebarSplitterBox.height / 2;
+  await page.mouse.move(sidebarSplitterX, sidebarSplitterY);
+  await page.mouse.down();
+  await page.mouse.move(sidebarSplitterX + 80, sidebarSplitterY, { steps: 8 });
+  await page.mouse.up();
+  const sidebarBoxAfter = await page.locator('.sidebar').boundingBox();
+  assert(
+    sidebarBoxAfter && sidebarBoxAfter.width > sidebarBoxBefore.width + 40,
+    `dragging sidebar splitter should widen sidebar: ${sidebarBoxBefore.width} -> ${sidebarBoxAfter?.width}`,
+  );
+  await page.locator('.sidebar-splitter').dblclick();
+  const sidebarBoxReset = await page.locator('.sidebar').boundingBox();
+  assert(
+    sidebarBoxReset && Math.abs(sidebarBoxReset.width - sidebarBoxBefore.width) <= 2,
+    `double click sidebar splitter should reset width: ${sidebarBoxReset?.width} vs ${sidebarBoxBefore.width}`,
+  );
+
   // Ctrl+R 隐藏结果面板（编辑器占满剩余高度），再按一次恢复。
   await page.locator('.cm-content').click();
   await page.keyboard.press('Control+r');
