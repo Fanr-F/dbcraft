@@ -385,6 +385,11 @@ assert.ok(
   layout.edges.find((edge) => edge.to === 'scan')?.width > 1,
   'edge width should scale with rows',
 );
+const edgeWidths = layout.edges.map((edge) => edge.width);
+assert.ok(
+  edgeWidths.every((width) => width >= 1.25 && width <= 4),
+  `edge widths should stay in the subtly visible range: ${edgeWidths.join(',')}`,
+);
 
 const collapsed = layoutExplainPlan(tree, { collapsed: new Set(['root']) });
 assert.equal(collapsed.nodes.length, 1);

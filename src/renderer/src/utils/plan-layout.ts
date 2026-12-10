@@ -48,6 +48,18 @@ interface WorkNode {
 }
 
 /**
+ * 连线粗细：1.25～4px。
+ * 用同计划内的大对数比例区分数据量，再按绝对行数阻尼——
+ * 结果集很小时不要把所有线都画成最粗，避免图形变成一团粗线。
+ */
+function edgeWidth(rows: number | undefined, maxRows: number): number {
+  if (rows === undefined || rows <= 0 || maxRows <= 0) return 1.25;
+  const relative = Math.log1p(rows) / Math.log1p(maxRows);
+  const absolute = Math.min(1, Math.log1p(maxRows) / Math.log1p(1_000_000));
+  return Math.round((1.25 + 2.75 * relative * absolute) * 100) / 100;
+}
+
+/**
  * 从左到右的 tidy tree 布局：根在左、叶子在右，同父多子上下排列。
  *
  * - 复杂度 O(n)；
@@ -112,7 +124,7 @@ export function layoutExplainPlan(
         from: work.node.id,
         to: child.node.id,
         ...(rows !== undefined ? { rows } : {}),
-        width: rows === undefined ? 1 : 1 + Math.min(7, Math.sqrt(rows)),
+        width: 1.25,
       });
       place(child, childTop);
       childTop += child.subtreeHeight + gapY;
@@ -120,6 +132,11 @@ export function layoutExplainPlan(
   };
 
   if (workRoot) place(workRoot, 0);
+
+  const maxRows = edges.reduce((max, edge) => Math.max(max, edge.rows ?? 0), 0);
+  for (const edge of edges) {
+    edge.width = edgeWidth(edge.rows, maxRows);
+  }
 
   return {
     nodes,

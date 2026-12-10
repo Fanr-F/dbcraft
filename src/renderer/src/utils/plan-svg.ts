@@ -82,7 +82,7 @@ export function buildExplainPlanSvg(
   );
   parts.push(`<rect width="100%" height="100%" fill="${palette.bg}" />`);
   parts.push(
-    `<defs><marker id="plan-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="${palette.edge}" /></marker></defs>`,
+    `<defs><marker id="plan-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="${palette.edge}" /></marker></defs>`,
   );
 
   for (const edge of layout.edges) {
@@ -95,7 +95,7 @@ export function buildExplainPlanSvg(
     const endY = parent.y + parent.height / 2;
     const bend = Math.max(24, (startX - endX) / 2);
     parts.push(
-      `<path d="M ${startX} ${startY} C ${startX - bend} ${startY}, ${endX + bend} ${endY}, ${endX} ${endY}" fill="none" stroke="${palette.edge}" stroke-width="${edge.width}" marker-end="url(#plan-arrow)" />`,
+      `<path d="M ${startX} ${startY} C ${startX - bend} ${startY}, ${endX + bend} ${endY}, ${endX} ${endY}" fill="none" stroke="${palette.edge}" stroke-width="${edge.width}" stroke-linecap="round" marker-end="url(#plan-arrow)" />`,
     );
     if (edge.rows !== undefined) {
       parts.push(

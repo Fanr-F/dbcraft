@@ -239,7 +239,9 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   不要重新引入 `onShowPlanText` / `App.showPlanText` 或在渲染层改写计划内容。计划页支持「对比上次」（`PlanCompareView`，比较节点数/代价/
   行数/警告/缺失索引与新增/移除节点）、节点搜索与代价阈值过滤（只加 class，不改布局）、
   选中节点的子树高亮；>1000 节点自动折叠深层节点；图形视图用 `utils/plan-svg.ts` 直接导出
-  SVG，不序列化 DOM。`ExplainPlanGraph` 的平移走原生滚动的 `scrollLeft/scrollTop`（`.plan-graph-viewport`），
+  SVG，不序列化 DOM。连线宽度在 `plan-layout.ts` 的 `edgeWidth` 里按行数对数映射到 1.25～4px
+  （同计划内相对比例 × 绝对行数阻尼），箭头 marker 用 `userSpaceOnUse` 固定尺寸、连线圆头，
+  不要改回 `sqrt(rows)` 的 1～8px 粗线，否则粗线配小箭头很难看（W-20261210-01）。`ExplainPlanGraph` 的平移走原生滚动的 `scrollLeft/scrollTop`（`.plan-graph-viewport`），
   缩放仍用 transform；计划放大超出视口时必须保留左右/上下滚动条，不要再把外层设成 `overflow: hidden`
   裁掉超宽内容（W-20261209-05）。图形内不要再放浮动控件条/提示遮住节点：滚轮缩放、拖拽/滚动条平移，
   双击空白处适配视图；导出 SVG 放在计划块标题（W-20261209-07）。MySQL / MariaDB 的 `readWarnings` 过滤 EXPLAIN 计划器回显
