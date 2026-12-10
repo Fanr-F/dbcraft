@@ -1263,10 +1263,6 @@ export function Sidebar({
         </>
       )}
 
-      <div className="sidebar-footer">
-        <span className="muted">M1 · SQLite / MySQL 系 / MSSQL</span>
-      </div>
-
       {configMenu && (
         <ContextMenu
           x={configMenu.x}
