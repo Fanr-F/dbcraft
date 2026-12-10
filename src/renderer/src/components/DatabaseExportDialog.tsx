@@ -7,6 +7,7 @@ import {
   type QueryColumn,
   type SchemaObject,
 } from '@shared/ipc-contract';
+import { isDatabaseSelectable } from '@shared/dialect/database-state';
 import { toCsv, toJson, toSqlInsert } from '@shared/export/formats';
 import {
   buildDatabaseStructureScript,
@@ -98,6 +99,8 @@ export function DatabaseExportDialog({
   onSelectDatabase,
   onClose,
 }: DatabaseExportDialogProps) {
+  // 导出会 USE 目标库，恢复中/镜像 secondary 不进入选择列表。
+  const selectableDatabases = databases.filter(isDatabaseSelectable);
   const [tab, setTab] = useState<ExportTab>('structure');
   const [combinedObjectsOpen, setCombinedObjectsOpen] = useState(false);
   const [objects, setObjects] = useState<SchemaObject[] | null>(null);
@@ -1023,7 +1026,7 @@ export function DatabaseExportDialog({
                     已连接到 {connectionName}；选择后会切换到该库并读取对象。
                   </div>
                   <div className="database-export-list database-export-db-list">
-                    {databases.map((item) => (
+                    {selectableDatabases.map((item) => (
                       <button
                         key={item.name}
                         type="button"

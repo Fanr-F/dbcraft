@@ -6,12 +6,28 @@ import type {
   SchemaObject,
   TableExtras,
 } from '@shared/ipc-contract';
+import {
+  databaseStateLabel,
+  databaseStateSeverity,
+  databaseStatusText,
+  isDatabaseAccessible,
+  mirroringRoleLabel,
+  mirroringSafetyLevelLabel,
+  mirroringStateLabel,
+  mirroringStateSeverity,
+} from '@shared/dialect/database-state';
 import { isSystemDatabase } from '@shared/dialect/system-databases';
 import { Icon } from './Icon';
 
 /** 树中除表/视图/存储过程外，可以弹右键菜单的节点。 */
 export type ObjectTreeContextTarget =
-  | { type: 'database'; database: string; current: boolean }
+  | {
+      type: 'database';
+      database: string;
+      current: boolean;
+      /** 不可访问的库（恢复中/镜像 secondary 等）只展示，不允许操作。 */
+      accessible?: boolean;
+    }
   | {
       type: 'folder';
       database: string;
@@ -96,6 +112,59 @@ function isMultiDatabase(dialect: DatabaseType): boolean {
   return dialect === 'mssql' || dialect === 'mysql' || dialect === 'percona' || dialect === 'mariadb';
 }
 
+function databaseStatusClass(database: DatabaseInfo): string {
+  const severity = database.mirroring
+    ? mirroringStateSeverity(database.mirroring.state)
+    : databaseStateSeverity(database.state);
+  return [
+    database.mirroring ? 'is-mirror' : '',
+    severity === 'normal' || severity === 'muted' ? '' : `is-${severity}`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function databaseStatusTitle(database: DatabaseInfo, system: boolean): string {
+  const lines = [
+    system ? `${database.name}（系统数据库，默认收起）` : database.name,
+  ];
+  if (database.state) {
+    lines.push(
+      `状态：${databaseStateLabel(database.state)}${
+        database.stateDesc ? `（${database.stateDesc}）` : ''
+      }`,
+    );
+  }
+  if (database.mirroring) {
+    lines.push(`镜像：${mirroringRoleLabel(database.mirroring.role)}`);
+    lines.push(`同步：${mirroringStateLabel(database.mirroring.state)}`);
+    lines.push(`安全级别：${mirroringSafetyLevelLabel(database.mirroring.safetyLevel)}`);
+    if (database.mirroring.partnerName) {
+      lines.push(`伙伴：${database.mirroring.partnerName}`);
+    }
+    if (database.mirroring.witnessName) {
+      const witnessState = database.mirroring.witnessState;
+      const witnessLabel =
+        witnessState === 'connected'
+          ? '已连接'
+          : witnessState === 'disconnected'
+            ? '已断开'
+            : witnessState === 'unknown'
+              ? '未知'
+              : '';
+      lines.push(
+        `见证：${database.mirroring.witnessName}${
+          witnessLabel ? `（${witnessLabel}）` : ''
+        }`,
+      );
+    }
+  }
+  if (!isDatabaseAccessible(database)) {
+    lines.push('该数据库当前不可访问；恢复或故障转移完成前不能展开。');
+  }
+  return lines.join('\n');
+}
+
 export function ObjectTree({
   dialect,
   query,
@@ -135,8 +204,9 @@ export function ObjectTree({
 
   /** 默认只展开当前库；系统库即使当前也默认收起，搜索时全部展开。 */
   const defaultDatabaseOpen = (database: DatabaseInfo) =>
-    normalizedQuery.length > 0 ||
-    (database.current && !isSystemDatabase(dialect, database.name));
+    isDatabaseAccessible(database) &&
+    (normalizedQuery.length > 0 ||
+      (database.current && !isSystemDatabase(dialect, database.name)));
 
   const showDatabaseLayer = isMultiDatabase(dialect);
   const current = currentDatabase ?? databases.find((item) => item.current)?.name ?? 'main';
@@ -148,6 +218,7 @@ export function ObjectTree({
     }
     if (!onLoadDatabase) return;
     for (const database of databases) {
+      if (!isDatabaseAccessible(database)) continue;
       if (database.name === current) continue;
       if (objectsByDatabase[database.name]) continue;
       if (requestedDatabases.current.has(database.name)) continue;
@@ -164,6 +235,7 @@ export function ObjectTree({
   useEffect(() => {
     if (!onLoadDatabase) return;
     for (const database of databases) {
+      if (!isDatabaseAccessible(database)) continue;
       const dbKey = `db:${database.name}`;
       if (!(expanded[dbKey] ?? defaultDatabaseOpen(database))) continue;
       if (objectsByDatabase[database.name]) continue;
@@ -790,20 +862,24 @@ export function ObjectTree({
         visibleDatabases.map((database) => {
           const dbKey = `db:${database.name}`;
           const system = isSystemDatabase(dialect, database.name);
+          const accessible = isDatabaseAccessible(database);
+          const statusText = databaseStatusText(database);
           // 只默认展开当前库；系统库默认收起，避免 master/mysql/sys 一打开就淹没用户库。
           const defaultOpen = defaultDatabaseOpen(database);
-          const dbOpen = open(dbKey, defaultOpen);
+          const dbOpen = accessible && open(dbKey, defaultOpen);
           const objects = objectsOf(database.name);
           const isLoading = loadingDatabase === database.name;
           // 展开箭头只负责展开；非当前库可能还没缓存对象，需要按需跨库加载，
           // 否则会显示成“表 0 / 视图 0”，看起来像库里的表丢了。
           const ensureDatabaseObjects = () => {
+            if (!accessible) return;
             if (objectsByDatabase[database.name]) return;
             if (loadingDatabase === database.name) return;
             onLoadDatabase?.(database.name);
           };
           /** 用户主动展开：没有缓存就加载，有缓存则强制重载（展开即刷新）。 */
           const expandDatabaseObjects = () => {
+            if (!accessible) return;
             if (loadingDatabase === database.name) return;
             if (objectsByDatabase[database.name] && onReloadDatabase) {
               onReloadDatabase(database.name);
@@ -816,7 +892,7 @@ export function ObjectTree({
               <div
                 className={`tree-row tree-item ${database.current ? 'is-current' : ''} ${
                   system && !database.current ? 'tree-system' : ''
-                }`}
+                } ${accessible ? '' : 'is-inaccessible'}`}
               >
                 <button
                   type="button"
@@ -825,7 +901,9 @@ export function ObjectTree({
                   data-tree-chevron
                   aria-label={`${dbOpen ? '收起' : '展开'} ${database.name}`}
                   aria-expanded={dbOpen}
+                  disabled={!accessible}
                   onClick={() => {
+                    if (!accessible) return;
                     toggle(dbKey, defaultOpen);
                     if (!dbOpen) expandDatabaseObjects();
                   }}
@@ -843,12 +921,10 @@ export function ObjectTree({
                   data-tree-row
                   data-depth={0}
                   aria-expanded={dbOpen}
-                  title={
-                    system
-                      ? `${database.name}（系统数据库，默认收起）`
-                      : database.name
-                  }
+                  aria-disabled={!accessible}
+                  title={databaseStatusTitle(database, system)}
                   onClick={() => {
+                    if (!accessible) return;
                     const wasOpen = dbOpen;
                     if (!dbOpen) toggle(dbKey, defaultOpen);
                     if (!database.current) {
@@ -869,11 +945,17 @@ export function ObjectTree({
                       type: 'database',
                       database: database.name,
                       current: database.current,
+                      accessible,
                     })
                   }
                 >
                   <Icon name="database" size={14} />
-                  <span>{database.name}</span>
+                  <span className="tree-db-name">{database.name}</span>
+                  {statusText && (
+                    <span className={`tree-db-status ${databaseStatusClass(database)}`}>
+                      ({statusText})
+                    </span>
+                  )}
                   {database.current && <span className="tree-count">当前</span>}
                   {system && !database.current && (
                     <span className="tree-count">系统</span>

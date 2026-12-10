@@ -31,6 +31,11 @@ import type {
   ObjectSearchDatabaseOptions,
   ObjectSearchDatabaseResult,
 } from '../DatabaseSession';
+import {
+  mapMssqlDatabases,
+  type MssqlDatabaseRow,
+  type MssqlMirroringRow,
+} from './database-info.ts';
 import { formatMssqlCell } from './values.ts';
 import {
   buildMssqlObjectSearchQuery,
@@ -95,6 +100,15 @@ function asNumber(value: unknown): number {
 
 function asBoolean(value: unknown): boolean {
   return value === true || value === 1 || value === '1';
+}
+
+/** 保留 NULL（sys.database_mirroring 用它表示未配置镜像）。 */
+function asNullableNumber(value: unknown): number | null {
+  return value === null || value === undefined ? null : Number(value);
+}
+
+function asNullableString(value: unknown): string | null {
+  return value === null || value === undefined ? null : String(value);
 }
 
 /** dbo 下的对象保持短名，其他 schema 用 `schema.name` 以区分同名表。 */
@@ -447,15 +461,73 @@ export class MssqlSession implements DatabaseSession {
   async databases(): Promise<DatabaseInfo[]> {
     const currentResult = await this.run('SELECT DB_NAME()');
     const current = asString(currentResult.rows[0]?.[0]?.value);
+
+    // 第一段只查 sys.databases：可访问的在线库 + 所有非 ONLINE 库。
+    // 恢复中/镜像 secondary 的 HAS_DBACCESS 为 0，但仍需要展示。
     const result = await this.run(
-      `SELECT name FROM sys.databases
-       WHERE HAS_DBACCESS(name) = 1 AND state = 0
-       ORDER BY name`,
+      `SELECT
+         d.database_id,
+         d.name,
+         d.state,
+         d.state_desc,
+         d.is_read_only,
+         d.is_in_standby,
+         CASE WHEN HAS_DBACCESS(d.name) = 1 THEN 1 ELSE 0 END AS has_access
+       FROM sys.databases d
+       WHERE d.name = DB_NAME()
+          OR HAS_DBACCESS(d.name) = 1
+          OR d.state <> 0
+       ORDER BY d.name`,
     );
-    return result.rows.map((row) => {
-      const name = asString(row[0]?.value);
-      return { name, current: name === current };
-    });
+
+    const rows: MssqlDatabaseRow[] = result.rows.map((row) => ({
+      databaseId: asNumber(row[0]?.value),
+      name: asString(row[1]?.value),
+      state: asNumber(row[2]?.value),
+      stateDesc: asString(row[3]?.value),
+      isReadOnly: asBoolean(row[4]?.value),
+      isInStandby: asBoolean(row[5]?.value),
+      hasAccess: asBoolean(row[6]?.value),
+    }));
+
+    // 第二段是增强信息：镜像视图不可读/版本不支持时只降级，不影响数据库列表。
+    let mirroringRows: MssqlMirroringRow[] = [];
+    try {
+      const mirrorResult = await this.run(
+        `SELECT
+           database_id,
+           mirroring_role,
+           mirroring_state,
+           mirroring_safety_level,
+           mirroring_partner_name,
+           mirroring_witness_name,
+           mirroring_witness_state,
+           mirroring_connection_timeout,
+           mirroring_redo_queue,
+           mirroring_redo_queue_type
+         FROM sys.database_mirroring`,
+      );
+      mirroringRows = mirrorResult.rows.map((row) => ({
+        databaseId: asNumber(row[0]?.value),
+        role: asNullableNumber(row[1]?.value),
+        state: asNullableNumber(row[2]?.value),
+        safetyLevel: asNullableNumber(row[3]?.value),
+        partnerName: asNullableString(row[4]?.value),
+        witnessName: asNullableString(row[5]?.value),
+        witnessState: asNullableNumber(row[6]?.value),
+        connectionTimeout: asNullableNumber(row[7]?.value),
+        redoQueue: asNullableNumber(row[8]?.value),
+        redoQueueType: asNullableString(row[9]?.value),
+      }));
+    } catch (error) {
+      // 连接已失效时不能把第一段结果当成功返回；只有镜像视图本身不可读才降级。
+      if (!this.alive) throw error;
+      // 镜像视图不可读/版本不支持时静默降级：数据库状态列表仍必须返回。
+      // 不在会话层引入 Electron logger，保证 check:mssql-* 纯 Node 联调可加载本文件。
+      mirroringRows = [];
+    }
+
+    return mapMssqlDatabases(rows, mirroringRows, current);
   }
 
   async useDatabase(database: string): Promise<void> {

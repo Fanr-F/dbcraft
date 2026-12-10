@@ -27,6 +27,7 @@ import type {
   CompletionGroups,
 } from '../utils/sql-completion';
 import type { DefinitionTarget } from '../utils/sql-definition';
+import { isDatabaseSelectable } from '@shared/dialect/database-state';
 import type { TableFilter, TableFilterOperator } from '@shared/dialect/identifiers';
 import { SqlEditor } from '../features/editor/SqlEditor';
 import { ResultGrid, type GridPastePayload } from '../features/grid/ResultGrid';
@@ -425,6 +426,13 @@ export function Workspace({
 }: WorkspaceProps) {
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? EMPTY_TAB;
   const isAgentTab = activeTab.kind === 'agent-detail';
+  // 恢复中/镜像 secondary 等库不能被 USE，数据库下拉只列可选择的库。
+  const selectableDatabases = databases.filter(isDatabaseSelectable);
+  const currentDatabaseInfo = databases.find(
+    (database) => database.name === currentDatabase,
+  );
+  const currentDatabaseSelectable =
+    !currentDatabaseInfo || isDatabaseSelectable(currentDatabaseInfo);
   const isTableDesignTab = activeTab.kind === 'table-design';
   const isObjectSearchTab = activeTab.kind === 'object-search';
   const isSqlTab = !activeTab.kind && !activeTab.table;
@@ -1122,16 +1130,24 @@ export function Workspace({
               <select
                 aria-label="当前数据库"
                 value={currentDatabase ?? ''}
-                disabled={!ready}
+                disabled={!ready || !currentDatabaseSelectable}
                 onChange={(event) => void onDatabaseChange(event.target.value)}
               >
                 {!currentDatabase && <option value="">（未选择数据库）</option>}
                 {/* 服务器/连接配置给出的当前库即使不在列表里也要能显示，避免下拉回落到占位项。 */}
                 {currentDatabase &&
-                  !databases.some((database) => database.name === currentDatabase) && (
-                    <option value={currentDatabase}>{currentDatabase}</option>
+                  !selectableDatabases.some(
+                    (database) => database.name === currentDatabase,
+                  ) && (
+                    <option
+                      value={currentDatabase}
+                      disabled={Boolean(currentDatabaseInfo)}
+                    >
+                      {currentDatabase}
+                      {currentDatabaseInfo ? '（不可访问）' : ''}
+                    </option>
                   )}
-                {databases.map((database) => (
+                {selectableDatabases.map((database) => (
                   <option key={database.name} value={database.name}>
                     {database.name}
                   </option>

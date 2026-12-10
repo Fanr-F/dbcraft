@@ -201,6 +201,13 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   不要把这些方言查询/拼装写回渲染层或 App；DDL 查询用 `database` 参数跨库，不能依赖会话当前库。
   SQLite 约束随 `CREATE TABLE` 定义，没有可执行的 `ALTER TABLE ADD CONSTRAINT`，查看时返回子句/重建脚手架而不是伪造 ALTER；MSSQL 的 XML/SPATIAL/HASH 索引无法可靠还原时只返回说明注释。
   MSSQL 的 `CREATE TRIGGER ... ON` 只能写 `[schema].[table]`（带数据库名非法）；外键 `REFERENCES` 不能跨库，也只能写 `[schema].[table]`。
+- MSSQL 数据库状态与镜像：`DatabaseInfo` 可选 `state` / `stateDesc` / `accessible` / `readOnly` / `mirroring`；
+  `MssqlSession.databases()` 第一段查 `sys.databases`（`HAS_DBACCESS = 1 OR state <> 0`，包含恢复中/镜像 secondary），
+  第二段单独读 `sys.database_mirroring`，视图不可读时静默降级为只有状态；对象树在库名后括号显示
+  `(主体，已同步)` / `(镜像，恢复中，已同步)` 等镜像/异常状态，普通在线库不显示括号；
+  不可访问库置灰、不可展开。
+  所有会 `USE` 或跨库读取的入口（查询下拉、表设计、对象搜索、数据库导出、补全、F12）必须过滤
+  `accessible === false`；不要改回 `state = 0` 过滤，也不要把不可访问库塞进选择列表。
 - 执行计划：入口只在查询编辑器（工具栏「执行计划」下拉、编辑器右键、`shortcuts.explain` 默认 `Ctrl+Shift+E`），
   结果显示在现有结果区「结果 / 执行计划」切换里；不新开标签、不复用对象树/搜索会话。
   `query:explain` 接收渲染层按方言分好的 `statements: string[]`，主进程

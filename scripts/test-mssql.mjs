@@ -17,6 +17,14 @@ import {
   buildTablePreviewSql,
   quoteIdent,
 } from '../src/shared/dialect/identifiers.ts';
+import {
+  mapMssqlDatabaseState,
+  mapMssqlDatabases,
+} from '../src/main/services/mssql/database-info.ts';
+import {
+  databaseStatusText,
+  isDatabaseSelectable,
+} from '../src/shared/dialect/database-state.ts';
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -221,5 +229,132 @@ assert(script.script.includes('sp_update_jobstep'), 'job script missing step');
 assert(script.script.includes('sp_update_schedule'), 'job script missing schedule');
 assert(script.warnings.length === 1, 'shared schedule warning missing');
 assert(script.script.includes('多个作业共享'), 'shared warning not in script');
+
+// 数据库状态 / 镜像状态映射与对象树括号文本。
+assert(mapMssqlDatabaseState(0, 'ONLINE') === 'online', 'state 0 wrong');
+assert(mapMssqlDatabaseState(1, 'RESTORING') === 'restoring', 'state 1 wrong');
+assert(mapMssqlDatabaseState(2, 'RECOVERING') === 'recovering', 'state 2 wrong');
+assert(mapMssqlDatabaseState(3, 'RECOVERY_PENDING') === 'recovery_pending', 'state 3 wrong');
+assert(mapMssqlDatabaseState(4, 'SUSPECT') === 'suspect', 'state 4 wrong');
+assert(mapMssqlDatabaseState(5, 'EMERGENCY') === 'emergency', 'state 5 wrong');
+assert(mapMssqlDatabaseState(6, 'OFFLINE') === 'offline', 'state 6 wrong');
+assert(mapMssqlDatabaseState(7, 'COPYING') === 'copying', 'state 7 wrong');
+assert(
+  mapMssqlDatabaseState(10, 'OFFLINE_SECONDARY') === 'offline_secondary',
+  'state 10 wrong',
+);
+assert(
+  mapMssqlDatabaseState(99, 'RESTORING') === 'restoring',
+  'unknown numeric state should fall back to state_desc',
+);
+assert(
+  mapMssqlDatabaseState(99, 'SOME_NEW_STATE') === 'offline',
+  'unknown numeric state should be inaccessible',
+);
+
+const databaseRows = [
+  {
+    databaseId: 1,
+    name: 'SalesDB',
+    state: 0,
+    stateDesc: 'ONLINE',
+    isReadOnly: false,
+    isInStandby: false,
+    hasAccess: true,
+  },
+  {
+    databaseId: 2,
+    name: 'SalesDB',
+    state: 1,
+    stateDesc: 'RESTORING',
+    isReadOnly: false,
+    isInStandby: false,
+    hasAccess: false,
+  },
+  {
+    databaseId: 3,
+    name: 'PlainDB',
+    state: 0,
+    stateDesc: 'ONLINE',
+    isReadOnly: false,
+    isInStandby: false,
+    hasAccess: true,
+  },
+  {
+    databaseId: 4,
+    name: 'RestoreDB',
+    state: 1,
+    stateDesc: 'RESTORING',
+    isReadOnly: false,
+    isInStandby: false,
+    hasAccess: false,
+  },
+];
+const mirroringRows = [
+  {
+    databaseId: 1,
+    role: 1,
+    state: 4,
+    safetyLevel: 2,
+    partnerName: 'MIRROR01',
+    witnessName: 'WITNESS01',
+    witnessState: 1,
+    connectionTimeout: 10,
+    redoQueue: 0,
+    redoQueueType: 'KB',
+  },
+  {
+    databaseId: 2,
+    role: 2,
+    state: 4,
+    safetyLevel: 2,
+    partnerName: 'PRINCIPAL01',
+    witnessName: null,
+    witnessState: null,
+    connectionTimeout: 10,
+    redoQueue: 12,
+    redoQueueType: 'KB',
+  },
+];
+const mappedDatabases = mapMssqlDatabases(databaseRows, mirroringRows, 'SalesDB');
+
+assert(
+  mappedDatabases[0].current &&
+    mappedDatabases[0].accessible === true &&
+    mappedDatabases[0].mirroring?.role === 'principal' &&
+    mappedDatabases[0].mirroring?.partnerName === 'MIRROR01',
+  'principal database mapping wrong',
+);
+assert(
+  databaseStatusText(mappedDatabases[0]) === '主体，已同步',
+  `principal status text wrong: ${databaseStatusText(mappedDatabases[0])}`,
+);
+assert(
+  isDatabaseSelectable(mappedDatabases[0]) === true,
+  'accessible database should be selectable',
+);
+assert(
+  mappedDatabases[1].accessible === false &&
+    mappedDatabases[1].mirroring?.role === 'mirror' &&
+    mappedDatabases[1].mirroring?.redoQueueKb === 12,
+  'mirror database mapping wrong',
+);
+assert(
+  databaseStatusText(mappedDatabases[1]) === '镜像，恢复中，已同步',
+  `mirror status text wrong: ${databaseStatusText(mappedDatabases[1])}`,
+);
+assert(
+  isDatabaseSelectable(mappedDatabases[1]) === false,
+  'restoring mirror must not be selectable',
+);
+assert(
+  mappedDatabases[2].mirroring === undefined &&
+    databaseStatusText(mappedDatabases[2]) === '',
+  'plain online database should not show status text',
+);
+assert(
+  databaseStatusText(mappedDatabases[3]) === '恢复中',
+  `restoring database status wrong: ${databaseStatusText(mappedDatabases[3])}`,
+);
 
 console.log('mssql check passed');

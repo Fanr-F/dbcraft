@@ -50,7 +50,37 @@ try {
     databases.some((database) => database.name === 'tempdb'),
     '未列出 tempdb',
   );
-  console.log(`[数据库] ${databases.map((database) => database.name).join(', ')}`);
+  assert(
+    databases.every((database) => typeof database.state === 'string'),
+    '数据库缺少 state 字段',
+  );
+  assert(
+    databases.every((database) => typeof database.accessible === 'boolean'),
+    '数据库缺少 accessible 字段',
+  );
+  assert(
+    databases.some((database) => database.accessible === true),
+    '没有可访问的数据库',
+  );
+  console.log(
+    `[数据库] ${databases
+      .map(
+        (database) =>
+          `${database.name}(${database.state}${database.accessible ? '' : ',不可访问'})`,
+      )
+      .join(', ')}`,
+  );
+  const mirrored = databases.filter((database) => database.mirroring);
+  if (mirrored.length > 0) {
+    console.log(
+      `[镜像] ${mirrored
+        .map(
+          (database) =>
+            `${database.name}:${database.mirroring.role}/${database.mirroring.state}`,
+        )
+        .join(', ')}`,
+    );
+  }
 
   await session.useDatabase('tempdb');
   const switched = String((await session.query('SELECT DB_NAME()')).rows[0]?.[0] ?? '');

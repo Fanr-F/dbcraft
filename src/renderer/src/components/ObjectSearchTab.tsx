@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { isDatabaseSelectable } from '@shared/dialect/database-state';
 import type {
   DatabaseInfo,
   DatabaseType,
@@ -158,15 +159,18 @@ export function ObjectSearchTab({
   const selectedDatabase =
     (state.scope === 'current-database' ? state.database : undefined)?.trim() ||
     (currentDatabase ?? '').trim();
-  const databaseNames = useMemo(() => {
-    const names = databases.map((database) => database.name);
-    if (selectedDatabase && !names.includes(selectedDatabase)) {
-      names.unshift(selectedDatabase);
-    }
-    return names;
-  }, [databases, selectedDatabase]);
-  // 会话没有当前库时，默认选中列表里的第一个可见库；与 App 的请求兜底保持一致。
-  const effectiveDatabase = selectedDatabase || databaseNames[0] || '';
+  const selectableDatabases = useMemo(
+    () => databases.filter(isDatabaseSelectable),
+    [databases],
+  );
+  const databaseNames = useMemo(
+    () => selectableDatabases.map((database) => database.name),
+    [selectableDatabases],
+  );
+  // 会话没有当前库时，默认选中列表里的第一个可访问库；与 App 的请求兜底保持一致。
+  const effectiveDatabase = databaseNames.includes(selectedDatabase)
+    ? selectedDatabase
+    : databaseNames[0] ?? '';
   const canSearch =
     ready &&
     !connectionDeleted &&
@@ -459,8 +463,8 @@ export function ObjectSearchTab({
             </select>
           </label>
           <span className="object-search-scope-hint">
-            {databases.length > 1
-              ? `连接可见 ${databases.length} 个库`
+            {selectableDatabases.length > 1
+              ? `可访问 ${selectableDatabases.length} 个库`
               : '单库连接'}
           </span>
         </div>

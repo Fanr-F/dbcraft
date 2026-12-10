@@ -27,6 +27,7 @@ import type {
   TableMeta,
 } from '@shared/ipc-contract';
 import { DEFAULT_APP_SETTINGS, EDITOR_FONT_FAMILIES } from '@shared/settings';
+import { isDatabaseSelectable } from '@shared/dialect/database-state';
 import { matchesShortcut } from './utils/shortcuts';
 import {
   CompletionService,
@@ -1082,7 +1083,7 @@ export default function App() {
     : null;
   const activeSearchRuntime = objectSearchRuns[activeTab.id] ?? null;
   const activeSearchDatabases = activeSearchSessionId
-    ? databasesByTab[activeSearchSessionId] ?? []
+    ? (databasesByTab[activeSearchSessionId] ?? []).filter(isDatabaseSelectable)
     : [];
   const activeSearchState =
     activeTab.kind === 'object-search'
@@ -1157,7 +1158,9 @@ export default function App() {
     }
     return errors;
   }, [tabs, sessions]);
-  const activeDatabases = databasesByTab[activeTab.id] ?? [];
+  const activeDatabases = (databasesByTab[activeTab.id] ?? []).filter(
+    isDatabaseSelectable,
+  );
   const activeVersion = sessions[activeTab.id]?.version ?? '';
   const completionGroups = useMemo<CompletionGroups>(() => {
     const dialect = activeConnection?.input.type ?? null;
@@ -1214,7 +1217,9 @@ export default function App() {
     const service = completionServiceFor(tab.id, dialect, store);
     return service.complete(context, {
       database,
-      databases: (databasesByTab[tab.id] ?? []).map((item) => item.name),
+      databases: (databasesByTab[tab.id] ?? [])
+        .filter(isDatabaseSelectable)
+        .map((item) => item.name),
       activeSchema,
       lowerCaseTableNames: sessions[tab.id]?.lowerCaseTableNames,
       completionTableAlias: settings.completionTableAlias,
@@ -1455,21 +1460,24 @@ export default function App() {
         showNotice('error', result.message);
         return;
       }
-      setDatabasesByTab((current) => ({ ...current, [tabId]: result.databases }));
-      // 只刷新仍存在的库，避免已删除的库在刷新时反复报错。
-      const existing = new Set(result.databases.map((database) => database.name));
+      const databases = result.databases;
+      setDatabasesByTab((current) => ({ ...current, [tabId]: databases }));
+      // 只刷新仍存在且可访问的库：恢复中/镜像 secondary 不能跨库读取。
+      const accessibleNames = new Set(
+        databases.filter(isDatabaseSelectable).map((database) => database.name),
+      );
       const reloadOthers = (current: string) =>
         reloadLoadedDatabases(
           tabId,
           loadedDatabases.filter(
-            (name) => name !== current && existing.has(name),
+            (name) => name !== current && accessibleNames.has(name),
           ),
           include,
         );
       // 不把“第一个数据库”当成当前库：MySQL 会话没有 USE 过时 DATABASE() 为空，
       // 伪造当前库会让下拉框显示已选中，但服务器端仍报 1046。
       // 但连接配置里填了数据库时，会话就是用它连上的；服务器没回报当前库时用它兜底。
-      const reported = result.databases.find((database) => database.current)?.name ?? '';
+      const reported = databases.find((database) => database.current)?.name ?? '';
       // 新建标签时 setTabs 尚未落到闭包，用 ref 读取最新绑定关系，
       // 否则刚打开的对象搜索/查询标签拿不到连接配置里的默认库。
       const connectionId = tabId.startsWith('browse-')
@@ -1483,8 +1491,12 @@ export default function App() {
           ? connection.input.database.trim()
           : '';
       const current = reported || configured;
-      if (!current) {
-        setCurrentDatabaseByTab((currentDb) => ({ ...currentDb, [tabId]: '' }));
+      const currentInfo = current
+        ? databases.find((database) => database.name === current)
+        : undefined;
+      if (!current || (currentInfo && !isDatabaseSelectable(currentInfo))) {
+        // 当前库可能正在恢复/是镜像 secondary：保留名字用于展示，但不加载对象。
+        setCurrentDatabaseByTab((currentDb) => ({ ...currentDb, [tabId]: current }));
         setSchemas((currentSchemas) => ({ ...currentSchemas, [tabId]: [] }));
         await reloadOthers('');
         return;
@@ -1521,6 +1533,13 @@ export default function App() {
       : tab?.connectionId;
     const connection = connectionsRef.current.find((item) => item.id === connectionId);
     if (connection?.input.type === 'sqlite') return true;
+    const targetInfo = databasesByTab[tabId]?.find(
+      (item) => item.name === database,
+    );
+    if (targetInfo && !isDatabaseSelectable(targetInfo)) {
+      showNotice('error', `数据库「${database}」当前不可访问，无法切换。`);
+      return false;
+    }
     invalidateUserMetadata(tabId);
     // 启动恢复/手动断开后的标签可能还没有会话；直接 USE 会让主进程返回
     // 「会话未打开，请重新连接」，从左侧树删除视图等操作会因此失败。
@@ -2232,12 +2251,29 @@ export default function App() {
     // 搜索使用该页签自己的会话，和对象树 browse 会话完全独立。
     const sessionId = tab.id;
     // 单库搜索优先用用户在“范围”里指定的库；未指定时回退到会话当前库。
-    const selectedDatabase =
+    const requestedDatabase =
       state.scope === 'current-database' ? state.database?.trim() ?? '' : '';
+    const requestedInfo = requestedDatabase
+      ? databasesByTab[sessionId]?.find(
+          (database) => database.name === requestedDatabase,
+        )
+      : undefined;
+    const selectedDatabase =
+      requestedInfo && !isDatabaseSelectable(requestedInfo)
+        ? ''
+        : requestedDatabase;
+    const knownCurrentDatabase = currentDatabaseByTab[sessionId] ?? '';
+    const knownCurrentInfo = databasesByTab[sessionId]?.find(
+      (database) => database.name === knownCurrentDatabase,
+    );
+    const safeCurrentDatabase =
+      knownCurrentInfo && !isDatabaseSelectable(knownCurrentInfo)
+        ? ''
+        : knownCurrentDatabase;
     const targetDatabase =
       selectedDatabase ||
-      currentDatabaseByTab[sessionId] ||
-      databasesByTab[sessionId]?.[0]?.name ||
+      safeCurrentDatabase ||
+      databasesByTab[sessionId]?.find(isDatabaseSelectable)?.name ||
       (connection.input.type === 'sqlite' ? 'main' : connection.input.database) ||
       '';
     if (state.scope === 'current-database' && !targetDatabase) {
@@ -5165,11 +5201,19 @@ export default function App() {
       if (!(await ensureTabSession(tab, connection.id))) return;
 
       // 用户输入的大小写可能和服务器实际库名不同；按会话库列表归一再查询。
-      const database = query.database
+      const databaseInfo = query.database
         ? (databasesByTab[tab.id] ?? []).find(
             (item) => item.name.toLowerCase() === query.database!.toLowerCase(),
-          )?.name ?? query.database
-        : query.database;
+          )
+        : undefined;
+      if (databaseInfo && !isDatabaseSelectable(databaseInfo)) {
+        showNotice(
+          'info',
+          `数据库「${databaseInfo.name}」当前不可访问，无法转到定义。`,
+        );
+        return;
+      }
+      const database = databaseInfo?.name ?? query.database;
       const schema = query.schema?.toLowerCase();
       const wantsSystemObjects =
         (dialect === 'mssql' &&
@@ -5473,7 +5517,9 @@ export default function App() {
         });
         return;
       }
-      if (listed.databases.length === 0) {
+      // 恢复中/镜像 secondary 不能 USE，不能作为导出目标。
+      const exportDatabases = listed.databases.filter(isDatabaseSelectable);
+      if (exportDatabases.length === 0) {
         await api.session.close(sessionId);
         commitDatabaseExport({
           ...base,
@@ -5482,10 +5528,10 @@ export default function App() {
         });
         return;
       }
-      if (listed.databases.length === 1) {
-        const only = listed.databases[0].name;
+      if (exportDatabases.length === 1) {
+        const only = exportDatabases[0].name;
         await activateExportDatabase(
-          { ...base, database: only, databases: listed.databases, status: 'opening' },
+          { ...base, database: only, databases: exportDatabases, status: 'opening' },
           only,
         );
         return;
@@ -5493,7 +5539,7 @@ export default function App() {
 
       commitDatabaseExport({
         ...base,
-        databases: listed.databases,
+        databases: exportDatabases,
         status: 'selecting',
       });
     } catch (cause) {

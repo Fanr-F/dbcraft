@@ -366,10 +366,66 @@ export interface SchemaObject {
   schema?: string;
 }
 
+/** MSSQL 数据库状态；其他方言不返回，缺省按 online 处理。 */
+export type DatabaseState =
+  | 'online'
+  | 'restoring'
+  | 'recovering'
+  | 'recovery_pending'
+  | 'suspect'
+  | 'emergency'
+  | 'offline'
+  | 'copying'
+  | 'offline_secondary';
+
+export type DatabaseMirroringRole = 'principal' | 'mirror';
+
+export type DatabaseMirroringState =
+  | 'suspended'
+  | 'disconnected'
+  | 'synchronizing'
+  | 'pending_failover'
+  | 'synchronized'
+  | 'unknown';
+
+export type DatabaseMirroringSafetyLevel = 'off' | 'full' | 'unknown';
+
+export interface DatabaseMirroringInfo {
+  role: DatabaseMirroringRole;
+  state: DatabaseMirroringState;
+  safetyLevel: DatabaseMirroringSafetyLevel;
+  /** 镜像伙伴服务器实例名；未连接时可能为空。 */
+  partnerName?: string;
+  witnessName?: string;
+  witnessState?: 'unknown' | 'connected' | 'disconnected';
+  connectionTimeoutSeconds?: number;
+  /** redo 队列长度，单位 KB。 */
+  redoQueueKb?: number;
+  redoQueueType?: string;
+  failoverLsn?: string;
+  endOfLogLsn?: string;
+  replicationLsn?: string;
+}
+
 export interface DatabaseInfo {
   name: string;
   /** 当前会话 USE 的数据库。 */
   current: boolean;
+
+  /** MSSQL 返回；其他方言缺省视为 online。 */
+  state?: DatabaseState;
+  /** 原始 state_desc，仅用于详情/诊断，不参与逻辑判断。 */
+  stateDesc?: string;
+  /**
+   * 本会话能否 USE / 跨库读取。
+   * MSSQL：state === 'online' && HAS_DBACCESS(name) = 1。
+   * 其他方言不返回，按 true 处理。
+   */
+  accessible?: boolean;
+  /** 只读库或日志传送 standby。 */
+  readOnly?: boolean;
+  /** 仅 MSSQL 且配置了数据库镜像时返回。 */
+  mirroring?: DatabaseMirroringInfo;
 }
 
 export type DatabaseListResult =

@@ -34,6 +34,7 @@
 - 对象树与查询区之间可拖动分隔条调整宽度，双击恢复默认
 - 单击视图/存储过程直接打开定义；单击约束/触发器/索引等同右键「查看 SQL」；表保持单击填入查询、双击查看数据
 - 多数据库：MSSQL / MySQL 系可切换当前库并跨库浏览；系统库默认收起并标记
+- MSSQL 数据库行在库名后显示镜像/异常状态，如 `SalesDB (主体，已同步)`；普通在线库不显示状态；恢复中、镜像 secondary 可见但不可展开或查询
 - 右键菜单：新建查询、新建表/视图、刷新、复制名称、查看/复制 DDL、生成调用 SQL、删除对象等
 - 数据库导出：非 SQLite 在数据库右键或连接右键（先选择数据库）、SQLite 在连接右键「导出数据库…」；结构脚本可勾选表/视图/存储过程（默认全选，可选触发器），数据支持全部表、勾选部分表或一条 SQL，也可结构与数据合并成一个 `.sql`；数据支持 SQL INSERT、CSV、JSON、Excel
 - MSSQL SQL Server Agent：作业列表、作业详情页签、启动/停止/启用/禁用、`sp_update_job*` 脚本生成
@@ -114,6 +115,7 @@ resources/                  # 应用图标与构建资源
 - `prd/GO_TO_DEFINITION_DESIGN.md`：编辑器 F12「转到定义」设计
 - `prd/DATABASE_EXPORT.md`：数据库结构 / 数据导出设计
 - `prd/EXECUTION_PLAN_DESIGN.md`：SQL 执行计划查看设计（MSSQL / MySQL 系 / SQLite）
+- `prd/MSSQL_DATABASE_STATE_MIRRORING.md`：MSSQL 数据库状态与数据库镜像展示设计
 - `prd/TECH_DESIGN.md`：技术设计
 
 ## 许可证

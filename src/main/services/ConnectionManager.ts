@@ -44,6 +44,7 @@ import {
   isActualExplainStatement,
   isShowplanPermissionError,
 } from '../../shared/dialect/explain';
+import { isDatabaseAccessible } from '../../shared/dialect/database-state';
 import { isSystemDatabase } from '../../shared/dialect/system-databases';
 import {
   compareObjectSearchItems,
@@ -1287,14 +1288,16 @@ export async function searchObjects(
       return { ok: false, message: details.message };
     }
 
+    // RESTORING / 镜像 secondary 等库不可跨库查询，搜索必须跳过。
+    const accessibleDatabases = databases.filter(isDatabaseAccessible);
     const current =
       request.currentDatabase?.trim() ||
-      databases.find((database) => database.current)?.name ||
+      accessibleDatabases.find((database) => database.current)?.name ||
       '';
     const scoped =
       request.scope === 'current-database'
-        ? databases.filter((database) => database.name === current)
-        : databases;
+        ? accessibleDatabases.filter((database) => database.name === current)
+        : accessibleDatabases;
     if (scoped.length === 0) {
       return {
         ok: false,

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { DatabaseInfo, DatabaseType, TableDetail } from '@shared/ipc-contract';
+import { isDatabaseSelectable } from '@shared/dialect/database-state';
 import { buildTableDesign, type TableDesignColumn } from '@shared/dialect/table-diff';
 import { ddlTransactionHint } from '@shared/dialect/ddl';
 import { splitSqlStatements } from '../utils/sql-script';
@@ -150,11 +151,19 @@ export function TableDesignTab({
   // SQLite 只有 main（对象树里直接是表），不显示数据库选择。
   const showDatabaseSelect = dialect !== 'sqlite';
   const databaseOptions = useMemo(() => {
-    const names = databases.map((database) => database.name);
-    if (currentDatabase && !names.includes(currentDatabase)) {
+    // 表设计最终会 USE 目标库，恢复中/镜像 secondary 不能出现在选项里。
+    const names = databases
+      .filter(isDatabaseSelectable)
+      .map((database) => database.name);
+    if (
+      currentDatabase &&
+      !names.includes(currentDatabase) &&
+      !databases.some((database) => database.name === currentDatabase)
+    ) {
+      // 连接配置里的库可能还没出现在列表中，保留兜底；已知不可访问的库不加入。
       return [currentDatabase, ...names];
     }
-    return names.length > 0 ? names : currentDatabase ? [currentDatabase] : [];
+    return names;
   }, [databases, currentDatabase]);
   const databaseLocked = editing;
   const removedColumns = useMemo(() => {
@@ -830,6 +839,12 @@ export function TableDesignTab({
                   onChange={(event) => void changeDatabase(event.target.value)}
                 >
                   {databaseOptions.length === 0 && <option value="">（未加载）</option>}
+                  {currentDatabase &&
+                    !databaseOptions.includes(currentDatabase) && (
+                      <option value={currentDatabase} disabled>
+                        {currentDatabase}（不可访问）
+                      </option>
+                    )}
                   {databaseOptions.map((database) => (
                     <option key={database} value={database}>
                       {database}

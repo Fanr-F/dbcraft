@@ -894,6 +894,46 @@ body.is-resizing-sidebar {
   color: var(--faint);
 }
 
+/* 恢复中/镜像 secondary 等库只展示，不允许展开和查询。 */
+.tree-item.is-inaccessible {
+  opacity: 0.62;
+}
+
+.tree-chevron-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.tree-chevron-btn:disabled:hover {
+  color: var(--faint);
+}
+
+/* 数据库名后的括号状态：普通在线/离线弱化，镜像和异常状态单独着色。 */
+.tree-db-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tree-db-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.tree-db-status.is-mirror {
+  color: var(--accent);
+}
+
+.tree-db-status.is-warning {
+  color: var(--warn);
+}
+
+.tree-db-status.is-error {
+  color: var(--danger);
+}
+
 .tree-branch {
   display: block;
 }

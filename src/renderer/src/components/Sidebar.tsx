@@ -939,35 +939,43 @@ export function Sidebar({
     const { connectionId, target } = nodeMenu;
     const items: ContextMenuItem[] = (() => {
       switch (target.type) {
-        case 'database':
+        case 'database': {
+          // 恢复中/镜像 secondary 只展示状态；所有会 USE 或跨库读取的入口禁用。
+          const accessible = target.accessible !== false;
           return [
             {
               label: '设为当前库',
-              disabled: target.current,
+              disabled: target.current || !accessible,
               onSelect: () => onSelectBrowseDatabase(connectionId, target.database),
             },
             {
               label: '新建查询',
+              disabled: !accessible,
               onSelect: () => onNewQueryForConnection(connectionId, target.database),
             },
             {
               label: '在数据库中搜索…',
+              disabled: !accessible,
               onSelect: () => onSearchDatabase(connectionId, target.database),
             },
             {
               label: '新建表…',
+              disabled: !accessible,
               onSelect: () => onNewTable(undefined, target.database, connectionId),
             },
             {
               label: '新建视图…',
+              disabled: !accessible,
               onSelect: () => onNewView(target.database, connectionId),
             },
             {
               label: '导出数据库…',
+              disabled: !accessible,
               onSelect: () => onExportDatabase(connectionId, target.database),
             },
             {
               label: '刷新此库对象',
+              disabled: !accessible,
               onSelect: () => {
                 collapseExtrasFor(connectionId);
                 onRefreshBrowseDatabase(connectionId, target.database);
@@ -978,6 +986,7 @@ export function Sidebar({
               onSelect: () => copyText(target.database),
             },
           ];
+        }
         case 'folder':
           return [
             ...(target.folder === 'tables'
