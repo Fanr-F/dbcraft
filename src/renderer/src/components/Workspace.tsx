@@ -35,6 +35,7 @@ import { matchesShortcut } from '../utils/shortcuts';
 import { ContextMenu } from './ContextMenu';
 import { ExplainPlanView } from './ExplainPlanView';
 import { Icon } from './Icon';
+import { PlanIcon } from './PlanIcon';
 import { TableDesignTab } from './TableDesignTab';
 
 const DIALECT_LABELS: Record<DatabaseType, string> = {
@@ -1083,7 +1084,7 @@ export function Workspace({
             disabled={running || (!ready && !connectionType)}
             title="查看执行计划（估计 / 实际；Ctrl+Shift+E 使用上次模式）"
           >
-            <Icon name="plan" size={13} />
+            <PlanIcon size={13} />
             执行计划
             <span className={`plan-mode-chip ${explainMode === 'actual' ? 'is-actual' : ''}`}>
               {explainMode === 'actual' ? '实际' : '估计'}

@@ -86,6 +86,11 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   SQLite / MySQL / MariaDB / MSSQL 适配器分别在 `services/` 下。
 - 渲染进程只能通过 `window.dbcraft` 访问主进程；保持 `contextIsolation`、`sandbox`、CSP，
   不要把 Node 或数据库驱动引入 renderer。
+- UI 图标统一走 `components/Icon.tsx` 的 `<Icon name>`：内部是名称到 Lucide 组件的映射
+  （`strokeWidth=1.7`，保留原 `<Icon name>` 调用方式），新增图标直接换 Lucide 组件，不要手绘 SVG 路径；
+  执行计划专用图标在 `components/ParallelIcon.tsx`（Lucide `GitFork`）与 `components/PlanIcon.tsx`
+  （Lucide `Workflow`）。`lucide-react` 由 Vite 打进渲染层，按项目约定保持在 `devDependencies`
+  （W-20261209-19/20）。
 - SQL 编辑器内核是 CodeMirror 6（`@codemirror/lang-sql`），不要换回 textarea + 高亮层；
   补全内核已抽到 workspace 包 `packages/sql-completion`（`@dbcraft/sql-completion`）：
   `core.ts` 放方言无关的上下文/候选/排序/匹配，`dialects.ts` 放方言策略，
@@ -243,8 +248,10 @@ DBCraft 是 Windows 桌面数据库客户端（Electron 45 + React 18 + TypeScri
   MSSQL 并行计划在 `normalizeMssqlShowplan` 里按 `RelOp/@Parallel`（`1`/`true`）或
   `PhysicalOp="Parallelism"` 标记节点；实际计划的 `QueryPlan/@DegreeOfParallelism` 作为 DOP，
   估计计划通常没有 DOP，只能显示「并行」不能臆造并行度。摘要固定输出「并行计划 是/否」，
-  计划块/图形/树/节点详情显示并行徽标；图形节点用 `components/ParallelIcon.tsx` 的三条竖线图标
-  加 `is-parallel` 左侧亮条区分串行节点，不要再往图形工具栏加图例/提示（W-20261209-06）；
+  计划块/图形/树/节点详情显示并行徽标；图形节点用 `components/ParallelIcon.tsx`（Lucide `GitFork`）
+  加 `is-parallel` 左侧亮条区分串行节点，计划入口/空状态用 `components/PlanIcon.tsx`（Lucide `Workflow`），
+  不要再手绘 SVG，也不要往图形工具栏加图例/提示（W-20261209-06/19）；`lucide-react` 属于渲染层依赖，
+  由 Vite 打包，按项目约定放在 `devDependencies`；
   不要在渲染层重新抠 XML，也不要只加文字而不给图形区分。
   查询历史的「查看执行计划」复用 `prepareHistoryTab` 回到原连接/原库。
   节点详情固定显示在计划块右侧（`.explain-main` 左块右栏），不要再放回底部横条；列表单列、长谓词换行。

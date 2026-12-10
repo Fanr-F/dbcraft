@@ -16,6 +16,7 @@ import { layoutExplainPlan } from '../utils/plan-layout';
 import { buildExplainPlanSvg } from '../utils/plan-svg';
 import { ExplainPlanGraph } from './ExplainPlanGraph';
 import { ParallelIcon } from './ParallelIcon';
+import { PlanIcon } from './PlanIcon';
 import { PlanCompareView } from './PlanCompareView';
 
 interface ExplainPlanViewProps {
@@ -390,7 +391,7 @@ export function ExplainPlanView({
   if (!runtime || (!runtime.result && runtime.status !== 'running' && !runtime.error)) {
     return (
       <div className="explain-empty">
-        <Icon name="plan" size={28} />
+        <PlanIcon size={28} />
         <strong>尚未生成执行计划</strong>
         <span>在编辑器中点击「执行计划」，或在这里分析当前 SQL。</span>
         <button type="button" className="btn btn-primary" onClick={() => onExplain()}>
